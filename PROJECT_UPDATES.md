@@ -1,0 +1,80 @@
+# Project Updates
+
+이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
+최신 항목이 위에 오도록 유지한다.
+
+## 2026-04-13
+
+### Implemented Updates
+- 페이지별 `PDF | 번역(내부 스크롤)` 카드형 레이아웃을 복구하고, 카드형 레이아웃 안에서 번역 새로고침과 빈 상태 헤더도 함께 보이도록 조정했다.
+- `codex-cli` provider를 stdin 기반 `codex exec -` 호출로 바꿔 non-TTY 서버 child process에서 느려지거나 꼬이던 실행 경로를 안정화하고, 기본 provider도 다시 Codex 우선으로 조정했다.
+- PDF 렌더를 `devicePixelRatio` 대응 고해상도 canvas로 바꿔 원본 PDF 표시가 흐리게 보이던 문제를 완화했다.
+- 추출 단계에 front matter/footnote/email 필터를 추가하고 extractor 버전 변경 시 동일 PDF도 재파싱되도록 조정해 제목·저자·주석 같은 잡텍스트 번역을 줄였다.
+- 업로드/URL 입력 PDF를 로컬 저장 후 `/api/documents/:id/pdf`로 서빙하도록 바꿔, 원격 PDF 직접 로드 대신 안정적인 로컬 뷰어 경로를 사용하게 조정했다.
+- URL 기반 PDF 가져오기 API에 최소 guardrail을 추가해 `http/https`만 허용하고, 로컬/사설 네트워크 주소 차단, timeout, 파일 크기 제한, content-type 검사를 적용했다.
+- 좌측 패널에 원문 텍스트 뷰를 추가하고 `원문 / PDF` 전환 UI를 넣어, 기본적으로 원문과 번역을 나란히 읽을 수 있게 조정했다.
+- 원문과 번역 패널을 페이지별 섹션으로 묶고 `Page N` 헤더를 추가해 긴 논문에서도 읽기 흐름을 따라가기 쉽게 정리했다.
+- 기본 provider 선택을 `claude-cli` 우선 자동 감지 방식으로 바꿔 non-TTY 서버 프로세스에서 `codex exec` timeout으로 번역이 실패하던 경로를 피하도록 조정했다.
+- `codex-cli` provider가 Git 저장소가 아닌 작업 디렉토리에서도 실행되도록 `codex exec --skip-git-repo-check`를 사용하게 수정했다.
+- Next/Turbopack 서버 라우트에서 `pdf.js` fake worker import가 깨지지 않도록 서버 파싱 경로를 보강했다.
+- `next/font/google` 의존성을 제거하고 시스템 폰트 스택으로 전환해 오프라인/제한된 네트워크 환경에서도 빌드 가능하게 조정했다.
+- Codex 번역 호출을 `gpt-5.4-mini` + `low` reasoning으로 낮추고 기본 배치 크기를 20으로 올려 번역 지연을 줄이도록 조정했다.
+
+### Improvements
+- 앱 런처 경로(`127.0.0.1:3210`)에서 PDF 업로드 후 서버 파싱과 Codex CLI 번역이 이어지는 실제 런타임 경로를 안정화했다.
+
+### Open Notes
+- 현재 `npm run build`는 Google Fonts(`Geist`, `Geist Mono`) fetch 실패 때문에 이 환경에서 계속 깨질 수 있다.
+- 더 빠른 체감이 필요하면 배치 크기, 모델, reasoning 강도를 환경변수로 더 조정할 수 있다.
+
+## 2026-04-12
+
+### Implemented Updates
+- 앱 런처가 `npm run paperlens`를 쓰도록 실행 진입점을 분리했다.
+- GUI 환경에서도 `npm`을 찾도록 런처 스크립트의 PATH 해석을 보강했다.
+- `macos/PaperLens.icon`의 Icon Composer 렌더 결과를 canonical 앱 아이콘 소스로 사용하도록 전환했다.
+- Composer 프리뷰 export 파일 `macos/PaperLens-composer-1024.png`를 추가했다.
+- 다크 배경 아이콘을 포함한 `PaperLens.app`를 새로 재생성했다.
+- canonical 앱 아이콘 파일 `macos/PaperLens.icns`를 추가했다.
+- 앱 아이콘 배경 대비를 높이기 위한 재생성 스크립트 `scripts/rebuild_app_icon.py`를 추가했다.
+- 더블클릭으로 실행할 수 있는 macOS 런처 구조를 추가했다.
+  - `scripts/launch_paperlens.sh`
+  - `scripts/stop_paperlens.sh`
+  - `macos/PaperLensLauncher.applescript`
+- Obsidian vault 루트 `AGENTS.md`와 `~/workspace/PaperLens/AGENTS.md`의 역할을 분리해 명시했다.
+- `~/workspace/PaperLens/AGENTS.md`를 코드 작업의 canonical project instruction file로 지정했다.
+- Obsidian 쪽 `35_Projects/PaperLens/AGENTS.md`는 reference copy임을 명시했다.
+- 프로젝트 디렉토리를 iCloud Drive 경로에서 `~/workspace/PaperLens`로 이동했다.
+- SQLite 경로를 적응형으로 해석하도록 변경했다.
+  - `PAPERLENS_DB_PATH`
+  - `PAPERLENS_DATA_DIR/paperlens.db`
+  - fallback: `<cwd>/data/paperlens.db`
+- DB 디렉토리가 없을 때 자동 생성되도록 조정했다.
+- 프로젝트 소개 문서 `PROJECT_OVERVIEW.md`를 추가했다.
+- 프로젝트 전용 운영 지침을 담은 루트 `AGENTS.md`를 정리했다.
+
+### Improvements
+- 공백과 iCloud 동기화 이슈가 섞인 경로 의존성을 줄였다.
+- 이후 경로 이동이나 다른 실행 위치에서도 DB 경로를 환경변수로 고정할 수 있게 했다.
+- 앞으로의 작업이 날짜별 기록으로 누적되도록 문서 구조를 정리했다.
+
+### Open Notes
+- 현재 전체 `npm run lint`는 `public/pdf.worker.min.mjs`에서 대량 경고/에러가 발생해 신호가 흐리다.
+- 필요하면 lint 대상 제외 또는 vendor asset 처리 방식을 별도로 정리해야 한다.
+
+---
+
+## Update Template
+
+```md
+## YYYY-MM-DD
+
+### Implemented Updates
+- change
+
+### Improvements
+- improvement
+
+### Open Notes
+- follow-up note
+```
