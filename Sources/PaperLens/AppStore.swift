@@ -54,6 +54,8 @@ final class AppStore: ObservableObject {
     @Published var pdfJump: PDFJump?
     @Published var health: [String: ProviderHealth] = [:]
     @Published var checkingHealth = false
+    @Published var codexCatalog: ModelCatalog.CodexCatalog?
+    @Published var claudeModels: [ModelOption] = ModelCatalog.claude()
 
     let reader = ReaderController()
     let rootDirectory: URL
@@ -394,6 +396,11 @@ final class AppStore: ObservableObject {
             for p in providers { result[p.id] = await p.healthCheck() }
             await MainActor.run { self?.health = result; self?.checkingHealth = false }
         }
+    }
+
+    func refreshModelCatalog() {
+        codexCatalog = ModelCatalog.codex()
+        claudeModels = ModelCatalog.claude()
     }
 
     func flash(_ message: String) {

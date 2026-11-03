@@ -14,6 +14,7 @@ struct CLI {
             case "sentences": try runSentences(args)
             case "translate": try await runTranslate(args)
             case "health": await runHealth(args)
+            case "models": runModels()
             case "show": try runShow(args)
             case "render": try runRender(args)
             case "export-vault": try runExportVault(args)
@@ -38,6 +39,7 @@ struct CLI {
           render <dir> [--mode translation|compare]                        <dir>/preview.html + reader/ 생성
           export-vault <dir> --vault <vault-root>                          11_Translations + 10_INBOX 노트 생성
           health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
+          models                                                           엔진별 선택 가능한 모델 목록
         """)
     }
 
@@ -231,6 +233,21 @@ struct CLI {
         print("노트: \(result.noteURL.path) (\(result.createdNote ? "생성" : "frontmatter 갱신"))")
         print("번역: \(result.markdownURL.path)")
         print("폴더: \(result.translationDirectory.path)")
+    }
+
+    static func runModels() {
+        let codex = ModelCatalog.codex()
+        print("codex-cli  (출처: \(codex.sourcePath)\(codex.fetchedAt.map { ", 갱신 \($0)" } ?? ""))")
+        print("  CLI 기본: model=\(codex.defaultModel ?? "-") effort=\(codex.defaultEffort ?? "-")")
+        if let e = codex.error { print("  \(e)") }
+        for m in codex.models {
+            print("  \(m.id)  [\(m.displayName)]  efforts=\(m.efforts.joined(separator: "/"))  default=\(m.defaultEffort ?? "-")")
+            if let d = m.description { print("      \(d)") }
+        }
+        print("claude-cli  (내장 목록; CLI에 목록 명령 없음, 임의 id 직접 입력 가능)")
+        for m in ModelCatalog.claude() {
+            print("  \(m.id)" + (m.displayName == m.id ? "" : "  [\(m.displayName)]") + (m.description.map { "  \($0)" } ?? ""))
+        }
     }
 
     static func runHealth(_ args: [String]) async {

@@ -13,7 +13,8 @@
 - reader.html/css/js(KaTeX 번들)를 추가했다. 번역/대조 모드, `data-group` 기반 양방향 문장 hover, 인라인 SVG 그림, 표·목록·코드 렌더링.
 - SwiftUI 앱: 라이브러리 사이드바, WKWebView 읽기 화면과 JS 브리지, PDF 패널(문단 클릭 시 이동), 설정 창.
 - vault 내보내기: `11_Translations/<slug>/` + `번역.md` + inbox 템플릿 노트 생성, 기존 노트는 frontmatter만 병합.
-- `paperlens-cli` (import/stats/sentences/translate/show/render/export-vault/health), `scripts/build_app.sh`.
+- `paperlens-cli` (import/stats/sentences/translate/show/render/export-vault/health/models), `scripts/build_app.sh`.
+- 설정 창의 모델 선택을 목록(picker)으로 바꿨다. Codex는 `~/.codex/models_cache.json`(codex가 실행될 때마다 갱신)을 읽어 모델·지원 reasoning 단계를 보여주고, Claude CLI는 목록 명령이 없어 별칭(fable/opus/sonnet/haiku)+전체 id 내장 목록에 직접 입력을 더했다 (`ModelCatalog`).
 
 ### Improvements
 - Claude CLI를 `--bare` 없이 `--system-prompt` + `--tools ""`로 호출해 호출당 컨텍스트를 약 38k에서 17k 토큰으로 줄였다.

@@ -5,6 +5,8 @@ import PaperLensCore
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
 
+    private static let customTag = "__custom__"
+
     var body: some View {
         Form {
             Section("번역 엔진") {
@@ -13,12 +15,9 @@ struct SettingsView: View {
                     Text("Codex CLI").tag("codex-cli")
                 }
                 if store.settings.providerID == "claude-cli" {
-                    TextField("Claude 모델 (sonnet, opus, haiku 또는 전체 이름)", text: $store.settings.claudeModel)
+                    claudeModelRows
                 } else {
-                    TextField("Codex 모델 (비우면 CLI 기본값)", text: $store.settings.codexModel)
-                    Picker("Codex reasoning", selection: $store.settings.codexEffort) {
-                        Text("low").tag("low"); Text("medium").tag("medium"); Text("high").tag("high"); Text("CLI 기본").tag("")
-                    }
+                    codexModelRows
                 }
                 Stepper("동시 호출 수: \(store.settings.concurrency)", value: $store.settings.concurrency, in: 1...6)
                 Stepper("호출 제한 시간: \(store.settings.timeoutSeconds)초", value: $store.settings.timeoutSeconds, in: 60...900, step: 30)
@@ -66,8 +65,106 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560)
+        .frame(width: 600)
         .padding(.vertical, 8)
+        .onAppear { store.refreshModelCatalog() }
+    }
+
+    // MARK: - Claude models (built-in list + free entry)
+
+    @ViewBuilder
+    private var claudeModelRows: some View {
+        let options = store.claudeModels
+        let known = Set(options.map(\.id))
+        let selection = Binding<String>(
+            get: { known.contains(store.settings.claudeModel) ? store.settings.claudeModel : Self.customTag },
+            set: { newValue in
+                if newValue == Self.customTag {
+                    if known.contains(store.settings.claudeModel) { store.settings.claudeModel = "" }
+                } else {
+                    store.settings.claudeModel = newValue
+                }
+            })
+        Picker("모델", selection: selection) {
+            Section("별칭 (항상 그 계열의 최신)") {
+                ForEach(ModelCatalog.claudeAliases) { m in Text(label(m)).tag(m.id) }
+            }
+            Section("전체 이름") {
+                ForEach(ModelCatalog.claudeKnownIDs) { m in Text(label(m)).tag(m.id) }
+            }
+            Divider()
+            Text("직접 입력...").tag(Self.customTag)
+        }
+        if selection.wrappedValue == Self.customTag {
+            TextField("모델 id", text: $store.settings.claudeModel, prompt: Text("claude-sonnet-5-5"))
+        }
+        Text("Claude CLI는 모델 목록 명령이 없어 내장 목록을 씁니다. 새 모델은 직접 입력으로 지정할 수 있습니다.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    // MARK: - Codex models (live from ~/.codex/models_cache.json)
+
+    @ViewBuilder
+    private var codexModelRows: some View {
+        let catalog = store.codexCatalog
+        let models = catalog?.models ?? []
+        let known = Set(models.map(\.id)).union([""])
+        let selection = Binding<String>(
+            get: { known.contains(store.settings.codexModel) ? store.settings.codexModel : Self.customTag },
+            set: { newValue in
+                if newValue == Self.customTag {
+                    if known.contains(store.settings.codexModel) { store.settings.codexModel = "custom-model" }
+                } else {
+                    store.settings.codexModel = newValue
+                    if let m = models.first(where: { $0.id == newValue }), !m.efforts.contains(store.settings.codexEffort) {
+                        store.settings.codexEffort = m.efforts.contains("low") ? "low" : (m.defaultEffort ?? "")
+                    }
+                }
+            })
+        HStack {
+            Picker("모델", selection: selection) {
+                Text("CLI 기본값" + (catalog?.defaultModel.map { " (\($0))" } ?? "")).tag("")
+                if !models.isEmpty {
+                    Divider()
+                    ForEach(models) { m in Text(label(m)).tag(m.id) }
+                }
+                Divider()
+                Text("직접 입력...").tag(Self.customTag)
+            }
+            Button {
+                store.refreshModelCatalog()
+            } label: { Image(systemName: "arrow.clockwise") }
+            .help("목록 새로고침 (codex가 마지막으로 받아온 모델 목록을 다시 읽음)")
+        }
+        if selection.wrappedValue == Self.customTag {
+            TextField("모델 id", text: $store.settings.codexModel)
+        }
+        if let m = models.first(where: { $0.id == store.settings.codexModel }), let d = m.description {
+            Text(d).font(.caption).foregroundStyle(.secondary)
+        }
+
+        let effortChoices: [String] = {
+            if let m = models.first(where: { $0.id == store.settings.codexModel }), !m.efforts.isEmpty { return m.efforts }
+            return ["low", "medium", "high", "xhigh"]
+        }()
+        Picker("Reasoning", selection: $store.settings.codexEffort) {
+            Text("CLI 기본값" + (catalog?.defaultEffort.map { " (\($0))" } ?? "")).tag("")
+            Divider()
+            ForEach(effortChoices, id: \.self) { Text($0).tag($0) }
+        }
+        if let catalog {
+            if let error = catalog.error {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            } else {
+                Text("목록 출처: \(catalog.sourcePath)" + (catalog.fetchedAt.map { " (codex 갱신 \($0))" } ?? ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func label(_ m: ModelOption) -> String {
+        if m.displayName == m.id { return m.id }
+        return "\(m.displayName)  ·  \(m.id)"
     }
 
     private func chooseVault() {
