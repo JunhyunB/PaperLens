@@ -162,10 +162,7 @@ struct SettingsView: View {
         }
     }
 
-    private func label(_ m: ModelOption) -> String {
-        if m.displayName == m.id { return m.id }
-        return "\(m.displayName)  ·  \(m.id)"
-    }
+    private func label(_ m: ModelOption) -> String { m.id }
 
     private func chooseVault() {
         let panel = NSOpenPanel()
