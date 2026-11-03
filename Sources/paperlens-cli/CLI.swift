@@ -85,6 +85,10 @@ struct CLI {
     static func runImport(_ args: [String]) async throws {
         let opts = Opts(args)
         guard let input = opts.positional.first else { usage(); exit(2) }
+        if input.lowercased().hasSuffix(".pdf"), FileManager.default.fileExists(atPath: input) {
+            try await runImportPDF(URL(fileURLWithPath: input), opts: opts)
+            return
+        }
         guard let id = ArxivID(parsing: input) else { throw ImportError.invalidArxivID(input) }
         let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(id.slug)")
         var options = ArxivHTMLImporter.Options()
@@ -95,6 +99,28 @@ struct CLI {
         print("완료 (\(String(format: "%.1f", Date().timeIntervalSince(started)))s)")
         print("제목: \(doc.paper.title.text)")
         print("저자: \(doc.paper.authors.joined(separator: ", "))")
+        print(doc.paper.stats)
+    }
+
+    static func runImportPDF(_ url: URL, opts: Opts) async throws {
+        if let id = PDFImporter.detectArxivID(at: url), !opts.flags.contains("force-pdf") {
+            print("PDF에서 arXiv id 인식: \(id) -> HTML 경로로 가져오기")
+            let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(id.slug)")
+            var options = ArxivHTMLImporter.Options()
+            options.downloadImages = !opts.flags.contains("no-images")
+            var doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { print($0) }
+            let target = dir.appendingPathComponent("paper.pdf")
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.copyItem(at: url, to: target)
+            doc.paper.meta.pdfPath = "paper.pdf"
+            try doc.save(to: dir)
+            print(doc.paper.stats)
+            return
+        }
+        let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(url.deletingPathExtension().lastPathComponent)")
+        let doc = try PDFImporter.importPaper(pdfURL: url, into: dir)
+        print("PDF 폴백 모드 (source: pdf)")
+        print("제목: \(doc.paper.title.text)")
         print(doc.paper.stats)
     }
 

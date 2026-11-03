@@ -183,6 +183,10 @@ final class AppStore: ObservableObject {
             flash("arXiv id를 찾을 수 없습니다: \(trimmed)")
             return
         }
+        addArxiv(id, localPDF: nil)
+    }
+
+    private func addArxiv(_ id: ArxivID, localPDF: URL?) {
         if let existing = entry(id.base) {
             selectedID = existing.id
             flash("이미 라이브러리에 있습니다")
@@ -195,11 +199,19 @@ final class AppStore: ObservableObject {
         selectedID = entry.id
         let dir = directory(for: entry)
         var options = ArxivHTMLImporter.Options()
-        options.downloadPDF = settings.downloadPDF
+        options.downloadPDF = settings.downloadPDF && localPDF == nil
         let task = Task { [weak self] in
             do {
-                let doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { line in
+                var doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { line in
                     Task { @MainActor [weak self] in self?.statusMessage = line }
+                }
+                if let localPDF, doc.paper.meta.pdfPath == nil {
+                    let target = dir.appendingPathComponent("paper.pdf")
+                    try? FileManager.default.removeItem(at: target)
+                    if (try? FileManager.default.copyItem(at: localPDF, to: target)) != nil {
+                        doc.paper.meta.pdfPath = "paper.pdf"
+                        try? doc.save(to: dir)
+                    }
                 }
                 await MainActor.run { self?.importFinished(entry.id, document: doc) }
             } catch {
@@ -211,12 +223,34 @@ final class AppStore: ObservableObject {
     }
 
     func addPDF(_ url: URL) {
-        // Phase 5: PDF import. For now, recognize an arXiv id in the file name.
-        if let id = ArxivID(parsing: url.lastPathComponent) {
-            addPaper(id.description)
-        } else {
-            flash("PDF 직접 가져오기는 아직 지원하지 않습니다 (arXiv id가 파일명에 있으면 인식)")
+        // arXiv stamp on the first page -> HTML import (better structure), keep the PDF for the panel.
+        if let id = PDFImporter.detectArxivID(at: url) ?? ArxivID(parsing: url.lastPathComponent) {
+            addArxiv(id, localPDF: url)
+            return
         }
+        let hash = Hashing.sha256((try? Data(contentsOf: url)) ?? Data())
+        let entryID = "pdf-" + String(hash.prefix(12))
+        if let existing = entry(entryID) {
+            selectedID = existing.id
+            flash("이미 라이브러리에 있습니다")
+            return
+        }
+        let entry = LibraryEntry(id: entryID, title: url.deletingPathExtension().lastPathComponent, arxivId: nil,
+                                 directoryName: entryID, addedAt: Date(), status: .importing)
+        library.insert(entry, at: 0)
+        saveLibrary()
+        selectedID = entry.id
+        let dir = directory(for: entry)
+        let task = Task { [weak self] in
+            do {
+                let doc = try await Task.detached { try PDFImporter.importPaper(pdfURL: url, into: dir) }.value
+                await MainActor.run { self?.importFinished(entry.id, document: doc) }
+            } catch {
+                await MainActor.run { self?.importFailed(entry.id, error: error) }
+            }
+        }
+        tasks[entry.id] = task
+        activeTaskIDs.insert(entry.id)
     }
 
     private func importFinished(_ id: String, document: PaperDocument) {

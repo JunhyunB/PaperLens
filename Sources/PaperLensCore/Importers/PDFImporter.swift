@@ -1,0 +1,231 @@
+import Foundation
+import PDFKit
+
+/// Fallback importer for PDFs that have no arXiv HTML. Text-layer heuristics only:
+/// paragraphs and headings are recovered, equations stay as text, figures are left to the PDF panel.
+public enum PDFImporter {
+    public static let extractorVersion = "pdfkit-1"
+
+    public enum PDFImportError: Error, LocalizedError {
+        case unreadable(String)
+        case noText
+
+        public var errorDescription: String? {
+            switch self {
+            case .unreadable(let p): return "PDF를 열 수 없습니다: \(p)"
+            case .noText: return "PDF에 텍스트 레이어가 없습니다 (스캔본은 지원하지 않음)"
+            }
+        }
+    }
+
+    private static let arxivStamp = try! NSRegularExpression(pattern: "arXiv:\\s*(\\d{4}\\.\\d{4,5})(v\\d+)?", options: [.caseInsensitive])
+
+    /// Looks for the "arXiv:2404.16130v1 [cs.CL] ..." stamp on the first pages.
+    public static func detectArxivID(in document: PDFDocument) -> ArxivID? {
+        for index in 0..<min(2, document.pageCount) {
+            guard let text = document.page(at: index)?.string else { continue }
+            if let m = arxivStamp.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               let r = Range(m.range(at: 1), in: text) {
+                var version: Int? = nil
+                if m.range(at: 2).location != NSNotFound, let vr = Range(m.range(at: 2), in: text) {
+                    version = Int(text[vr].dropFirst())
+                }
+                return ArxivID(base: String(text[r]), version: version)
+            }
+        }
+        return nil
+    }
+
+    public static func detectArxivID(at url: URL) -> ArxivID? {
+        guard let doc = PDFDocument(url: url) else { return nil }
+        return detectArxivID(in: doc)
+    }
+
+    /// Parses the PDF into a Paper, copies it into the directory as paper.pdf, writes translation.json.
+    public static func importPaper(pdfURL: URL, into directory: URL) throws -> PaperDocument {
+        guard let document = PDFDocument(url: pdfURL) else { throw PDFImportError.unreadable(pdfURL.path) }
+        let data = try Data(contentsOf: pdfURL)
+        let hash = Hashing.sha256(data)
+        var paper = try parse(document: document, id: "pdf-" + String(hash.prefix(12)), sourceURL: pdfURL)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = directory.appendingPathComponent("paper.pdf")
+        if target != pdfURL { try data.write(to: target, options: .atomic) }
+        paper.meta.pdfPath = "paper.pdf"
+        var translation = Translation()
+        if let existing = try? PaperDocument.load(from: directory) { translation = existing.translation }
+        let doc = PaperDocument(paper: paper, translation: translation)
+        try doc.save(to: directory)
+        return doc
+    }
+
+    // MARK: - Parsing
+
+    static let headingNumbered = try! NSRegularExpression(pattern: "^(\\d+(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*|Appendix [A-Z])\\.?\\s+([A-Z][^.]{1,70})$")
+    static let knownHeadings: Set<String> = ["abstract", "introduction", "related work", "background", "method", "methods", "methodology",
+                                             "experiments", "experimental setup", "results", "discussion", "conclusion", "conclusions",
+                                             "references", "acknowledgements", "acknowledgments", "appendix", "limitations", "ethics statement",
+                                             "broader impact", "preliminaries", "approach", "evaluation", "analysis", "future work"]
+
+    public static func parse(document: PDFDocument, id: String, sourceURL: URL) throws -> Paper {
+        var lines: [String] = []
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index), let text = page.string else { continue }
+            for raw in text.components(separatedBy: .newlines) {
+                let line = TextNormalizer.collapseWhitespace(raw)
+                if isNoise(line) { continue }
+                lines.append(line)
+            }
+            lines.append("")   // page boundary
+        }
+        guard lines.contains(where: { !$0.isEmpty }) else { throw PDFImportError.noText }
+
+        let title = titleGuess(document: document) ?? sourceURL.deletingPathExtension().lastPathComponent
+        let median = medianLength(lines.filter { !$0.isEmpty })
+
+        // 1. Group lines into raw paragraphs.
+        var paragraphs: [(text: String, heading: Bool)] = []
+        var buffer: [String] = []
+        func flushBuffer() {
+            let joined = joinLines(buffer)
+            if !joined.isEmpty { paragraphs.append((joined, false)) }
+            buffer = []
+        }
+        for (i, line) in lines.enumerated() {
+            if line.isEmpty { continue }
+            if looksLikeHeading(line) {
+                flushBuffer()
+                paragraphs.append((line, true))
+                continue
+            }
+            buffer.append(line)
+            let endsSentence = line.last.map { ".?!".contains($0) } ?? false
+            let short = Double(line.count) < 0.72 * median
+            let next = lines.dropFirst(i + 1).first { !$0.isEmpty } ?? ""
+            let nextStartsUpper = next.first.map { $0.isUppercase } ?? false
+            if endsSentence, short, nextStartsUpper || looksLikeHeading(next) { flushBuffer() }
+        }
+        flushBuffer()
+
+        // 2. Walk paragraphs into title / abstract / sections.
+        let splitter = SentenceSplitter()
+        var counters: [String: Int] = [:]
+        func next(_ prefix: String) -> String { let n = (counters[prefix] ?? 0) + 1; counters[prefix] = n; return "\(prefix)\(n)" }
+        func makeParagraph(_ text: String) -> Paragraph? {
+            let pieces = splitter.split(text)
+            guard !pieces.isEmpty else { return nil }
+            let pid = next("p")
+            return Paragraph(id: pid, sentences: pieces.enumerated().map { Sentence(id: "\(pid)-s\($0.offset + 1)", text: $0.element) })
+        }
+
+        let titleParagraph = makeParagraph(title) ?? Paragraph(id: next("p"), sentences: [Sentence(id: "p0-s1", text: title)])
+        var abstract: Paragraph? = nil
+        var sections: [Section] = []
+        var current = Section(id: next("sec"), level: 1)
+        var inReferences = false
+        var seenBody = false
+
+        for (index, item) in paragraphs.enumerated() {
+            if item.heading {
+                let lower = item.text.lowercased()
+                if lower == "abstract" {
+                    if let nextItem = paragraphs.dropFirst(index + 1).first(where: { !$0.heading }) {
+                        abstract = makeParagraph(nextItem.text)
+                    }
+                    continue
+                }
+                if lower.hasPrefix("references") || lower.hasPrefix("bibliography") { inReferences = true; continue }
+                if lower.hasPrefix("appendix") || headingNumbered.firstMatch(in: item.text, range: NSRange(item.text.startIndex..., in: item.text)) != nil {
+                    inReferences = false
+                }
+                if inReferences { continue }
+                if !current.isEmpty { sections.append(current) }
+                let (number, text) = splitHeading(item.text)
+                current = Section(id: next("sec"), level: number.map { $0.filter { $0 == "." }.count + 1 } ?? 1,
+                                  number: number, heading: makeParagraph(text))
+                seenBody = true
+                continue
+            }
+            if inReferences { continue }
+            if !seenBody {
+                // Front matter before the first heading: skip author blocks, keep the abstract if unlabeled.
+                if abstract == nil, item.text.count > 300, !item.text.contains("@") {
+                    abstract = makeParagraph(item.text)
+                }
+                continue
+            }
+            if abstract != nil, let a = abstract, a.text == item.text { continue }
+            if let p = makeParagraph(item.text) { current.blocks.append(.paragraph(p)) }
+        }
+        if !current.isEmpty { sections.append(current) }
+
+        return Paper(id: id, source: .pdf, arxivId: nil, title: titleParagraph, authors: [], abstract: abstract,
+                     sections: sections, inlineMath: [:],
+                     meta: PaperMeta(extractorVersion: extractorVersion, sourceURL: sourceURL.absoluteString))
+    }
+
+    // MARK: - Heuristics
+
+    static func isNoise(_ line: String) -> Bool {
+        if line.count < 2 { return true }
+        if line.allSatisfy({ $0.isNumber || $0.isWhitespace }) { return true }
+        if line.lowercased().hasPrefix("arxiv:") { return true }
+        if let f = line.first, "∗†‡§¶".contains(f) { return true }   // author notes
+        if line.contains("@") && line.count < 120 { return true }
+        if line.lowercased().hasPrefix("preprint") || line.lowercased().hasPrefix("under review") { return true }
+        return false
+    }
+
+    static func looksLikeHeading(_ line: String) -> Bool {
+        guard !line.isEmpty, line.count <= 90, !line.hasSuffix(".") else { return false }
+        let lower = line.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+        if knownHeadings.contains(lower) { return true }
+        if headingNumbered.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { return true }
+        return false
+    }
+
+    static func splitHeading(_ line: String) -> (String?, String) {
+        guard let m = headingNumbered.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let nr = Range(m.range(at: 1), in: line), let tr = Range(m.range(at: 2), in: line) else { return (nil, line) }
+        return (String(line[nr]), String(line[tr]))
+    }
+
+    static func joinLines(_ lines: [String]) -> String {
+        var out = ""
+        for line in lines {
+            if out.hasSuffix("-"), let f = line.first, f.isLowercase {
+                out.removeLast()
+                out += line
+            } else {
+                out += (out.isEmpty ? "" : " ") + line
+            }
+        }
+        return TextNormalizer.collapseWhitespace(out)
+    }
+
+    static func medianLength(_ lines: [String]) -> Double {
+        let sorted = lines.map(\.count).sorted()
+        guard !sorted.isEmpty else { return 80 }
+        return Double(sorted[sorted.count / 2])
+    }
+
+    /// Largest-font text on the first page.
+    static func titleGuess(document: PDFDocument) -> String? {
+        guard let page = document.page(at: 0), let attributed = page.attributedString else { return nil }
+        var best: (size: CGFloat, text: String)? = nil
+        var runs: [(CGFloat, String)] = []
+        attributed.enumerateAttribute(.font, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            let text = (attributed.string as NSString).substring(with: range)
+            runs.append((font.pointSize, text))
+        }
+        // Try font sizes from largest down; skip the vertical arXiv stamp and junk.
+        let sizes = Array(Set(runs.map(\.0))).sorted(by: >)
+        for size in sizes.prefix(4) {
+            let text = runs.filter { abs($0.0 - size) < 0.5 }.map(\.1).joined()
+            let cleaned = TextNormalizer.collapseWhitespace(text)
+            if cleaned.lowercased().contains("arxiv:") { continue }
+            if cleaned.count >= 8, cleaned.count <= 250, cleaned.contains(" ") { best = (size, cleaned); break }
+        }
+        return best?.text
+    }
+}

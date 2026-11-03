@@ -3,6 +3,27 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-11-03
+
+### Implemented Updates
+- v2 재작성 시작. Next.js 웹앱은 `legacy-web` 브랜치로 보존하고 main은 SwiftPM 기반 네이티브 macOS 앱으로 교체했다.
+- 문서 모델(`Paper`/`Translation`, `translation.json`)과 arXiv HTML(LaTeXML)·ar5iv importer, PDF 폴백 importer를 추가했다.
+- 문장 분할(NLTokenizer + 약어 보정)과 인라인 수식 자리표시자(`⟦m12⟧`)를 도입했다.
+- Claude CLI / Codex CLI provider, JSON 스키마 구조화 출력, 문장 대응 검증(`AlignmentValidator`), 배치·동시성·재개 가능한 `TranslationRunner`를 추가했다.
+- reader.html/css/js(KaTeX 번들)를 추가했다. 번역/대조 모드, `data-group` 기반 양방향 문장 hover, 인라인 SVG 그림, 표·목록·코드 렌더링.
+- SwiftUI 앱: 라이브러리 사이드바, WKWebView 읽기 화면과 JS 브리지, PDF 패널(문단 클릭 시 이동), 설정 창.
+- vault 내보내기: `11_Translations/<slug>/` + `번역.md` + inbox 템플릿 노트 생성, 기존 노트는 frontmatter만 병합.
+- `paperlens-cli` (import/stats/sentences/translate/show/render/export-vault/health), `scripts/build_app.sh`.
+
+### Improvements
+- Claude CLI를 `--bare` 없이 `--system-prompt` + `--tools ""`로 호출해 호출당 컨텍스트를 약 38k에서 17k 토큰으로 줄였다.
+- LaTeXML이 `</a>illustrates`처럼 참조 뒤 공백을 빼는 경우를 추출 단계에서 보정한다.
+
+### Open Notes
+- PDF 폴백은 문단·제목 휴리스틱만 있다. 수식은 텍스트로 남고 그림은 PDF 패널에서만 본다.
+- 번역 품질: Claude(sonnet)는 6문단 약 45초, Codex(기본 모델, low)는 4문단 약 18초. 용어 순서 규칙(영어 먼저) 강화 후 prompt version v2-2.
+- 앱 화면은 아직 사용자가 직접 확인하지 않았다.
+
 ## 2026-04-13
 
 ### Implemented Updates
