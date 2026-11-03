@@ -113,9 +113,10 @@ public struct PaperDocument: Codable, Hashable, Sendable {
         return Progress(total: all.count, done: done, failed: failed)
     }
 
-    /// Paragraphs that still need translation under the given prompt version.
-    public func pendingParagraphs(promptVersion: String, retryFailed: Bool = true) -> [Paragraph] {
+    /// Paragraphs that still need translation under the given prompt version. `force` returns all of them.
+    public func pendingParagraphs(promptVersion: String, retryFailed: Bool = true, force: Bool = false) -> [Paragraph] {
         paper.translatableParagraphs().filter { p in
+            if force { return true }
             guard let t = translation.paragraphs[p.id] else { return true }
             if t.sourceHash != Hashing.sha256(p.text) { return true }
             if t.promptVersion != promptVersion { return true }

@@ -66,6 +66,9 @@ struct AppCommands: Commands {
                 .disabled(store.selectedID == nil || !store.isTranslatingSelected)
             Button("실패 문단 다시 시도") { store.retryFailedSelected() }
                 .disabled(store.selectedID == nil)
+            Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }
+                .keyboardShortcut("t", modifiers: [.command, .shift, .option])
+                .disabled(store.selectedID == nil || store.isTranslatingSelected)
             Divider()
             Button("Vault로 내보내기") { store.exportSelected() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])

@@ -43,7 +43,16 @@ struct LibraryEntry: Codable, Identifiable, Hashable {
 final class AppStore: ObservableObject {
     static let shared = AppStore()
 
-    @Published var settings: AppSettings { didSet { if settings != oldValue { settings.save() } } }
+    @Published var settings: AppSettings {
+        didSet {
+            if settings != oldValue {
+                settings.save()
+                providerHolder.set(settings.makeProvider())
+            }
+        }
+    }
+    /// Thread-safe snapshot of the provider built from the current settings; runners read it per batch.
+    private let providerHolder = ProviderHolder()
     @Published private(set) var library: [LibraryEntry] = []
     @Published var selectedID: String? { didSet { if selectedID != oldValue { selectionChanged() } } }
     @Published var readerMode: ReaderMode = .translation
@@ -75,6 +84,8 @@ final class AppStore: ObservableObject {
         rootDirectory = support.appendingPathComponent("PaperLens", isDirectory: true)
         papersDirectory = rootDirectory.appendingPathComponent("papers", isDirectory: true)
         settings = AppSettings.load()
+        providerHolder.set(settings.makeProvider())
+        refreshModelCatalog()
         try? FileManager.default.createDirectory(at: papersDirectory, withIntermediateDirectories: true)
         loadLibrary()
         do {
@@ -288,15 +299,39 @@ final class AppStore: ObservableObject {
         translate(id, only: failed)
     }
 
-    func translate(_ id: String, only: Set<String>? = nil) {
+    /// "codex · gpt-6.1-sol · low" for the toolbar.
+    var engineLabel: String {
+        if settings.providerID == "codex-cli" {
+            let model = settings.codexModel.isEmpty ? (codexCatalog?.defaultModel ?? "기본") : settings.codexModel
+            let effort = settings.codexEffort.isEmpty ? "" : " · \(settings.codexEffort)"
+            return "codex · \(model)\(effort)"
+        }
+        return "claude · \(settings.claudeModel.isEmpty ? "기본" : settings.claudeModel)"
+    }
+
+    /// Discards the existing translation and redoes the whole paper with the current engine and model.
+    func retranslateSelected() {
+        guard let id = selectedID, let entry = entry(id) else { return }
+        if tasks[id] != nil { flash("번역이 진행 중입니다. 먼저 취소하세요."); return }
+        let alert = NSAlert()
+        alert.messageText = "현재 설정으로 다시 번역"
+        alert.informativeText = "\(entry.title)\n\n기존 번역을 버리고 \(engineLabel) 로 전체를 다시 번역합니다. 번역된 문단부터 차례로 바뀌며, CLI 사용량이 다시 소모됩니다."
+        alert.addButton(withTitle: "다시 번역")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        translate(id, force: true)
+    }
+
+    func translate(_ id: String, only: Set<String>? = nil, force: Bool = false) {
         guard tasks[id] == nil, let entry = entry(id), let doc = document(for: id) else { return }
         let dir = directory(for: entry)
-        let provider = settings.makeProvider()
+        let holder = providerHolder
         var options = TranslationOptions()
         options.concurrency = max(1, settings.concurrency)
         options.onlyParagraphIDs = only
+        options.force = force
         update(id) { $0.status = .translating }
-        let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
+        let runner = TranslationRunner(document: doc, directory: dir, providerFactory: { holder.get() })
         let task = Task { [weak self] in
             do {
                 let result = try await runner.run(options: options) { event in
@@ -436,5 +471,21 @@ extension AppStore: ReaderControllerDelegate {
 
     func readerDidOpenImage(_ url: URL) {
         NSWorkspace.shared.open(url)
+    }
+}
+
+
+/// Lets background translation batches read the provider that matches the latest settings.
+final class ProviderHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var provider: (any TranslationProvider)?
+
+    func set(_ p: any TranslationProvider) {
+        lock.lock(); provider = p; lock.unlock()
+    }
+
+    func get() -> any TranslationProvider {
+        lock.lock(); defer { lock.unlock() }
+        return provider ?? ClaudeCLIProvider()
     }
 }

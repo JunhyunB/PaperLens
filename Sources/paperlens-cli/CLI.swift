@@ -34,7 +34,7 @@ struct CLI {
           stats <dir>                                                      문서 통계
           sentences <dir> [--limit N]                                      문장 분할 샘플
           translate <dir> [--provider claude-cli|codex-cli] [--model M]
-                          [--limit N] [--concurrency N] [--timeout S] [--no-retry-failed]
+                          [--limit N] [--concurrency N] [--timeout S] [--no-retry-failed] [--force]
           show <dir> [--limit N]                                           번역 결과 샘플 (원문/번역 대응)
           render <dir> [--mode translation|compare]                        <dir>/preview.html + reader/ 생성
           export-vault <dir> --vault <vault-root>                          11_Translations + 10_INBOX 노트 생성
@@ -173,6 +173,7 @@ struct CLI {
         if let l = Int(opts.values["limit"] ?? "") { options.limit = l }
         if let c = Int(opts.values["concurrency"] ?? "") { options.concurrency = c }
         options.retryFailed = !opts.flags.contains("no-retry-failed")
+        options.force = opts.flags.contains("force")
 
         print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
         let runner = TranslationRunner(document: doc, directory: dir, provider: provider)

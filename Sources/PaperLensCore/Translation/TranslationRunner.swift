@@ -10,6 +10,8 @@ public struct TranslationOptions: Sendable {
     public var limit: Int? = nil
     /// Restrict to these paragraph ids (retry a single paragraph).
     public var onlyParagraphIDs: Set<String>? = nil
+    /// Re-translate everything, discarding existing translations as batches complete.
+    public var force = false
 
     public init() {}
 }
@@ -26,21 +28,26 @@ public enum TranslationEvent: Sendable {
 
 /// Translates the pending paragraphs of a document, saving after every batch so work can resume.
 public actor TranslationRunner {
-    private let provider: any TranslationProvider
+    /// Called at the start of every batch, so settings changed mid-run apply to the next batch.
+    private let providerFactory: @Sendable () -> any TranslationProvider
     private let directory: URL
     private var document: PaperDocument
 
     public init(document: PaperDocument, directory: URL, provider: any TranslationProvider) {
+        self.init(document: document, directory: directory, providerFactory: { provider })
+    }
+
+    public init(document: PaperDocument, directory: URL, providerFactory: @escaping @Sendable () -> any TranslationProvider) {
         self.document = document
         self.directory = directory
-        self.provider = provider
+        self.providerFactory = providerFactory
     }
 
     public var current: PaperDocument { document }
 
     public func run(options: TranslationOptions = TranslationOptions(),
                     onEvent: @escaping @Sendable (TranslationEvent) -> Void) async throws -> PaperDocument {
-        var pending = document.pendingParagraphs(promptVersion: options.promptVersion, retryFailed: options.retryFailed)
+        var pending = document.pendingParagraphs(promptVersion: options.promptVersion, retryFailed: options.retryFailed, force: options.force)
         if let only = options.onlyParagraphIDs { pending = pending.filter { only.contains($0.id) } }
         if let limit = options.limit { pending = Array(pending.prefix(limit)) }
         let batches = Batcher.batches(pending, maxParagraphs: options.maxParagraphsPerBatch, maxCharacters: options.maxCharactersPerBatch)
@@ -51,7 +58,7 @@ public actor TranslationRunner {
         }
 
         let title = document.paper.title.text
-        let provider = self.provider
+        let providerFactory = self.providerFactory
         let promptVersion = options.promptVersion
 
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -63,6 +70,7 @@ public actor TranslationRunner {
                     let ids = batch.map(\.id)
                     onEvent(.batchStarted(ids: ids))
                     let started = Date()
+                    let provider = providerFactory()
                     let results = await Self.translateBatch(batch, title: title, provider: provider, promptVersion: promptVersion, onEvent: onEvent)
                     try Task.checkCancellation()
                     await self.apply(results)

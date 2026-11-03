@@ -28,6 +28,7 @@ struct ContentView: View {
             .disabled(store.selectedID == nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            EngineMenu()
             if let message = store.statusMessage {
                 Text(message)
                     .font(.callout)
@@ -130,5 +131,50 @@ struct AddPaperSheet: View {
         let text = input
         dismiss()
         store.addPaper(text)
+    }
+}
+
+
+/// Quick engine/model switch. Changes are saved at once and used from the next translation batch on.
+struct EngineMenu: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        Menu {
+            Picker("엔진", selection: $store.settings.providerID) {
+                Text("Claude CLI").tag("claude-cli")
+                Text("Codex CLI").tag("codex-cli")
+            }
+            if store.settings.providerID == "codex-cli" {
+                let models = (store.codexCatalog?.models ?? []).filter { $0.group == "codex" }
+                Picker("모델", selection: $store.settings.codexModel) {
+                    Text("CLI 기본값" + (store.codexCatalog?.defaultModel.map { " (\($0))" } ?? "")).tag("")
+                    ForEach(models) { Text($0.id).tag($0.id) }
+                    if !store.settings.codexModel.isEmpty, !models.contains(where: { $0.id == store.settings.codexModel }) {
+                        Text(store.settings.codexModel).tag(store.settings.codexModel)
+                    }
+                }
+                let efforts = models.first(where: { $0.id == store.settings.codexModel })?.efforts ?? ["low", "medium", "high", "xhigh"]
+                Picker("Reasoning", selection: $store.settings.codexEffort) {
+                    Text("CLI 기본값").tag("")
+                    ForEach(efforts, id: \.self) { Text($0).tag($0) }
+                }
+            } else {
+                let models = store.claudeModels
+                Picker("모델", selection: $store.settings.claudeModel) {
+                    ForEach(models) { Text($0.id).tag($0.id) }
+                    if !models.contains(where: { $0.id == store.settings.claudeModel }) {
+                        Text(store.settings.claudeModel.isEmpty ? "(기본)" : store.settings.claudeModel).tag(store.settings.claudeModel)
+                    }
+                }
+            }
+            Divider()
+            Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }
+                .disabled(store.selectedID == nil || store.isTranslatingSelected)
+            SettingsLink { Text("설정...") }
+        } label: {
+            Label(store.engineLabel, systemImage: "cpu")
+        }
+        .help("번역 엔진과 모델. 바꾸면 바로 저장되고 다음 배치부터 적용됩니다.")
     }
 }
