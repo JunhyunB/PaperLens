@@ -34,7 +34,7 @@ export default function PageSpreadView({
   const lastMeasuredWidthRef = useRef(0);
   const [pages, setPages] = useState<PageRenderInfo[]>([]);
   const [rendering, setRendering] = useState(false);
-  const [activeSentenceKey, setActiveSentenceKey] = useState<string | null>(null);
+  const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [containerWidth, setContainerWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -96,22 +96,6 @@ export default function PageSpreadView({
     const availableHeight = Math.max(320, viewportHeight * 0.75 - 24);
     return Math.min(availableWidth / page.width, availableHeight / page.height);
   }, [containerWidth, pages, viewportHeight]);
-
-  const sentenceSegmenter = useMemo(() => {
-    try {
-      return new Intl.Segmenter('en', { granularity: 'sentence' });
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const translationSentenceSegmenter = useMemo(() => {
-    try {
-      return new Intl.Segmenter('ko', { granularity: 'sentence' });
-    } catch {
-      return null;
-    }
-  }, []);
 
   useEffect(() => {
     if (!fileUrl) {
@@ -210,33 +194,6 @@ export default function PageSpreadView({
       </span>
     );
   };
-
-  const splitSentences = (text: string, locale: 'source' | 'translation'): string[] => {
-    const segmenter = locale === 'source' ? sentenceSegmenter : translationSentenceSegmenter;
-    if (segmenter) {
-      const parts = Array.from(segmenter.segment(text))
-        .map((item) => item.segment.trim())
-        .filter(Boolean);
-      if (parts.length > 0) {
-        return parts;
-      }
-    }
-
-    return text
-      .split(/(?<=[.!?])\s+/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-  };
-
-  const getSentenceBucketCount = (segment: Segment, translation?: Translation): number => {
-    const sourceCount = splitSentences(segment.text, 'source').length || 1;
-    const translationCount = translation
-      ? splitSentences(translation.translated_text, 'translation').length || 1
-      : 1;
-    return Math.max(sourceCount, translationCount, 1);
-  };
-
-  const getBucketKey = (segmentId: string, bucketIndex: number) => `${segmentId}:${bucketIndex}`;
 
   const changeZoom = useCallback((delta: number) => {
     setZoom((current) => {
@@ -369,7 +326,7 @@ export default function PageSpreadView({
                         }}
                       >
                         <div
-                          className="absolute left-0 top-0 rounded-lg bg-white p-2 shadow-sm"
+                          className="absolute left-0 top-0 overflow-hidden rounded-lg bg-white shadow-sm"
                           style={{
                             width: `${page.width}px`,
                             height: `${page.height}px`,
@@ -389,48 +346,38 @@ export default function PageSpreadView({
                             }}
                             className="block h-full w-full"
                           />
-                          <div className="absolute inset-0">
-                            {items.map((seg) => {
-                              const translation = translations.get(seg.id);
-                              const bucketCount = getSentenceBucketCount(seg, translation);
-                              const bbox = JSON.parse(seg.bbox_json) as {
-                                x: number;
-                                y: number;
-                                width: number;
-                                height: number;
-                              };
+                        <div className="absolute inset-0">
+                          {items.map((seg) => {
+                            const bbox = JSON.parse(seg.bbox_json) as {
+                              x: number;
+                              y: number;
+                              width: number;
+                              height: number;
+                            };
+                            const isActive = activeSegmentId === seg.id;
 
-                              return Array.from({ length: bucketCount }, (_, index) => {
-                                const key = getBucketKey(seg.id, index);
-                                const boxHeightPercent = (bbox.height / page.height) * 100 / bucketCount;
-                                const topPercent = (bbox.y / page.height) * 100 + boxHeightPercent * index;
-                                const leftPercent = (bbox.x / page.width) * 100;
-                                const widthPercent = (bbox.width / page.width) * 100;
-                                const isActive = activeSentenceKey === key;
-
-                                return (
-                                  <button
-                                    key={key}
-                                    type="button"
-                                    aria-label={`sentence-${key}`}
-                                    onMouseEnter={() => setActiveSentenceKey(key)}
-                                    onMouseLeave={() => setActiveSentenceKey(null)}
-                                    className={`absolute rounded-md border transition-colors ${
-                                      isActive
-                                        ? 'border-blue-500 bg-blue-200/40'
-                                        : 'border-transparent bg-transparent hover:border-blue-300/80 hover:bg-blue-100/25'
-                                    }`}
-                                    style={{
-                                      top: `${topPercent}%`,
-                                      left: `${leftPercent}%`,
-                                      width: `${widthPercent}%`,
-                                      height: `${Math.max(2, boxHeightPercent)}%`,
-                                    }}
-                                  />
-                                );
-                              });
-                            })}
-                          </div>
+                            return (
+                              <button
+                                key={seg.id}
+                                type="button"
+                                aria-label={`segment-${seg.id}`}
+                                onMouseEnter={() => setActiveSegmentId(seg.id)}
+                                onMouseLeave={() => setActiveSegmentId(null)}
+                                className={`absolute rounded-md border transition-colors ${
+                                  isActive
+                                    ? 'border-blue-500 bg-blue-200/35'
+                                    : 'border-transparent bg-transparent hover:border-blue-300/80 hover:bg-blue-100/20'
+                                }`}
+                                style={{
+                                  top: `${(bbox.y / page.height) * 100}%`,
+                                  left: `${(bbox.x / page.width) * 100}%`,
+                                  width: `${(bbox.width / page.width) * 100}%`,
+                                  height: `${Math.max(2, (bbox.height / page.height) * 100)}%`,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
                         </div>
                       </div>
                     </div>
@@ -458,16 +405,19 @@ export default function PageSpreadView({
                       const translation = translations.get(seg.id);
                       const isHeading = seg.type === 'heading';
                       const isFormula = seg.type === 'formula';
-                      const translationSentences = translation
-                        ? splitSentences(translation.translated_text, 'translation')
-                        : [];
-                      const sourceSentences = splitSentences(seg.text, 'source');
-                      const bucketCount = getSentenceBucketCount(seg, translation);
+                      const isActive = activeSegmentId === seg.id;
 
                       return (
-                        <div key={seg.id} className={`mb-4 last:mb-0 ${isHeading ? 'mt-6' : ''}`}>
+                        <div
+                          key={seg.id}
+                          className={`mb-4 last:mb-0 rounded-lg px-2 py-1 transition-colors ${
+                            isHeading ? 'mt-6' : ''
+                          } ${isActive ? 'bg-blue-50 ring-1 ring-blue-200' : 'hover:bg-slate-100/70'}`}
+                          onMouseEnter={() => setActiveSegmentId(seg.id)}
+                          onMouseLeave={() => setActiveSegmentId(null)}
+                        >
                           {translation ? (
-                            <div
+                            <p
                               className={`leading-8 text-slate-800 ${
                                 isHeading ? 'text-xl font-bold tracking-tight' : 'text-[15px]'
                               } ${
@@ -476,58 +426,12 @@ export default function PageSpreadView({
                                   : ''
                               }`}
                             >
-                              {(translationSentences.length > 0 ? translationSentences : [translation.translated_text]).map(
-                                (sentence, index, arr) => {
-                                  const bucketIndex = Math.min(
-                                    bucketCount - 1,
-                                    Math.floor((index / Math.max(arr.length, 1)) * bucketCount)
-                                  );
-                                  const key = getBucketKey(seg.id, bucketIndex);
-                                  const isActive = activeSentenceKey === key;
-
-                                  return (
-                                    <span
-                                      key={key}
-                                      onMouseEnter={() => setActiveSentenceKey(key)}
-                                      onMouseLeave={() => setActiveSentenceKey(null)}
-                                      className={`rounded px-1 py-0.5 transition-colors ${
-                                        isActive ? 'bg-blue-100 text-blue-900' : 'hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      {sentence}
-                                      {index < arr.length - 1 ? ' ' : ''}
-                                    </span>
-                                  );
-                                }
-                              )}
-                            </div>
+                              {translation.translated_text}
+                            </p>
                           ) : jobStatus === 'running' || rendering ? (
                             <div className="h-5 rounded bg-slate-200 animate-pulse" />
                           ) : (
-                            <div className="text-[15px] italic leading-8 text-slate-400">
-                              {(sourceSentences.length > 0 ? sourceSentences : [seg.text]).map((sentence, index, arr) => {
-                                const bucketIndex = Math.min(
-                                  bucketCount - 1,
-                                  Math.floor((index / Math.max(arr.length, 1)) * bucketCount)
-                                );
-                                const key = getBucketKey(seg.id, bucketIndex);
-                                const isActive = activeSentenceKey === key;
-
-                                return (
-                                  <span
-                                    key={key}
-                                    onMouseEnter={() => setActiveSentenceKey(key)}
-                                    onMouseLeave={() => setActiveSentenceKey(null)}
-                                    className={`rounded px-1 py-0.5 transition-colors ${
-                                      isActive ? 'bg-blue-100 text-blue-900' : 'hover:bg-slate-100'
-                                    }`}
-                                  >
-                                    {sentence}
-                                    {index < arr.length - 1 ? ' ' : ''}
-                                  </span>
-                                );
-                              })}
-                            </div>
+                            <p className="text-[15px] italic leading-8 text-slate-400">{seg.text}</p>
                           )}
                         </div>
                       );

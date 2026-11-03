@@ -3,7 +3,7 @@ import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import type { BBox } from '@/types';
 import crypto from 'crypto';
 
-export const EXTRACTOR_VERSION = 'pdfjs-5.x-v2';
+export const EXTRACTOR_VERSION = 'pdfjs-5.x-v3';
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
 const AFFILIATION_PATTERN =
@@ -77,8 +77,12 @@ export async function extractSegments(pdfBuffer: Buffer): Promise<ExtractionResu
       const trimmedText = para.text.trim();
       if (trimmedText.length === 0) continue;
 
-      const segType = classifySegment(trimmedText);
+      let segType = classifySegment(trimmedText);
       const shouldEndFrontMatter = pageNum === 1 && isFrontMatterBoundary(trimmedText);
+
+      if (pageNum === 1 && !frontMatterEnded && isLikelyPaperTitle(trimmedText)) {
+        segType = 'heading';
+      }
 
       if (shouldSkipSegment(trimmedText, segType, pageNum, frontMatterEnded)) {
         if (shouldEndFrontMatter) {
@@ -234,6 +238,35 @@ function isLikelyAuthorLine(text: string): boolean {
   return tokens.every((token) => /^[A-ZŁ][A-Za-zŁł.'-]*$/.test(token));
 }
 
+function isLikelyPaperTitle(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 18 || trimmed.length > 160) {
+    return false;
+  }
+
+  if (EMAIL_PATTERN.test(trimmed) || AFFILIATION_PATTERN.test(trimmed) || FOOTNOTE_PATTERN.test(trimmed)) {
+    return false;
+  }
+
+  const tokens = trimmed
+    .replace(/[*†‡:]/g, ' ')
+    .split(/\s+/)
+    .map((token) => token.replace(/[.,]/g, ''))
+    .filter(Boolean);
+
+  if (tokens.length < 4 || tokens.length > 16) {
+    return false;
+  }
+
+  return tokens.every((token) => {
+    const lower = token.toLowerCase();
+    if (TITLE_STOPWORDS.has(lower)) {
+      return true;
+    }
+    return /^[A-ZŁ][A-Za-zŁł-]*$/.test(token);
+  });
+}
+
 function shouldSkipSegment(
   text: string,
   segType: 'paragraph' | 'heading' | 'caption' | 'formula',
@@ -248,9 +281,16 @@ function shouldSkipSegment(
   if (/^[*†‡]/.test(trimmed) || FOOTNOTE_PATTERN.test(trimmed)) return true;
 
   if (pageNum === 1 && !frontMatterEnded) {
+    if (isLikelyPaperTitle(trimmed)) return false;
+    if (shouldEndFrontMatter(trimmed)) return false;
     if (AFFILIATION_PATTERN.test(trimmed) && trimmed.length <= 120) return true;
     if (isLikelyAuthorLine(trimmed)) return true;
+    if (trimmed.length <= 180) return true;
   }
 
   return false;
+}
+
+function shouldEndFrontMatter(text: string): boolean {
+  return isFrontMatterBoundary(text);
 }

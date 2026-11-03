@@ -6,6 +6,7 @@
 ## 2026-04-13
 
 ### Implemented Updates
+- 첫 페이지 front matter에서 제목만 남기고 저자/소속/이메일/기여 주석을 더 강하게 제외하도록 추출 규칙을 보강하고, 제목은 heading으로 승격해 번역본에서도 더 크게 표시되게 조정했다.
 - 페이지별 `PDF | 번역(내부 스크롤)` 카드형 레이아웃을 복구하고, 카드형 레이아웃 안에서 번역 새로고침과 빈 상태 헤더도 함께 보이도록 조정했다.
 - `codex-cli` provider를 stdin 기반 `codex exec -` 호출로 바꿔 non-TTY 서버 child process에서 느려지거나 꼬이던 실행 경로를 안정화하고, 기본 provider도 다시 Codex 우선으로 조정했다.
 - PDF 렌더를 `devicePixelRatio` 대응 고해상도 canvas로 바꿔 원본 PDF 표시가 흐리게 보이던 문제를 완화했다.
