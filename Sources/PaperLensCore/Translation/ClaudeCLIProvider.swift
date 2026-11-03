@@ -1,6 +1,6 @@
 import Foundation
 
-/// Translates through the Claude Code CLI: `claude -p --output-format json --json-schema ...`.
+/// Calls the Claude Code CLI: `claude -p --output-format json --json-schema ... --system-prompt ... --tools ""`.
 public struct ClaudeCLIProvider: TranslationProvider {
     public let id = "claude-cli"
     public let displayName = "Claude CLI"
@@ -30,19 +30,18 @@ public struct ClaudeCLIProvider: TranslationProvider {
         return ProviderHealth(installed: true, executablePath: exe.path, version: version.isEmpty ? nil : version)
     }
 
-    public func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput] {
+    public func completeJSON(instructions: String, input: String, schema: String) async throws -> Any {
         let exe = try executable()
         // No --bare: it skips keychain reads, so subscription (OAuth) auth fails. Instead trim the
         // context: own system prompt, no tools, empty working directory (no CLAUDE.md discovery).
-        var args = ["-p", "--output-format", "json", "--json-schema", TranslationPrompt.outputSchemaJSON,
+        var args = ["-p", "--output-format", "json", "--json-schema", schema,
                     "--no-session-persistence", "--tools", "",
-                    "--system-prompt", TranslationPrompt.instructions(paperTitle: request.paperTitle)]
+                    "--system-prompt", instructions]
         if let model, !model.isEmpty { args += ["--model", model] }
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-claude", isDirectory: true)
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        let prompt = TranslationPrompt.input(request)
-        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: prompt, workingDirectory: work, timeout: timeout)
+        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: input, workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
         let combined = result.stdout + "\n" + result.stderr
@@ -52,35 +51,31 @@ public struct ClaudeCLIProvider: TranslationProvider {
         guard result.exitCode == 0 else {
             throw TranslationError.cliFailed(code: result.exitCode, detail: Self.firstLine(result.stderr.isEmpty ? result.stdout : result.stderr))
         }
-        return try Self.parse(stdout: result.stdout)
+        return try Self.parseObject(stdout: result.stdout)
     }
 
-    static func parse(stdout: String) throws -> [ParagraphOutput] {
+    static func parseObject(stdout: String) throws -> Any {
         guard let top = ProviderOutputParser.firstJSONObject(in: stdout) else {
             throw TranslationError.invalidOutput(firstLine(stdout))
         }
-        if let dict = top as? [String: Any] {
-            if let isError = dict["is_error"] as? Bool, isError {
-                let msg = (dict["result"] as? String) ?? "is_error"
-                if looksLikeAuthProblem(msg) { throw TranslationError.authExpired(firstLine(msg)) }
-                throw TranslationError.cliFailed(code: 1, detail: firstLine(msg))
-            }
-            if let structured = dict["structured_output"], let out = ProviderOutputParser.paragraphs(fromJSONObject: structured) {
-                return out
-            }
-            if let out = ProviderOutputParser.paragraphs(fromJSONObject: dict) { return out }
-            if let text = dict["result"] as? String, let inner = ProviderOutputParser.firstJSONObject(in: text),
-               let out = ProviderOutputParser.paragraphs(fromJSONObject: inner) {
-                return out
-            }
+        guard let dict = top as? [String: Any] else { return top }
+        if let isError = dict["is_error"] as? Bool, isError {
+            let msg = (dict["result"] as? String) ?? "is_error"
+            if looksLikeAuthProblem(msg) { throw TranslationError.authExpired(firstLine(msg)) }
+            throw TranslationError.cliFailed(code: 1, detail: firstLine(msg))
         }
-        throw TranslationError.invalidOutput("paragraphs 필드를 찾을 수 없음: " + firstLine(stdout))
+        if let structured = dict["structured_output"] as? [String: Any] { return structured }
+        if dict["type"] as? String == "result" {
+            if let text = dict["result"] as? String, let inner = ProviderOutputParser.firstJSONObject(in: text) { return inner }
+            throw TranslationError.invalidOutput("structured_output 없음: " + firstLine(stdout))
+        }
+        return dict
     }
 
     static func looksLikeAuthProblem(_ text: String) -> Bool {
         let lower = text.lowercased()
         return lower.contains("not logged in") || lower.contains("please run /login") || lower.contains("invalid api key")
-            || lower.contains("authentication_error") || lower.contains("oauth token") && lower.contains("expired")
+            || lower.contains("authentication_error") || (lower.contains("oauth token") && lower.contains("expired"))
             || lower.contains("please log in")
     }
 

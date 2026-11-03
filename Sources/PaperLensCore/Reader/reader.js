@@ -488,7 +488,8 @@
     const selection = window.getSelection && window.getSelection();
     if (selection && !selection.isCollapsed && String(selection).trim()) return;
     const id = row.dataset.pid;
-    post('paragraphClick', { id: id });
+    const groupEl = t.closest('[data-group]');
+    post('paragraphClick', { id: id, group: groupEl ? groupEl.dataset.group : null, sid: groupEl && groupEl.dataset.sid ? groupEl.dataset.sid : null });
     if (state.mode === 'translation') api.toggleOriginal(id);
   }
 

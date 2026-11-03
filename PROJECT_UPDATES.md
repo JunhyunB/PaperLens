@@ -14,6 +14,8 @@
 - SwiftUI 앱: 라이브러리 사이드바, WKWebView 읽기 화면과 JS 브리지, PDF 패널(문단 클릭 시 이동), 설정 창.
 - vault 내보내기: `11_Translations/<slug>/` + `번역.md` + inbox 템플릿 노트 생성, 기존 노트는 frontmatter만 병합.
 - `paperlens-cli` (import/stats/sentences/translate/show/render/export-vault/health/models), `scripts/build_app.sh`.
+- PDF 폴백 논문의 깨진 수식을 복원하는 `MathRestorer`를 추가했다. 수식 잔해가 있는 문단을 골라 현재 엔진에 보내 LaTeX(`$...$`)로 다시 쓰게 하고, 결과를 arXiv HTML과 같은 `⟦m12⟧` 자리표시자로 바꿔 KaTeX로 렌더한다. PDF 가져오기 후 자동 실행(설정으로 끔), 논문 메뉴 "PDF 수식 복원", CLI `restore-math`. 수식 번호 `\tag{n}`은 떼어 "(n)"으로 붙인다.
+- PDF 패널 이동을 고쳤다. 클릭한 문장(번역 문장이면 대응 원문 문장들)을 전부 찾아 노란 하이라이트 주석으로 칠하고 첫 문장을 화면 가운데로 스크롤한다. 문장 전체 → 앞 14/10/7/5/4단어 → 중간 6단어 순으로 검색한다.
 - 설정 변경의 적용 시점을 정리했다. 러너가 배치마다 현재 설정의 provider를 새로 받으므로 진행 중인 번역도 다음 배치부터 바뀐 엔진·모델을 쓴다. 툴바에 엔진·모델 메뉴를 넣었고, "현재 설정으로 다시 번역"(⌥⇧⌘T, CLI `--force`)으로 기존 번역을 버리고 전체를 다시 돌릴 수 있다.
 - 설정 창의 모델 선택을 목록(picker)으로 바꿨다. Codex는 `~/.codex/models_cache.json`(codex가 실행될 때마다 갱신)을 읽어 모델·지원 reasoning 단계를 보여주고, Claude CLI는 목록 명령이 없어 별칭(fable/opus/sonnet/haiku)+전체 id 내장 목록에 직접 입력을 더했다 (`ModelCatalog`).
 

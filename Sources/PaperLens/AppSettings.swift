@@ -15,6 +15,7 @@ struct AppSettings: Codable, Equatable {
     var autoTranslate = true
     var autoExport = true
     var downloadPDF = true
+    var restorePDFMath = true
     var fontSize = 17
     var theme = "auto"
 

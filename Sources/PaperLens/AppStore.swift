@@ -75,7 +75,8 @@ final class AppStore: ObservableObject {
     private var statusTimer: Timer?
 
     struct PDFJump: Equatable {
-        var text: String
+        /// Sentence texts to find and highlight, in order. The first one is scrolled into view.
+        var texts: [String]
         var token: Int
     }
 
@@ -278,7 +279,73 @@ final class AppStore: ObservableObject {
         }
         flash("가져오기 완료: \(document.paper.title.text)")
         if selectedID == id { selectionChanged() }
-        if settings.autoTranslate { translate(id) }
+        if settings.autoTranslate {
+            if document.paper.source == .pdf, settings.restorePDFMath { restoreMath(id, thenTranslate: true) } else { translate(id) }
+        }
+    }
+
+    // MARK: - PDF math restoration
+
+    var selectedIsPDFSource: Bool {
+        selectedID.flatMap(document(for:))?.paper.source == .pdf
+    }
+
+    func restoreMathSelected() {
+        guard let id = selectedID else { return }
+        restoreMath(id, thenTranslate: true)
+    }
+
+    /// Rebuilds garbled PDF math as LaTeX through the current engine, then (optionally) translates.
+    func restoreMath(_ id: String, thenTranslate: Bool) {
+        guard tasks[id] == nil, let entry = entry(id), let doc = document(for: id) else { return }
+        let candidates = MathRestorer.candidates(in: doc).count
+        guard candidates > 0 else {
+            flash("수식 복원이 필요한 문단이 없습니다")
+            if thenTranslate { translate(id) }
+            return
+        }
+        let dir = directory(for: entry)
+        let holder = providerHolder
+        var options = RestorationOptions()
+        options.concurrency = max(1, settings.concurrency)
+        update(id) { $0.status = .translating }
+        flash("수식 복원 시작: \(candidates)문단")
+        let runner = MathRestorationRunner(document: doc, directory: dir, providerFactory: { holder.get() })
+        let task = Task { [weak self] in
+            do {
+                let result = try await runner.run(options: options) { event in
+                    Task { @MainActor [weak self] in
+                        switch event {
+                        case .batchFinished(let applied, let rejected, _):
+                            self?.statusMessage = "수식 복원: \(applied.count)문단 적용" + (rejected.isEmpty ? "" : ", \(rejected.count) 거부")
+                        case .batchFailed(_, let error): self?.flash("수식 복원 실패: \(error)")
+                        default: break
+                        }
+                    }
+                }
+                await MainActor.run { self?.restorationFinished(id, document: result, thenTranslate: thenTranslate) }
+            } catch {
+                await MainActor.run {
+                    self?.tasks[id] = nil
+                    self?.activeTaskIDs.remove(id)
+                    self?.update(id) { $0.status = .ready }
+                    self?.flash("수식 복원 중단: \(error.localizedDescription)")
+                }
+            }
+        }
+        tasks[id] = task
+        activeTaskIDs.insert(id)
+    }
+
+    private func restorationFinished(_ id: String, document: PaperDocument, thenTranslate: Bool) {
+        tasks[id] = nil
+        activeTaskIDs.remove(id)
+        documents[id] = document
+        let restored = document.paper.meta.restoredMath?.count ?? 0
+        update(id) { $0.status = .ready; let p = document.progress; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+        flash("수식 복원 완료: 누적 \(restored)문단")
+        if selectedID == id { selectionChanged() }
+        if thenTranslate { translate(id) }
     }
 
     private func importFailed(_ id: String, error: Error) {
@@ -452,14 +519,39 @@ final class AppStore: ObservableObject {
 extension AppStore: ReaderControllerDelegate {
     func readerDidBecomeReady() {}
 
-    func readerDidClickParagraph(_ paragraphID: String) {
+    func readerDidClickParagraph(_ paragraphID: String, group: String?, sentenceID: String?) {
         guard let doc = selectedID.flatMap(document(for:)), let p = doc.paper.paragraph(id: paragraphID) else { return }
         guard pdfPanelVisible, selectedPDFURL != nil else { return }
-        let words = p.sentences.first?.text
-            .replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression)
-            .split(separator: " ").prefix(7).joined(separator: " ") ?? ""
-        guard !words.isEmpty else { return }
-        pdfJump = PDFJump(text: words, token: (pdfJump?.token ?? 0) + 1)
+        let sentences = Self.clickedSourceSentences(paragraph: p, translation: doc.translation.paragraphs[paragraphID],
+                                                    group: group, sentenceID: sentenceID)
+        let texts = sentences.map { $0.text.replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression) }
+            .map { TextNormalizer.collapseWhitespace($0) }
+            .filter { !$0.isEmpty }
+        guard !texts.isEmpty else { return }
+        pdfJump = PDFJump(texts: texts, token: (pdfJump?.token ?? 0) + 1)
+    }
+
+    /// Maps a clicked reader element (a source sentence, a translated sentence group, or the paragraph)
+    /// back to the source sentences it covers.
+    static func clickedSourceSentences(paragraph p: Paragraph, translation t: TranslatedParagraph?,
+                                       group: String?, sentenceID: String?) -> [Sentence] {
+        if let sentenceID, let s = p.sentences.first(where: { $0.id == sentenceID }) { return [s] }
+        guard let group, let colon = group.lastIndex(of: ":") else { return Array(p.sentences.prefix(1)) }
+        let key = group[group.index(after: colon)...]
+        if key == "*" { return p.sentences }
+        if key.hasPrefix("u"), let i = Int(key.dropFirst()), i < p.sentences.count { return [p.sentences[i]] }
+        guard let t, let k = Int(key), k < t.sentences.count else { return Array(p.sentences.prefix(1)) }
+        // Expand through shared source ids (n:m groups).
+        var ids = Set(t.sentences[k].src)
+        var changed = true
+        while changed {
+            changed = false
+            for s in t.sentences where !ids.isDisjoint(with: s.src) && !ids.isSuperset(of: s.src) {
+                ids.formUnion(s.src); changed = true
+            }
+        }
+        let picked = p.sentences.filter { ids.contains($0.id) }
+        return picked.isEmpty ? Array(p.sentences.prefix(1)) : picked
     }
 
     func readerDidRequestRetry(_ paragraphID: String) {

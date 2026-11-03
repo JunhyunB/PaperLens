@@ -76,7 +76,22 @@ public protocol TranslationProvider: Sendable {
     var displayName: String { get }
     var model: String? { get }
     func healthCheck() async -> ProviderHealth
+    /// One structured call: system instructions + user input, output constrained to the JSON schema.
+    /// Returns the decoded JSON object.
+    func completeJSON(instructions: String, input: String, schema: String) async throws -> Any
     func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput]
+}
+
+extension TranslationProvider {
+    public func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput] {
+        let object = try await completeJSON(instructions: TranslationPrompt.instructions(paperTitle: request.paperTitle),
+                                            input: TranslationPrompt.input(request),
+                                            schema: TranslationPrompt.outputSchemaJSON)
+        guard let out = ProviderOutputParser.paragraphs(fromJSONObject: object) else {
+            throw TranslationError.invalidOutput("paragraphs 필드를 찾을 수 없음")
+        }
+        return out
+    }
 }
 
 // MARK: - Shared output parsing

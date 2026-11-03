@@ -6,7 +6,7 @@ import PaperLensCore
 @MainActor
 protocol ReaderControllerDelegate: AnyObject {
     func readerDidBecomeReady()
-    func readerDidClickParagraph(_ paragraphID: String)
+    func readerDidClickParagraph(_ paragraphID: String, group: String?, sentenceID: String?)
     func readerDidRequestRetry(_ paragraphID: String)
     func readerTopParagraphChanged(_ paragraphID: String)
     func readerDidOpenImage(_ url: URL)
@@ -80,7 +80,10 @@ final class ReaderController: NSObject, ObservableObject {
         guard let dict = body as? [String: Any], let type = dict["type"] as? String else { return }
         switch type {
         case "ready": delegate?.readerDidBecomeReady()
-        case "paragraphClick": if let id = dict["id"] as? String { delegate?.readerDidClickParagraph(id) }
+        case "paragraphClick":
+            if let id = dict["id"] as? String {
+                delegate?.readerDidClickParagraph(id, group: dict["group"] as? String, sentenceID: dict["sid"] as? String)
+            }
         case "retry": if let id = dict["id"] as? String { delegate?.readerDidRequestRetry(id) }
         case "topParagraph": if let id = dict["id"] as? String { delegate?.readerTopParagraphChanged(id) }
         case "openImage":

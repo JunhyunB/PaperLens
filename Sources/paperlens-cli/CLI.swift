@@ -15,6 +15,7 @@ struct CLI {
             case "translate": try await runTranslate(args)
             case "health": await runHealth(args)
             case "models": runModels()
+            case "restore-math": try await runRestoreMath(args)
             case "show": try runShow(args)
             case "render": try runRender(args)
             case "export-vault": try runExportVault(args)
@@ -40,6 +41,8 @@ struct CLI {
           export-vault <dir> --vault <vault-root>                          11_Translations + 10_INBOX 노트 생성
           health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
           models                                                           엔진별 선택 가능한 모델 목록
+          restore-math <dir> [--provider ..] [--model M] [--limit N] [--concurrency N] [--all]
+                                                                           PDF 폴백 문단의 깨진 수식을 LLM으로 LaTeX 복원
         """)
     }
 
@@ -234,6 +237,33 @@ struct CLI {
         print("노트: \(result.noteURL.path) (\(result.createdNote ? "생성" : "frontmatter 갱신"))")
         print("번역: \(result.markdownURL.path)")
         print("폴더: \(result.translationDirectory.path)")
+    }
+
+    static func runRestoreMath(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let provider = makeProvider(opts)
+        var options = RestorationOptions()
+        if let l = Int(opts.values["limit"] ?? "") { options.limit = l }
+        if let c = Int(opts.values["concurrency"] ?? "") { options.concurrency = c }
+        options.includeRestored = opts.flags.contains("all")
+        print("provider: \(provider.id) model: \(provider.model ?? "(default)") 후보 문단: \(MathRestorer.candidates(in: doc, includeRestored: options.includeRestored).count)")
+        let runner = MathRestorationRunner(document: doc, directory: dir, providerFactory: { provider })
+        let started = Date()
+        _ = try await runner.run(options: options) { event in
+            switch event {
+            case .started(let total, let batches): print("복원 대상 \(total)개, 배치 \(batches)개")
+            case .batchStarted(let ids): print("배치 시작: \(ids.first ?? "")..\(ids.last ?? "") (\(ids.count))")
+            case .batchFinished(let applied, let rejected, let s):
+                print("배치 완료: 적용 \(applied.count), 거부 \(rejected.count), \(String(format: "%.1f", s))s")
+                for (id, why) in rejected { print("  거부 \(id): \(why)") }
+            case .batchFailed(let ids, let error): print("배치 실패 (\(ids.count)개): \(error)")
+            case .finished(let applied, let total): print("끝: \(applied)/\(total) 복원")
+            }
+        }
+        print("소요: \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
     }
 
     static func runModels() {

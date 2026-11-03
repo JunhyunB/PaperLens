@@ -1,13 +1,13 @@
 import Foundation
 
-/// Translates through the OpenAI Codex CLI: `codex exec --output-schema ... -o <file> -`.
+/// Calls the OpenAI Codex CLI: `codex exec --output-schema ... -o <file> -`.
 public struct CodexCLIProvider: TranslationProvider {
     public let id = "codex-cli"
     public let displayName = "Codex CLI"
     public var model: String?
     public var executableOverride: String?
     public var timeout: TimeInterval
-    /// "low" | "medium" | "high" | nil (CLI default)
+    /// "low" | "medium" | "high" | ... | nil (CLI default)
     public var reasoningEffort: String?
 
     public init(model: String? = nil, executableOverride: String? = nil, timeout: TimeInterval = 300, reasoningEffort: String? = "low") {
@@ -40,14 +40,14 @@ public struct CodexCLIProvider: TranslationProvider {
         return health
     }
 
-    public func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput] {
+    public func completeJSON(instructions: String, input: String, schema: String) async throws -> Any {
         let exe = try executable()
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-codex-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
 
         let schemaURL = work.appendingPathComponent("schema.json")
-        try TranslationPrompt.outputSchemaJSON.write(to: schemaURL, atomically: true, encoding: .utf8)
+        try schema.write(to: schemaURL, atomically: true, encoding: .utf8)
         let outURL = work.appendingPathComponent("out.json")
 
         var args = ["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", work.path,
@@ -56,7 +56,7 @@ public struct CodexCLIProvider: TranslationProvider {
         if let reasoningEffort, !reasoningEffort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(reasoningEffort)\""] }
         args.append("-")
 
-        let prompt = TranslationPrompt.build(request)
+        let prompt = instructions + "\n\n" + input
         let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: prompt, workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
@@ -64,13 +64,11 @@ public struct CodexCLIProvider: TranslationProvider {
         if Self.looksLikeAuthProblem(combined) {
             throw TranslationError.authExpired(String(combined.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)))
         }
-
-        if let data = try? Data(contentsOf: outURL), let obj = try? JSONSerialization.jsonObject(with: data),
-           let out = ProviderOutputParser.paragraphs(fromJSONObject: obj) {
-            return out
+        if let data = try? Data(contentsOf: outURL), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return obj
         }
-        if let obj = ProviderOutputParser.firstJSONObject(in: result.stdout), let out = ProviderOutputParser.paragraphs(fromJSONObject: obj) {
-            return out
+        if let obj = ProviderOutputParser.firstJSONObject(in: result.stdout) as? [String: Any] {
+            return obj
         }
         guard result.exitCode == 0 else {
             throw TranslationError.cliFailed(code: result.exitCode, detail: String((result.stderr.isEmpty ? result.stdout : result.stderr).suffix(300)))
@@ -81,6 +79,6 @@ public struct CodexCLIProvider: TranslationProvider {
     static func looksLikeAuthProblem(_ text: String) -> Bool {
         let lower = text.lowercased()
         return lower.contains("not logged in") || lower.contains("codex login") || lower.contains("401 unauthorized")
-            || lower.contains("authentication") && lower.contains("fail")
+            || (lower.contains("authentication") && lower.contains("fail"))
     }
 }

@@ -205,6 +205,8 @@ public struct PaperMeta: Codable, Hashable, Sendable {
     public var comment: String?
     public var primaryCategory: String?
     public var journalRef: String?
+    /// Paragraph ids whose garbled PDF math was rebuilt as LaTeX by the model (see MathRestorer).
+    public var restoredMath: [String]?
 
     public init(fetchedAt: Date = Date(), extractorVersion: String, sourceURL: String? = nil, pdfPath: String? = nil,
                 published: String? = nil, comment: String? = nil, primaryCategory: String? = nil, journalRef: String? = nil) {
@@ -257,6 +259,32 @@ public struct Paper: Codable, Hashable, Sendable {
 
     public func paragraph(id: String) -> Paragraph? {
         translatableParagraphs().first { $0.id == id }
+    }
+
+    /// Swaps a paragraph (matched by id) wherever it lives. Returns false if the id is unknown.
+    public mutating func replaceParagraph(_ updated: Paragraph) -> Bool {
+        let id = updated.id
+        if title.id == id { title = updated; return true }
+        if abstract?.id == id { abstract = updated; return true }
+        for si in sections.indices {
+            if sections[si].heading?.id == id { sections[si].heading = updated; return true }
+            for bi in sections[si].blocks.indices {
+                switch sections[si].blocks[bi] {
+                case .paragraph(let p) where p.id == id:
+                    sections[si].blocks[bi] = .paragraph(updated); return true
+                case .figure(var f) where f.caption?.id == id:
+                    f.caption = updated; sections[si].blocks[bi] = .figure(f); return true
+                case .table(var t) where t.caption?.id == id:
+                    t.caption = updated; sections[si].blocks[bi] = .table(t); return true
+                case .list(var l):
+                    if let ii = l.items.firstIndex(where: { $0.id == id }) {
+                        l.items[ii] = updated; sections[si].blocks[bi] = .list(l); return true
+                    }
+                default: break
+                }
+            }
+        }
+        return false
     }
 
     public var stats: PaperStats {
