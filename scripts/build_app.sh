@@ -16,6 +16,9 @@ cp "macos/Info.plist" "$APP/Contents/Info.plist"
 cp "macos/PaperLens.icns" "$APP/Contents/Resources/PaperLens.icns"
 echo "APPL????" > "$APP/Contents/PkgInfo"
 
+# Finder metadata / xattrs on copied assets make codesign refuse the bundle.
+xattr -cr "$APP"
+find "$APP" -name ".DS_Store" -delete
 codesign --force --deep --sign - "$APP"
 echo "built: $APP"
 
