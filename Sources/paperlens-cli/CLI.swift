@@ -1,0 +1,199 @@
+import Foundation
+import PaperLensCore
+
+@main
+struct CLI {
+    static func main() async {
+        var args = Array(CommandLine.arguments.dropFirst())
+        guard let command = args.first else { usage(); exit(2) }
+        args.removeFirst()
+        do {
+            switch command {
+            case "import": try await runImport(args)
+            case "stats": try runStats(args)
+            case "sentences": try runSentences(args)
+            case "translate": try await runTranslate(args)
+            case "health": await runHealth(args)
+            case "show": try runShow(args)
+            default: usage(); exit(2)
+            }
+        } catch {
+            fputs("오류: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+
+    static func usage() {
+        print("""
+        paperlens-cli <command> [options]
+
+          import <arxiv-id|url> [-o <dir>] [--no-images] [--pdf]          arXiv HTML -> translation.json
+          stats <dir>                                                      문서 통계
+          sentences <dir> [--limit N]                                      문장 분할 샘플
+          translate <dir> [--provider claude-cli|codex-cli] [--model M]
+                          [--limit N] [--concurrency N] [--timeout S] [--no-retry-failed]
+          show <dir> [--limit N]                                           번역 결과 샘플 (원문/번역 대응)
+          health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
+        """)
+    }
+
+    // MARK: Options
+
+    struct Opts {
+        var positional: [String] = []
+        var flags: Set<String> = []
+        var values: [String: String] = [:]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort"]
+
+        init(_ args: [String]) {
+            var i = 0
+            while i < args.count {
+                let a = args[i]
+                if a.hasPrefix("--") {
+                    let key = String(a.dropFirst(2))
+                    if Self.valued.contains(key), i + 1 < args.count {
+                        values[key] = args[i + 1]; i += 2; continue
+                    }
+                    flags.insert(key)
+                } else if a == "-o", i + 1 < args.count {
+                    values["out"] = args[i + 1]; i += 1
+                } else {
+                    positional.append(a)
+                }
+                i += 1
+            }
+        }
+    }
+
+    static func makeProvider(_ opts: Opts) -> any TranslationProvider {
+        let name = opts.values["provider"] ?? "claude-cli"
+        let timeout = TimeInterval(opts.values["timeout"] ?? "") ?? 300
+        switch name {
+        case "codex-cli", "codex":
+            return CodexCLIProvider(model: opts.values["model"], timeout: timeout, reasoningEffort: opts.values["effort"] ?? "low")
+        default:
+            return ClaudeCLIProvider(model: opts.values["model"] ?? "sonnet", timeout: timeout)
+        }
+    }
+
+    // MARK: Commands
+
+    static func runImport(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let input = opts.positional.first else { usage(); exit(2) }
+        guard let id = ArxivID(parsing: input) else { throw ImportError.invalidArxivID(input) }
+        let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(id.slug)")
+        var options = ArxivHTMLImporter.Options()
+        options.downloadImages = !opts.flags.contains("no-images")
+        options.downloadPDF = opts.flags.contains("pdf")
+        let started = Date()
+        let doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { print($0) }
+        print("완료 (\(String(format: "%.1f", Date().timeIntervalSince(started)))s)")
+        print("제목: \(doc.paper.title.text)")
+        print("저자: \(doc.paper.authors.joined(separator: ", "))")
+        print(doc.paper.stats)
+    }
+
+    static func runStats(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let doc = try PaperDocument.load(from: URL(fileURLWithPath: path))
+        print("제목: \(doc.paper.title.text)")
+        print("source: \(doc.paper.source.rawValue)  arXiv: \(doc.paper.arxivId ?? "-")  published: \(doc.paper.meta.published ?? "-")")
+        print(doc.paper.stats)
+        let p = doc.progress
+        print("번역: \(p.done)/\(p.total) done, \(p.failed) failed")
+        for s in doc.paper.sections {
+            let indent = String(repeating: "  ", count: max(0, s.level - 1))
+            let counts = s.blocks.reduce(into: [String: Int]()) { acc, b in
+                let k: String
+                switch b { case .paragraph: k = "p"; case .equation: k = "eq"; case .figure: k = "fig"; case .table: k = "tab"; case .list: k = "list"; case .code: k = "code" }
+                acc[k, default: 0] += 1
+            }
+            let summary = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            print("\(indent)[\(s.number ?? "-")] \(s.heading?.text ?? "(제목 없음)")  \(summary)")
+        }
+    }
+
+    static func runSentences(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let limit = Int(opts.values["limit"] ?? "") ?? 30
+        let doc = try PaperDocument.load(from: URL(fileURLWithPath: path))
+        var n = 0
+        for p in doc.paper.translatableParagraphs() {
+            print("== \(p.id) (\(p.sentences.count) sentences)")
+            for s in p.sentences {
+                print("  \(s.id): \(s.text)")
+                n += 1
+                if n >= limit { return }
+            }
+        }
+    }
+
+    static func runTranslate(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let provider = makeProvider(opts)
+        var options = TranslationOptions()
+        if let l = Int(opts.values["limit"] ?? "") { options.limit = l }
+        if let c = Int(opts.values["concurrency"] ?? "") { options.concurrency = c }
+        options.retryFailed = !opts.flags.contains("no-retry-failed")
+
+        print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
+        let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
+        let started = Date()
+        let result = try await runner.run(options: options) { event in
+            switch event {
+            case .started(let total, let batches): print("대기 문단 \(total)개, 배치 \(batches)개")
+            case .batchStarted(let ids): print("배치 시작: \(ids.first ?? "")..\(ids.last ?? "") (\(ids.count))")
+            case .batchFinished(let ids, let s): print("배치 완료: \(ids.count)개, \(String(format: "%.1f", s))s")
+            case .batchFailed(let ids, let error): print("배치 실패 (\(ids.count)개): \(error)")
+            case .paragraphUpdated(let t):
+                if t.status == .failed { print("  \(t.paragraphId): 실패 \(t.error ?? "")") }
+                else if t.alignment == .paragraph { print("  \(t.paragraphId): 문단 단위 degrade") }
+            case .log(let s): print("  \(s)")
+            case .finished(let p): print("끝: \(p.done)/\(p.total) done, \(p.failed) failed")
+            }
+        }
+        _ = result
+        print("소요: \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+    }
+
+    static func runShow(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let limit = Int(opts.values["limit"] ?? "") ?? 8
+        let doc = try PaperDocument.load(from: URL(fileURLWithPath: path))
+        var n = 0
+        for p in doc.paper.translatableParagraphs() {
+            guard let t = doc.translation.paragraphs[p.id] else { continue }
+            print("== \(p.id) [\(t.status.rawValue)/\(t.alignment.rawValue)] \(t.provider) \(t.model ?? "") \(t.error ?? "")")
+            let byID = Dictionary(uniqueKeysWithValues: p.sentences.map { ($0.id, $0.text) })
+            for s in t.sentences {
+                let src = s.src.compactMap { byID[$0] }.joined(separator: " ")
+                print("  EN: \(src)")
+                print("  KO: \(s.ko)")
+            }
+            n += 1
+            if n >= limit { return }
+        }
+    }
+
+    static func runHealth(_ args: [String]) async {
+        let opts = Opts(args)
+        let providers: [any TranslationProvider]
+        if let name = opts.values["provider"] {
+            providers = [makeProvider(Opts(["--provider", name]))]
+        } else {
+            providers = [ClaudeCLIProvider(), CodexCLIProvider()]
+        }
+        for p in providers {
+            let h = await p.healthCheck()
+            print("\(p.id): installed=\(h.installed) path=\(h.executablePath ?? "-") version=\(h.version ?? "-") auth=\(h.authenticated.map { "\($0)" } ?? "unknown")")
+            if let m = h.message, !m.isEmpty { print("  \(m)") }
+        }
+    }
+}

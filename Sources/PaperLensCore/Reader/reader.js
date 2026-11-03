@@ -1,0 +1,680 @@
+/* PaperLens reader view. Vanilla ES2020, no dependencies except KaTeX (window.katex, optional). */
+(function () {
+  'use strict';
+
+  const PH_RE = /⟦([^⟧]+)⟧/g;
+  const HAS_PH_RE = /⟦[^⟧]+⟧/;
+  const MODES = ['translation', 'compare'];
+  const THEMES = ['auto', 'light', 'dark'];
+
+  const state = {
+    doc: null,
+    mode: 'translation',
+    fontSize: 17,
+    theme: 'auto',
+    embedded: false,
+    basePath: '',
+    root: null,
+    rows: new Map(),       // paragraphId -> { row, para, kind, prefix }
+    rowList: [],           // paragraph rows in document order (for top paragraph lookup)
+    open: new Set(),       // paragraph ids whose original is expanded (translation mode)
+    mathCache: new Map(),
+    hlGroup: null,
+    hlEls: [],
+    topId: null,
+    readySent: false,
+    listenersBound: false,
+    scrollTimer: null,
+  };
+
+  /* ---------- bridge ---------- */
+
+  function post(type, extra) {
+    const msg = Object.assign({ type: type }, extra || {});
+    try {
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.paperlens;
+      if (h) h.postMessage(msg);
+    } catch (e) { /* ignore */ }
+    try { window.dispatchEvent(new CustomEvent('paperlens:' + type, { detail: msg })); } catch (e) { /* ignore */ }
+  }
+
+  /* ---------- small DOM helpers ---------- */
+
+  function el(tag, cls, attrs) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (attrs) for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  function translations() {
+    const t = state.doc && state.doc.translation;
+    return (t && t.paragraphs) || {};
+  }
+
+  function resolvePath(p) {
+    if (!p) return p;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(p) || p.startsWith('/')) return p;
+    const enc = p.split('/').map(function (seg) {
+      try { return encodeURIComponent(decodeURIComponent(seg)); } catch (e) { return encodeURIComponent(seg); }
+    }).join('/');
+    return state.basePath + enc;
+  }
+
+  /* ---------- math ---------- */
+
+  function katexHTML(tex, display) {
+    if (!window.katex) return null;
+    try {
+      return window.katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'htmlAndMathml' });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function mathSpan(id) {
+    const span = el('span', 'pl-math');
+    const map = (state.doc && state.doc.paper && state.doc.paper.inlineMath) || {};
+    const tex = map[id];
+    if (tex == null) {
+      span.textContent = '⟦' + id + '⟧';
+      span.classList.add('pl-math-missing');
+      return span;
+    }
+    let html = state.mathCache.get(id);
+    if (html === undefined) {
+      html = katexHTML(tex, false);
+      state.mathCache.set(id, html);
+    }
+    if (html) span.innerHTML = html;
+    else { span.textContent = tex; span.classList.add('pl-math-raw'); }
+    return span;
+  }
+
+  function appendRich(parent, text) {
+    text = text == null ? '' : String(text);
+    let last = 0;
+    PH_RE.lastIndex = 0;
+    let m;
+    while ((m = PH_RE.exec(text))) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      parent.appendChild(mathSpan(m[1]));
+      last = PH_RE.lastIndex;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  /* ---------- sentence groups ---------- */
+
+  // Returns { src: Map(sourceSentenceId -> group), ko: [group per translated sentence] | null }
+  function computeGroups(para, tp) {
+    const pid = para.id;
+    const sids = (para.sentences || []).map(function (s) { return s.id; });
+    const src = new Map();
+    const usable = tp && tp.status === 'done' && Array.isArray(tp.sentences) && tp.sentences.length > 0;
+    if (!usable) {
+      sids.forEach(function (sid, i) { src.set(sid, pid + ':u' + i); });
+      return { src: src, ko: null };
+    }
+    if (tp.alignment === 'paragraph') {
+      const g = pid + ':*';
+      sids.forEach(function (sid) { src.set(sid, g); });
+      return { src: src, ko: tp.sentences.map(function () { return g; }) };
+    }
+    // Union-find over translated sentence indices; components sharing a source sentence merge.
+    const n = tp.sentences.length;
+    const parent = Array.from({ length: n }, function (_, i) { return i; });
+    function find(i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
+    function union(a, b) { a = find(a); b = find(b); if (a !== b) { if (a < b) parent[b] = a; else parent[a] = b; } }
+    const bySid = new Map();
+    tp.sentences.forEach(function (s, k) {
+      (Array.isArray(s.src) ? s.src : []).forEach(function (sid) {
+        if (!bySid.has(sid)) bySid.set(sid, []);
+        bySid.get(sid).push(k);
+      });
+    });
+    bySid.forEach(function (ks) { for (let i = 1; i < ks.length; i++) union(ks[0], ks[i]); });
+    const ko = tp.sentences.map(function (_, k) { return pid + ':' + find(k); });
+    sids.forEach(function (sid, i) {
+      const ks = bySid.get(sid);
+      src.set(sid, ks && ks.length ? pid + ':' + find(ks[0]) : pid + ':u' + i);
+    });
+    return { src: src, ko: ko };
+  }
+
+  /* ---------- paragraph rows ---------- */
+
+  const KIND_TAG = { title: 'h1', h1: 'h2', h2: 'h3', h3: 'h4', h4: 'h5' };
+
+  function makePrefix(prefix) {
+    if (!prefix) return null;
+    const s = el('span', prefix.cls);
+    s.textContent = prefix.text;
+    return s;
+  }
+
+  function paraRow(para, kind, prefix) {
+    const tag = KIND_TAG[kind] || 'div';
+    const row = el('div', 'pl-row pl-k-' + kind);
+    row.dataset.pid = para.id;
+    row.id = 'pl-' + para.id;
+    if (kind === 'li') row.setAttribute('role', 'listitem');
+    const srcCell = el(tag, 'pl-cell pl-src', { lang: 'en' });
+    const koCell = el(tag, 'pl-cell pl-ko', { lang: 'ko' });
+    row.appendChild(srcCell);
+    row.appendChild(koCell);
+    const entry = { row: row, para: para, kind: kind, prefix: prefix, src: srcCell, ko: koCell };
+    state.rows.set(para.id, entry);
+    fillRow(entry);
+    return row;
+  }
+
+  function appendSentences(cell, sentences, groupOf, withSid) {
+    sentences.forEach(function (s, i) {
+      if (i > 0) cell.appendChild(document.createTextNode(' '));
+      const span = el('span', 'pl-s');
+      if (withSid && s.id) span.dataset.sid = s.id;
+      const g = groupOf(s, i);
+      if (g) span.dataset.group = g;
+      appendRich(span, s.text != null ? s.text : s.ko);
+      cell.appendChild(span);
+    });
+  }
+
+  function badge(text, cls) {
+    const b = el('span', 'pl-badge ' + cls);
+    b.textContent = text;
+    return b;
+  }
+
+  function fillRow(entry) {
+    const para = entry.para;
+    const tp = translations()[para.id];
+    const groups = computeGroups(para, tp);
+    const sents = para.sentences || [];
+    const row = entry.row;
+
+    entry.src.textContent = '';
+    entry.ko.textContent = '';
+
+    // original side
+    const p1 = makePrefix(entry.prefix);
+    if (p1) entry.src.appendChild(p1);
+    const srcText = el('span', 'pl-text');
+    appendSentences(srcText, sents, function (s) { return groups.src.get(s.id); }, true);
+    entry.src.appendChild(srcText);
+
+    // translation side
+    const p2 = makePrefix(entry.prefix);
+    if (p2) entry.ko.appendChild(p2);
+    const koText = el('span', 'pl-text');
+    let st;
+    if (!tp) st = 'pending';
+    else if (tp.status === 'failed') st = 'failed';
+    else if (groups.ko) st = 'done';
+    else st = 'failed';
+
+    if (st === 'done') {
+      appendSentences(koText, tp.sentences, function (_, k) { return groups.ko[k]; }, false);
+      entry.ko.appendChild(koText);
+    } else {
+      koText.classList.add('pl-fallback');
+      koText.setAttribute('lang', 'en');
+      appendSentences(koText, sents, function () { return null; }, false);
+      entry.ko.appendChild(koText);
+      const status = el('span', 'pl-status');
+      if (st === 'pending') {
+        status.appendChild(badge('번역 중', 'pl-badge-pending'));
+      } else {
+        status.appendChild(badge('실패', 'pl-badge-failed'));
+        const btn = el('button', 'pl-retry', { type: 'button' });
+        btn.dataset.retry = para.id;
+        btn.textContent = '다시 시도';
+        if (tp && tp.error) btn.title = String(tp.error);
+        status.appendChild(btn);
+      }
+      entry.ko.appendChild(status);
+    }
+
+    row.classList.remove('pl-st-pending', 'pl-st-failed', 'pl-st-done', 'pl-align-paragraph');
+    row.classList.add('pl-st-' + st);
+    if (st === 'done' && tp.alignment === 'paragraph') row.classList.add('pl-align-paragraph');
+    row.classList.toggle('pl-open', state.open.has(para.id));
+  }
+
+  // Non-paragraph label row (e.g. "Abstract" / "초록"); both cells, no paragraph id.
+  function labelRow(cls, en, ko) {
+    const row = el('div', 'pl-row pl-label-row ' + cls);
+    const a = el('div', 'pl-cell pl-src', { lang: 'en' });
+    a.textContent = en;
+    const b = el('div', 'pl-cell pl-ko', { lang: 'ko' });
+    b.textContent = ko;
+    row.appendChild(a);
+    row.appendChild(b);
+    return row;
+  }
+
+  /* ---------- non-translatable blocks ---------- */
+
+  function equationBlock(b) {
+    const wrap = el('div', 'pl-row pl-span pl-eq', { id: b.id || null });
+    const gutter = el('span', 'pl-eq-gutter', { 'aria-hidden': 'true' });
+    const math = el('div', 'pl-eq-math');
+    const html = katexHTML(b.latex || '', true);
+    if (html) math.innerHTML = html;
+    else { math.textContent = b.latex || ''; math.classList.add('pl-math-raw'); }
+    const num = el('span', 'pl-eq-num');
+    num.textContent = b.number || '';
+    wrap.appendChild(gutter);
+    wrap.appendChild(math);
+    wrap.appendChild(num);
+    return wrap;
+  }
+
+  function codeBlock(b) {
+    const wrap = el('div', 'pl-row pl-span pl-codeblock', { id: b.id || null });
+    const pre = el('pre', 'pl-code', { lang: 'en' });
+    const code = el('code');
+    code.textContent = b.text || '';
+    pre.appendChild(code);
+    wrap.appendChild(pre);
+    return wrap;
+  }
+
+  function figureBlock(b) {
+    const fig = el('figure', 'pl-figure', { id: b.id || null });
+    const imgs = el('div', 'pl-row pl-span pl-fig-imgs');
+    (b.images || []).forEach(function (path, i) {
+      const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': (b.label || 'Figure') + ' 이미지 ' + (i + 1) + ' 열기' });
+      btn.dataset.path = path;
+      const img = el('img', null, { src: resolvePath(path), alt: b.label || '', loading: 'lazy', decoding: 'async', draggable: 'false' });
+      img.addEventListener('error', function () {
+        btn.classList.add('pl-img-missing');
+        btn.textContent = '이미지를 불러올 수 없음: ' + path;
+      }, { once: true });
+      btn.appendChild(img);
+      imgs.appendChild(btn);
+    });
+    fig.appendChild(imgs);
+    fig.appendChild(captionRow(b));
+    return fig;
+  }
+
+  function captionRow(b) {
+    const prefix = b.label ? { cls: 'pl-label', text: b.label } : null;
+    if (b.caption) return paraRow(b.caption, 'caption', prefix);
+    const row = el('div', 'pl-row pl-span pl-k-caption');
+    if (b.label) row.appendChild(makePrefix(prefix));
+    return row;
+  }
+
+  function sanitizeInto(container, html) {
+    const t = document.createElement('template');
+    t.innerHTML = html || '';
+    const frag = t.content;
+    frag.querySelectorAll('script,style,iframe,object,embed,link,meta,form,input,textarea,select,button,frame,frameset,base').forEach(function (n) { n.remove(); });
+    frag.querySelectorAll('*').forEach(function (n) {
+      Array.from(n.attributes).forEach(function (a) {
+        const nm = a.name.toLowerCase();
+        if (nm.startsWith('on')) n.removeAttribute(a.name);
+        else if ((nm === 'href' || nm === 'src' || nm === 'xlink:href' || nm === 'action') && /^\s*javascript:/i.test(a.value)) n.removeAttribute(a.name);
+        else if (nm === 'id') n.removeAttribute(a.name); // avoid id collisions with reader ids
+      });
+      if (n.tagName === 'IMG' && n.getAttribute('src')) n.setAttribute('src', resolvePath(n.getAttribute('src')));
+    });
+    // inline math placeholders inside table text (if any)
+    const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+    const hits = [];
+    while (walker.nextNode()) if (HAS_PH_RE.test(walker.currentNode.nodeValue)) hits.push(walker.currentNode);
+    hits.forEach(function (tn) {
+      const span = document.createElement('span');
+      appendRich(span, tn.nodeValue);
+      tn.parentNode.replaceChild(span, tn);
+    });
+    container.appendChild(frag);
+  }
+
+  function tableBlock(b) {
+    const wrap = el('div', 'pl-tableblock', { id: b.id || null });
+    wrap.appendChild(captionRow(b));
+    const row = el('div', 'pl-row pl-span pl-table-row');
+    const scroll = el('div', 'pl-table-scroll', { tabindex: '0', role: 'region', 'aria-label': b.label || 'Table', lang: 'en' });
+    sanitizeInto(scroll, b.html);
+    row.appendChild(scroll);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
+  function listBlock(b) {
+    const wrap = el('div', 'pl-list' + (b.ordered ? ' pl-ol' : ' pl-ul'), { id: b.id || null, role: 'list' });
+    (b.items || []).forEach(function (item, i) {
+      const prefix = { cls: 'pl-marker', text: b.ordered ? (i + 1) + '.' : '•' };
+      wrap.appendChild(paraRow(item, 'li', prefix));
+    });
+    return wrap;
+  }
+
+  function renderBlock(b) {
+    switch (b && b.type) {
+      case 'paragraph': return paraRow(b, 'p', null);
+      case 'equation': return equationBlock(b);
+      case 'figure': return figureBlock(b);
+      case 'table': return tableBlock(b);
+      case 'list': return listBlock(b);
+      case 'code': return codeBlock(b);
+      default: return null;
+    }
+  }
+
+  /* ---------- document ---------- */
+
+  function formatDate(s) {
+    if (!s || typeof s !== 'string') return null;
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+    return m ? m[1] : null;
+  }
+
+  function build() {
+    const root = state.root;
+    const paper = state.doc.paper || {};
+    state.rows.clear();
+    state.hlGroup = null;
+    state.hlEls = [];
+    root.textContent = '';
+
+    root.appendChild(labelRow('pl-colhead', 'Original', '번역'));
+
+    const header = el('header', 'pl-header');
+    if (paper.title) header.appendChild(paraRow(paper.title, 'title', null));
+    const metaRow = el('div', 'pl-row pl-span pl-meta');
+    if (Array.isArray(paper.authors) && paper.authors.length) {
+      const a = el('p', 'pl-authors', { lang: 'en' });
+      a.textContent = paper.authors.join(', ');
+      metaRow.appendChild(a);
+    }
+    const bits = [];
+    if (paper.arxivId) bits.push('arXiv:' + paper.arxivId);
+    const pub = formatDate(paper.meta && paper.meta.published);
+    if (pub) bits.push(pub);
+    if (bits.length) {
+      const m = el('p', 'pl-pubinfo', { lang: 'en' });
+      m.textContent = bits.join('  ·  ');
+      metaRow.appendChild(m);
+    }
+    if (metaRow.childNodes.length) header.appendChild(metaRow);
+    root.appendChild(header);
+
+    if (paper.abstract) {
+      const abs = el('section', 'pl-abstract', { id: 'abstract' });
+      abs.appendChild(labelRow('pl-abstract-label', 'Abstract', '초록'));
+      abs.appendChild(paraRow(paper.abstract, 'p', null));
+      root.appendChild(abs);
+    }
+
+    (paper.sections || []).forEach(function (sec) {
+      const lvl = Math.min(4, Math.max(1, sec.level | 0 || 1));
+      const s = el('section', 'pl-section pl-l' + lvl, { id: sec.id || null });
+      const prefix = sec.number ? { cls: 'pl-num', text: sec.number } : null;
+      if (sec.heading) {
+        s.appendChild(paraRow(sec.heading, 'h' + lvl, prefix));
+      } else if (sec.number) {
+        const r = el('div', 'pl-row pl-span pl-k-h' + lvl);
+        r.appendChild(makePrefix(prefix));
+        s.appendChild(r);
+      }
+      (sec.blocks || []).forEach(function (b) {
+        const n = renderBlock(b);
+        if (n) s.appendChild(n);
+      });
+      root.appendChild(s);
+    });
+
+    state.rowList = Array.from(root.querySelectorAll('.pl-row[data-pid]'));
+  }
+
+  /* ---------- hover ---------- */
+
+  function clearHighlight() {
+    state.hlEls.forEach(function (n) { n.classList.remove('hl'); });
+    state.hlEls = [];
+    state.hlGroup = null;
+  }
+
+  function setHighlight(g) {
+    if (g === state.hlGroup) return;
+    clearHighlight();
+    if (!g) return;
+    state.hlGroup = g;
+    const sel = '[data-group="' + (window.CSS && CSS.escape ? CSS.escape(g) : g.replace(/"/g, '\\"')) + '"]';
+    state.hlEls = Array.from(state.root.querySelectorAll(sel));
+    state.hlEls.forEach(function (n) { n.classList.add('hl'); });
+  }
+
+  function onOver(e) {
+    const t = e.target && e.target.closest ? e.target.closest('[data-group]') : null;
+    setHighlight(t ? t.dataset.group : null);
+  }
+
+  /* ---------- clicks ---------- */
+
+  function onClick(e) {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const retry = t.closest('button.pl-retry');
+    if (retry) {
+      const id = retry.dataset.retry;
+      retry.disabled = true;
+      retry.textContent = '요청함';
+      post('retry', { id: id });
+      return;
+    }
+    const imgBtn = t.closest('.pl-img-btn');
+    if (imgBtn) {
+      const path = imgBtn.dataset.path;
+      post('openImage', { path: path, url: resolvePath(path) });
+      return;
+    }
+    if (t.closest('a, button, .pl-table-scroll')) return;
+    const row = t.closest('.pl-row[data-pid]');
+    if (!row) return;
+    const selection = window.getSelection && window.getSelection();
+    if (selection && !selection.isCollapsed && String(selection).trim()) return;
+    const id = row.dataset.pid;
+    post('paragraphClick', { id: id });
+    if (state.mode === 'translation') api.toggleOriginal(id);
+  }
+
+  /* ---------- scroll position ---------- */
+
+  const TOP_OFFSET = 12;
+
+  // Height of the sticky column header (wide compare mode only).
+  function stickyOffset() {
+    const ch = state.root && state.root.querySelector('.pl-colhead');
+    if (!ch || getComputedStyle(ch).position !== 'sticky') return 0;
+    return ch.getBoundingClientRect().height;
+  }
+
+  function topRow() {
+    const edge = TOP_OFFSET + stickyOffset();
+    const list = state.rowList;
+    let lo = 0, hi = list.length - 1, ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = list[mid].getBoundingClientRect();
+      if (r.bottom > edge) { ans = mid; hi = mid - 1; } else lo = mid + 1;
+    }
+    return ans >= 0 ? list[ans] : null;
+  }
+
+  function checkTop() {
+    state.scrollTimer = null;
+    const r = topRow();
+    const id = r ? r.dataset.pid : null;
+    if (id && id !== state.topId) {
+      state.topId = id;
+      post('topParagraph', { id: id });
+    }
+  }
+
+  function onScroll() {
+    if (state.scrollTimer) return;
+    state.scrollTimer = setTimeout(checkTop, 150);
+  }
+
+  // Run fn() while keeping the top-most visible paragraph at the same viewport offset.
+  function preserveAnchor(fn) {
+    const anchor = topRow();
+    const before = anchor ? anchor.getBoundingClientRect().top : 0;
+    fn();
+    if (anchor && anchor.isConnected && window.scrollY > 0) {
+      const after = anchor.getBoundingClientRect().top;
+      if (Math.abs(after - before) > 0.5) window.scrollBy(0, after - before);
+    }
+  }
+
+  /* ---------- API ---------- */
+
+  function applyMode(mode) {
+    const html = document.documentElement;
+    MODES.forEach(function (m) { html.classList.toggle('pl-mode-' + m, m === mode); });
+    state.mode = mode;
+  }
+
+  function applyTheme(theme) {
+    const html = document.documentElement;
+    if (theme === 'light' || theme === 'dark') html.setAttribute('data-theme', theme);
+    else html.removeAttribute('data-theme');
+    state.theme = theme;
+  }
+
+  function applyFontSize(px) {
+    const n = Math.max(11, Math.min(32, Number(px) || 17));
+    document.documentElement.style.setProperty('--pl-fs', n + 'px');
+    state.fontSize = n;
+  }
+
+  function ensureRoot() {
+    let root = document.getElementById('pl-doc');
+    if (!root) {
+      root = el('main', 'pl-doc', { id: 'pl-doc' });
+      document.body.appendChild(root);
+    }
+    state.root = root;
+    if (!state.listenersBound) {
+      root.addEventListener('mouseover', onOver);
+      root.addEventListener('mouseleave', function () { clearHighlight(); });
+      root.addEventListener('click', onClick);
+      window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('resize', onScroll, { passive: true });
+      state.listenersBound = true;
+    }
+    return root;
+  }
+
+  const api = {
+    version: '2.0.0',
+
+    load: function (doc, options) {
+      if (typeof doc === 'string') doc = JSON.parse(doc);
+      if (!doc || !doc.paper) throw new Error('PaperLens.load: document.paper is required');
+      const o = options || {};
+      ensureRoot();
+      state.doc = doc;
+      if (!state.doc.translation) state.doc.translation = { targetLanguage: 'ko', paragraphs: {} };
+      if (!state.doc.translation.paragraphs) state.doc.translation.paragraphs = {};
+      let bp = o.basePath != null ? String(o.basePath) : '';
+      if (bp && !bp.endsWith('/')) bp += '/';
+      state.basePath = bp;
+      state.embedded = !!o.embedded;
+      document.documentElement.classList.toggle('pl-embedded', state.embedded);
+      state.mathCache.clear();
+      state.open = new Set();
+      if (doc.paper.title && doc.paper.title.id) state.open.add(doc.paper.title.id);
+      applyMode(MODES.indexOf(o.mode) >= 0 ? o.mode : state.mode);
+      if (o.fontSize != null) applyFontSize(o.fontSize); else applyFontSize(state.fontSize);
+      applyTheme(THEMES.indexOf(o.theme) >= 0 ? o.theme : state.theme);
+      const title = doc.paper.title && doc.paper.title.sentences ? doc.paper.title.sentences.map(function (s) { return s.text; }).join(' ') : '';
+      document.title = title ? title.replace(PH_RE, '') : 'PaperLens';
+      state.topId = null;
+      build();
+      checkTop();
+      if (!state.readySent) {
+        state.readySent = true;
+        post('ready');
+      }
+    },
+
+    updateParagraphs: function (map) {
+      if (!state.doc || !map) return;
+      if (typeof map === 'string') map = JSON.parse(map);
+      const paras = state.doc.translation.paragraphs;
+      const hovered = state.hlGroup;
+      clearHighlight();
+      preserveAnchor(function () {
+        Object.keys(map).forEach(function (pid) {
+          const tp = map[pid];
+          if (tp == null) delete paras[pid]; else paras[pid] = tp;
+          const entry = state.rows.get(pid);
+          if (entry) fillRow(entry);
+        });
+      });
+      if (hovered && !(hovered.slice(0, hovered.lastIndexOf(":")) in map)) setHighlight(hovered);
+    },
+
+    setMode: function (mode) {
+      if (MODES.indexOf(mode) < 0 || mode === state.mode) return;
+      const anchor = topRow();
+      applyMode(mode);
+      if (anchor) api.scrollToParagraph(anchor.dataset.pid, { flash: false, behavior: 'auto' });
+    },
+
+    setFontSize: function (px) {
+      preserveAnchor(function () { applyFontSize(px); });
+    },
+
+    setTheme: function (theme) {
+      if (THEMES.indexOf(theme) >= 0) applyTheme(theme);
+    },
+
+    scrollToParagraph: function (id, opts) {
+      const o = opts || {};
+      const entry = state.rows.get(id);
+      const target = entry ? entry.row : document.getElementById(id);
+      if (!target) return false;
+      const top = target.getBoundingClientRect().top + window.scrollY - stickyOffset() - (o.flash === false ? TOP_OFFSET : 24);
+      window.scrollTo({ top: Math.max(0, top), behavior: o.behavior || 'auto' });
+      if (o.flash !== false) {
+        target.classList.remove('pl-flash');
+        void target.offsetWidth;
+        target.classList.add('pl-flash');
+        setTimeout(function () { target.classList.remove('pl-flash'); }, 1400);
+      }
+      return true;
+    },
+
+    toggleOriginal: function (paragraphId, force) {
+      const entry = state.rows.get(paragraphId);
+      if (!entry) return false;
+      const on = typeof force === 'boolean' ? force : !state.open.has(paragraphId);
+      if (on) state.open.add(paragraphId); else state.open.delete(paragraphId);
+      entry.row.classList.toggle('pl-open', on);
+      return on;
+    },
+
+    getState: function () {
+      const r = topRow();
+      return { mode: state.mode, topParagraphId: r ? r.dataset.pid : null, fontSize: state.fontSize, theme: state.theme };
+    },
+  };
+
+  window.PaperLens = api;
+
+  // Optional boot payload for standalone exports: window.__PAPERLENS_BOOT__ = { document, options }.
+  function boot() {
+    const b = window.__PAPERLENS_BOOT__;
+    if (b && b.document && !state.doc) api.load(b.document, b.options || {});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

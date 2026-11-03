@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko" class="pl-mode-translation">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PaperLens reader preview</title>
+<link rel="stylesheet" href="../Sources/PaperLensCore/Reader/katex/katex.min.css">
+<link rel="stylesheet" href="../Sources/PaperLensCore/Reader/reader.css">
+<script src="../Sources/PaperLensCore/Reader/katex/katex.min.js"></script>
+<script src="../Sources/PaperLensCore/Reader/reader.js"></script>
+<script src="sample-translation.js"></script>
+<style>
+  /* preview-only toolbar; the app uses native controls instead */
+  .pv-bar {
+    position: fixed; right: 14px; bottom: 14px; z-index: 50;
+    display: flex; gap: 6px; align-items: center;
+    padding: 6px 8px; border-radius: 10px;
+    background: var(--pl-quiet-bg); border: 1px solid var(--pl-rule);
+    box-shadow: 0 4px 18px rgba(0,0,0,.12);
+    font: 12px/1 var(--pl-font); color: var(--pl-fg-2);
+  }
+  .pv-bar button {
+    font: inherit; padding: 5px 9px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--pl-rule); background: var(--pl-bg); color: var(--pl-fg);
+  }
+  .pv-bar button[aria-pressed="true"] { border-color: var(--pl-accent); color: var(--pl-accent); }
+  .pv-bar .pv-sep { width: 1px; height: 18px; background: var(--pl-rule); }
+  .pv-bar output { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
+  .pv-log { position: fixed; left: 14px; bottom: 14px; z-index: 50; font: 11px/1.4 var(--pl-mono); color: var(--pl-faint); pointer-events: none; }
+</style>
+</head>
+<body>
+<main id="pl-doc" class="pl-doc"></main>
+
+<div class="pv-bar" role="toolbar" aria-label="Preview controls">
+  <button type="button" id="pv-translation" aria-pressed="true">번역</button>
+  <button type="button" id="pv-compare" aria-pressed="false">대조</button>
+  <span class="pv-sep"></span>
+  <button type="button" id="pv-smaller" aria-label="글자 작게">A-</button>
+  <output id="pv-size">17px</output>
+  <button type="button" id="pv-larger" aria-label="글자 크게">A+</button>
+  <span class="pv-sep"></span>
+  <button type="button" id="pv-theme">테마: auto</button>
+  <span class="pv-sep"></span>
+  <button type="button" id="pv-sim" title="pending 문단에 번역 도착을 시뮬레이션">번역 도착</button>
+</div>
+<div class="pv-log" id="pv-log"></div>
+
+<script>
+(function () {
+  var sample = window.__PAPERLENS_SAMPLE__;
+  var opts = { basePath: './', mode: 'translation', embedded: false, fontSize: 17, theme: 'auto' };
+  var $ = function (id) { return document.getElementById(id); };
+  var log = function (t) { $('pv-log').textContent = t; };
+
+  ['ready', 'paragraphClick', 'retry', 'topParagraph', 'openImage'].forEach(function (t) {
+    window.addEventListener('paperlens:' + t, function (e) { log('paperlens:' + t + ' ' + JSON.stringify(e.detail)); });
+  });
+
+  PaperLens.load(JSON.parse(JSON.stringify(sample)), opts);
+
+  function setMode(m) {
+    PaperLens.setMode(m);
+    $('pv-translation').setAttribute('aria-pressed', String(m === 'translation'));
+    $('pv-compare').setAttribute('aria-pressed', String(m === 'compare'));
+  }
+  $('pv-translation').onclick = function () { setMode('translation'); };
+  $('pv-compare').onclick = function () { setMode('compare'); };
+
+  function size(d) {
+    var s = PaperLens.getState().fontSize + d;
+    PaperLens.setFontSize(s);
+    $('pv-size').textContent = PaperLens.getState().fontSize + 'px';
+  }
+  $('pv-smaller').onclick = function () { size(-1); };
+  $('pv-larger').onclick = function () { size(1); };
+
+  var themes = ['auto', 'light', 'dark'], ti = 0;
+  $('pv-theme').onclick = function () {
+    ti = (ti + 1) % themes.length;
+    PaperLens.setTheme(themes[ti]);
+    $('pv-theme').textContent = '테마: ' + themes[ti];
+  };
+
+  // Simulate incremental translation arriving for the pending paragraphs.
+  $('pv-sim').onclick = function () {
+    PaperLens.updateParagraphs({
+      p19: {
+        paragraphId: 'p19', sourceHash: 'sha256:p19-sim', status: 'done', alignment: 'sentence',
+        sentences: [
+          { src: ['p19-s1'], ko: 'SRA는 dense attention의 perplexity에 0.02 이내로 도달하면서 디코딩은 세 배 이상 빠르다.' },
+          { src: ['p19-s2'], ko: 'Sliding-window attention은 SRA보다 약간 빠르지만 perplexity가 0.66 나빠진다.' }
+        ],
+        provider: 'claude-cli', model: 'sim', promptVersion: 'v2-1', error: null, updatedAt: new Date().toISOString()
+      },
+      p20: {
+        paragraphId: 'p20', sourceHash: 'sha256:p20-sim', status: 'done', alignment: 'sentence',
+        sentences: [
+          { src: ['p20-s1', 'p20-s2'], ko: '문맥이 길어질수록 SRA와 sliding-window baseline의 격차가 커지는데, 이는 고정 윈도우가 닿지 못하는 검색형 의존성 때문으로 보인다.' }
+        ],
+        provider: 'claude-cli', model: 'sim', promptVersion: 'v2-1', error: null, updatedAt: new Date().toISOString()
+      }
+    });
+  };
+
+  // Retry in the preview: pretend the retry succeeded after a moment.
+  window.addEventListener('paperlens:retry', function (e) {
+    if (e.detail.id !== 'p14') return;
+    setTimeout(function () {
+      PaperLens.updateParagraphs({ p14: {
+        paragraphId: 'p14', sourceHash: 'sha256:p14-sim', status: 'done', alignment: 'sentence',
+        sentences: [
+          { src: ['p14-s1'], ko: 'centroid는 exponential moving average(지수 이동 평균)로 갱신되며 backpropagation(역전파)으로 학습되지 않는다.' },
+          { src: ['p14-s2'], ko: '덕분에 학습 초기에 attention 가중치가 빠르게 변하더라도 라우팅 결정이 안정적으로 유지된다.' }
+        ],
+        provider: 'claude-cli', model: 'sim', promptVersion: 'v2-1', error: null, updatedAt: new Date().toISOString()
+      } });
+    }, 700);
+  });
+})();
+</script>
+</body>
+</html>
