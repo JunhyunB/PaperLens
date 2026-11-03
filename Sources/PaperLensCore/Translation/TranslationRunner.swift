@@ -8,6 +8,8 @@ public struct TranslationOptions: Sendable {
     public var retryFailed = true
     /// Translate at most this many pending paragraphs (testing).
     public var limit: Int? = nil
+    /// Restrict to these paragraph ids (retry a single paragraph).
+    public var onlyParagraphIDs: Set<String>? = nil
 
     public init() {}
 }
@@ -39,6 +41,7 @@ public actor TranslationRunner {
     public func run(options: TranslationOptions = TranslationOptions(),
                     onEvent: @escaping @Sendable (TranslationEvent) -> Void) async throws -> PaperDocument {
         var pending = document.pendingParagraphs(promptVersion: options.promptVersion, retryFailed: options.retryFailed)
+        if let only = options.onlyParagraphIDs { pending = pending.filter { only.contains($0.id) } }
         if let limit = options.limit { pending = Array(pending.prefix(limit)) }
         let batches = Batcher.batches(pending, maxParagraphs: options.maxParagraphsPerBatch, maxCharacters: options.maxCharactersPerBatch)
         onEvent(.started(total: pending.count, batches: batches.count))

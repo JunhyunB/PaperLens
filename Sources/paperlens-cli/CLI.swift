@@ -15,6 +15,8 @@ struct CLI {
             case "translate": try await runTranslate(args)
             case "health": await runHealth(args)
             case "show": try runShow(args)
+            case "render": try runRender(args)
+            case "export-vault": try runExportVault(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -33,6 +35,8 @@ struct CLI {
           translate <dir> [--provider claude-cli|codex-cli] [--model M]
                           [--limit N] [--concurrency N] [--timeout S] [--no-retry-failed]
           show <dir> [--limit N]                                           번역 결과 샘플 (원문/번역 대응)
+          render <dir> [--mode translation|compare]                        <dir>/preview.html + reader/ 생성
+          export-vault <dir> --vault <vault-root>                          11_Translations + 10_INBOX 노트 생성
           health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
         """)
     }
@@ -43,7 +47,7 @@ struct CLI {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault"]
 
         init(_ args: [String]) {
             var i = 0
@@ -145,7 +149,7 @@ struct CLI {
         print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
         let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
         let started = Date()
-        let result = try await runner.run(options: options) { event in
+        _ = try await runner.run(options: options) { event in
             switch event {
             case .started(let total, let batches): print("대기 문단 \(total)개, 배치 \(batches)개")
             case .batchStarted(let ids): print("배치 시작: \(ids.first ?? "")..\(ids.last ?? "") (\(ids.count))")
@@ -158,7 +162,6 @@ struct CLI {
             case .finished(let p): print("끝: \(p.done)/\(p.total) done, \(p.failed) failed")
             }
         }
-        _ = result
         print("소요: \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
     }
 
@@ -180,6 +183,28 @@ struct CLI {
             n += 1
             if n >= limit { return }
         }
+    }
+
+    static func runRender(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        try ReaderBundle.install(into: dir)
+        let url = try ReaderBundle.writePreview(document: doc, paperDirectory: dir, readerHref: ReaderBundle.directoryName,
+                                                mode: opts.values["mode"] ?? "translation")
+        print("생성: \(url.path)")
+    }
+
+    static func runExportVault(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first, let vault = opts.values["vault"] else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let result = try VaultExporter.export(document: doc, paperDirectory: dir, config: VaultConfig(vaultRoot: URL(fileURLWithPath: vault)))
+        print("노트: \(result.noteURL.path) (\(result.createdNote ? "생성" : "frontmatter 갱신"))")
+        print("번역: \(result.markdownURL.path)")
+        print("폴더: \(result.translationDirectory.path)")
     }
 
     static func runHealth(_ args: [String]) async {

@@ -267,6 +267,7 @@ public struct LaTeXMLParser {
         func parseFigureOrFloat(_ fig: Element) -> Block {
             let figID = nextID("fig")
             var images: [String] = []
+            var svgMap: [String: String] = [:]
             let candidates = (try? fig.select("img, object, svg.ltx_picture")) ?? Elements()
             var index = 0
             for el in candidates {
@@ -275,9 +276,10 @@ public struct LaTeXMLParser {
                 index += 1
                 if el.tagName() == "svg" {
                     let path = "\(PaperDocument.figuresDirectoryName)/\(figID)-\(index).svg"
-                    let svg = (try? el.outerHtml()) ?? ""
+                    let svg = svgMarkup(el)
                     inlineFiles.append(InlineFile(relativePath: path, contents: svg))
                     images.append(path)
+                    svgMap[path] = svg
                 } else {
                     let attr = el.tagName() == "object" ? "data" : "src"
                     let raw = (try? el.attr(attr)) ?? ""
@@ -309,7 +311,40 @@ public struct LaTeXMLParser {
                 if blocks.count == 1 { return blocks[0] }
                 return .code(CodeBlock(id: nextID("code"), text: ((label ?? "") + "\n" + (caption?.text ?? "") + "\n" + trimmed).trimmingCharacters(in: .whitespacesAndNewlines)))
             }
-            return .figure(Figure(id: figID, images: images, caption: caption, label: label, sourceId: fig.id()))
+            return .figure(Figure(id: figID, images: images, caption: caption, label: label, sourceId: fig.id(),
+                                  svg: svgMap.isEmpty ? nil : svgMap))
+        }
+
+        static let svgAttributeCase: [(String, String)] = [
+            ("viewbox", "viewBox"), ("preserveaspectratio", "preserveAspectRatio"), ("gradientunits", "gradientUnits"),
+            ("gradienttransform", "gradientTransform"), ("patternunits", "patternUnits"), ("patterntransform", "patternTransform"),
+            ("clippathunits", "clipPathUnits"), ("maskunits", "maskUnits"), ("markerwidth", "markerWidth"),
+            ("markerheight", "markerHeight"), ("refx", "refX"), ("refy", "refY"), ("textlength", "textLength"),
+            ("lengthadjust", "lengthAdjust"), ("spreadmethod", "spreadMethod"), ("stddeviation", "stdDeviation"),
+            ("startoffset", "startOffset"), ("pathlength", "pathLength"), ("markerunits", "markerUnits"),
+        ]
+        static let svgTagCase: [(String, String)] = [
+            ("foreignobject", "foreignObject"), ("clippath", "clipPath"), ("lineargradient", "linearGradient"),
+            ("radialgradient", "radialGradient"), ("textpath", "textPath"),
+        ]
+
+        /// Standalone-valid SVG: XML syntax, xmlns declarations, camelCase attributes the HTML parser lowercased.
+        func svgMarkup(_ el: Element) -> String {
+            guard let clone = el.copy() as? Element else { return (try? el.outerHtml()) ?? "" }
+            let doc = Document("")
+            doc.outputSettings().syntax(syntax: .xml).prettyPrint(pretty: false)
+            try? doc.appendChild(clone)
+            if !clone.hasAttr("xmlns") { _ = try? clone.attr("xmlns", "http://www.w3.org/2000/svg") }
+            if !clone.hasAttr("xmlns:xlink") { _ = try? clone.attr("xmlns:xlink", "http://www.w3.org/1999/xlink") }
+            var out = (try? clone.outerHtml()) ?? ""
+            for (lower, proper) in Self.svgAttributeCase {
+                out = out.replacingOccurrences(of: " \(lower)=", with: " \(proper)=")
+            }
+            for (lower, proper) in Self.svgTagCase {
+                out = out.replacingOccurrences(of: "<\(lower)", with: "<\(proper)")
+                out = out.replacingOccurrences(of: "</\(lower)>", with: "</\(proper)>")
+            }
+            return out
         }
 
         func parseTable(_ fig: Element) -> Block {
@@ -391,13 +426,19 @@ public struct LaTeXMLParser {
         }
 
         private func collect(_ el: Element, skipTags: Bool, into out: inout String) {
+            var previousWasReference = false
             for node in el.getChildNodes() {
                 if let text = node as? TextNode {
-                    out += text.getWholeText()
+                    let raw = text.getWholeText()
+                    // LaTeXML sometimes emits "<a class=ltx_ref>Figure 1</a>illustrates" with no space.
+                    if previousWasReference, let first = raw.first, first.isLetter { out += " " }
+                    out += raw
+                    previousWasReference = false
                     continue
                 }
                 guard let e = node as? Element else { continue }
                 let tag = e.tagName()
+                previousWasReference = (tag == "a" && e.hasClass("ltx_ref")) || tag == "cite"
                 if tag == "math" {
                     let latex = (try? e.attr("alttext")) ?? ""
                     if latex.isEmpty { out += (try? e.text()) ?? "" } else { out += registerMath(latex) }

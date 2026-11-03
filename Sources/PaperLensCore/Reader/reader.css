@@ -490,3 +490,7 @@ button:focus-visible, .pl-table-scroll:focus-visible {
 }
 
 ::selection { background: color-mix(in srgb, var(--pl-accent) 28%, transparent); }
+
+/* Inline SVG figures (TikZ) */
+.pl-inline-svg { display: block; max-width: 100%; overflow: hidden; }
+.pl-inline-svg svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }

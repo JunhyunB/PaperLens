@@ -1,0 +1,399 @@
+import Foundation
+import AppKit
+import PaperLensCore
+
+enum ReaderMode: String {
+    case translation
+    case compare
+}
+
+struct LibraryEntry: Codable, Identifiable, Hashable {
+    enum Status: Codable, Hashable {
+        case importing
+        case translating
+        case ready
+        case failed(String)
+    }
+
+    var id: String
+    var title: String
+    var arxivId: String?
+    var directoryName: String
+    var addedAt: Date
+    var status: Status
+    var done = 0
+    var total = 0
+    var failed = 0
+    var vaultNotePath: String?
+
+    var progressText: String {
+        switch status {
+        case .importing: return "가져오는 중"
+        case .translating: return "번역 중 \(done)/\(total)"
+        case .ready:
+            if total == 0 { return "번역 전" }
+            if failed > 0 { return "\(done)/\(total) (실패 \(failed))" }
+            return done == total ? "번역 완료" : "\(done)/\(total)"
+        case .failed(let msg): return "실패: \(msg)"
+        }
+    }
+}
+
+@MainActor
+final class AppStore: ObservableObject {
+    static let shared = AppStore()
+
+    @Published var settings: AppSettings { didSet { if settings != oldValue { settings.save() } } }
+    @Published private(set) var library: [LibraryEntry] = []
+    @Published var selectedID: String? { didSet { if selectedID != oldValue { selectionChanged() } } }
+    @Published var readerMode: ReaderMode = .translation
+    @Published var pdfPanelVisible = false
+    @Published var showAddSheet = false
+    @Published var statusMessage: String?
+    @Published private(set) var activeTaskIDs: Set<String> = []
+    @Published var pdfJump: PDFJump?
+    @Published var health: [String: ProviderHealth] = [:]
+    @Published var checkingHealth = false
+
+    let reader = ReaderController()
+    let rootDirectory: URL
+    let papersDirectory: URL
+    private(set) var readerDirectory: URL?
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private var documents: [String: PaperDocument] = [:]
+    private var statusTimer: Timer?
+
+    struct PDFJump: Equatable {
+        var text: String
+        var token: Int
+    }
+
+    private init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        rootDirectory = support.appendingPathComponent("PaperLens", isDirectory: true)
+        papersDirectory = rootDirectory.appendingPathComponent("papers", isDirectory: true)
+        settings = AppSettings.load()
+        try? FileManager.default.createDirectory(at: papersDirectory, withIntermediateDirectories: true)
+        loadLibrary()
+        do {
+            readerDirectory = try ReaderBundle.install(into: rootDirectory)
+        } catch {
+            statusMessage = "reader 설치 실패: \(error.localizedDescription)"
+        }
+        reader.delegate = self
+        if let readerDirectory {
+            reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory)
+        }
+        // Any paper left "translating" by a previous run is just pending now.
+        for i in library.indices where library[i].status == .translating || library[i].status == .importing {
+            library[i].status = .ready
+        }
+        refreshProgressFromDisk()
+    }
+
+    // MARK: - Library persistence
+
+    private var libraryURL: URL { rootDirectory.appendingPathComponent("library.json") }
+
+    private func loadLibrary() {
+        guard let data = try? Data(contentsOf: libraryURL),
+              let list = try? JSONCoding.decoder.decode([LibraryEntry].self, from: data) else { return }
+        library = list.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    private func saveLibrary() {
+        if let data = try? JSONCoding.encoder.encode(library) { try? data.write(to: libraryURL, options: .atomic) }
+    }
+
+    func entry(_ id: String) -> LibraryEntry? { library.first { $0.id == id } }
+
+    private func update(_ id: String, _ change: (inout LibraryEntry) -> Void) {
+        guard let i = library.firstIndex(where: { $0.id == id }) else { return }
+        change(&library[i])
+        saveLibrary()
+    }
+
+    func directory(for entry: LibraryEntry) -> URL {
+        papersDirectory.appendingPathComponent(entry.directoryName, isDirectory: true)
+    }
+
+    func document(for id: String) -> PaperDocument? {
+        if let cached = documents[id] { return cached }
+        guard let entry = entry(id), let doc = try? PaperDocument.load(from: directory(for: entry)) else { return nil }
+        documents[id] = doc
+        return doc
+    }
+
+    private func refreshProgressFromDisk() {
+        for entry in library {
+            guard let doc = document(for: entry.id) else { continue }
+            let p = doc.progress
+            update(entry.id) { $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+        }
+    }
+
+    // MARK: - Selection and reader
+
+    var selectedEntry: LibraryEntry? { selectedID.flatMap(entry) }
+    var isTranslatingSelected: Bool { selectedID.map { activeTaskIDs.contains($0) } ?? false }
+
+    var selectedPDFURL: URL? {
+        guard let entry = selectedEntry, let doc = document(for: entry.id), let pdf = doc.paper.meta.pdfPath else { return nil }
+        let url = directory(for: entry).appendingPathComponent(pdf)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private func selectionChanged() {
+        pdfJump = nil
+        guard let id = selectedID, let entry = entry(id), let doc = document(for: id) else { return }
+        update(id) { $0.addedAt = $0.addedAt } // no-op keeps ordering stable
+        reader.load(document: doc, basePath: directory(for: entry), mode: readerMode.rawValue,
+                    fontSize: settings.fontSize, theme: settings.theme)
+        if selectedPDFURL == nil { pdfPanelVisible = false }
+    }
+
+    func toggleMode() {
+        readerMode = readerMode == .compare ? .translation : .compare
+        reader.setMode(readerMode.rawValue)
+    }
+
+    func setMode(_ mode: ReaderMode) {
+        guard mode != readerMode else { return }
+        readerMode = mode
+        reader.setMode(mode.rawValue)
+    }
+
+    func adjustFontSize(_ delta: Int) {
+        settings.fontSize = min(28, max(12, settings.fontSize + delta))
+        reader.setFontSize(settings.fontSize)
+    }
+
+    func applyTheme() { reader.setTheme(settings.theme) }
+
+    // MARK: - Adding papers
+
+    func addPaper(_ input: String) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.lowercased().hasSuffix(".pdf"), FileManager.default.fileExists(atPath: trimmed) {
+            addPDF(URL(fileURLWithPath: trimmed))
+            return
+        }
+        guard let id = ArxivID(parsing: trimmed) else {
+            flash("arXiv id를 찾을 수 없습니다: \(trimmed)")
+            return
+        }
+        if let existing = entry(id.base) {
+            selectedID = existing.id
+            flash("이미 라이브러리에 있습니다")
+            return
+        }
+        let entry = LibraryEntry(id: id.base, title: id.description, arxivId: id.base, directoryName: id.slug,
+                                 addedAt: Date(), status: .importing)
+        library.insert(entry, at: 0)
+        saveLibrary()
+        selectedID = entry.id
+        let dir = directory(for: entry)
+        var options = ArxivHTMLImporter.Options()
+        options.downloadPDF = settings.downloadPDF
+        let task = Task { [weak self] in
+            do {
+                let doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { line in
+                    Task { @MainActor [weak self] in self?.statusMessage = line }
+                }
+                await MainActor.run { self?.importFinished(entry.id, document: doc) }
+            } catch {
+                await MainActor.run { self?.importFailed(entry.id, error: error) }
+            }
+        }
+        tasks[entry.id] = task
+        activeTaskIDs.insert(entry.id)
+    }
+
+    func addPDF(_ url: URL) {
+        // Phase 5: PDF import. For now, recognize an arXiv id in the file name.
+        if let id = ArxivID(parsing: url.lastPathComponent) {
+            addPaper(id.description)
+        } else {
+            flash("PDF 직접 가져오기는 아직 지원하지 않습니다 (arXiv id가 파일명에 있으면 인식)")
+        }
+    }
+
+    private func importFinished(_ id: String, document: PaperDocument) {
+        tasks[id] = nil
+        activeTaskIDs.remove(id)
+        documents[id] = document
+        let p = document.progress
+        update(id) {
+            $0.title = document.paper.title.text
+            $0.status = .ready
+            $0.done = p.done; $0.total = p.total; $0.failed = p.failed
+        }
+        flash("가져오기 완료: \(document.paper.title.text)")
+        if selectedID == id { selectionChanged() }
+        if settings.autoTranslate { translate(id) }
+    }
+
+    private func importFailed(_ id: String, error: Error) {
+        tasks[id] = nil
+        activeTaskIDs.remove(id)
+        update(id) { $0.status = .failed(error.localizedDescription) }
+        flash("가져오기 실패: \(error.localizedDescription)")
+    }
+
+    // MARK: - Translation
+
+    func translateSelected() { if let id = selectedID { translate(id) } }
+    func cancelSelected() { if let id = selectedID { cancel(id) } }
+    func retryFailedSelected() {
+        guard let id = selectedID, let doc = document(for: id) else { return }
+        let failed = Set(doc.translation.paragraphs.values.filter { $0.status == .failed }.map(\.paragraphId))
+        guard !failed.isEmpty else { flash("실패한 문단이 없습니다"); return }
+        translate(id, only: failed)
+    }
+
+    func translate(_ id: String, only: Set<String>? = nil) {
+        guard tasks[id] == nil, let entry = entry(id), let doc = document(for: id) else { return }
+        let dir = directory(for: entry)
+        let provider = settings.makeProvider()
+        var options = TranslationOptions()
+        options.concurrency = max(1, settings.concurrency)
+        options.onlyParagraphIDs = only
+        update(id) { $0.status = .translating }
+        let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
+        let task = Task { [weak self] in
+            do {
+                let result = try await runner.run(options: options) { event in
+                    Task { @MainActor [weak self] in self?.handle(event, for: id) }
+                }
+                await MainActor.run { self?.translationFinished(id, document: result) }
+            } catch {
+                await MainActor.run { self?.translationFailed(id, error: error) }
+            }
+        }
+        tasks[id] = task
+        activeTaskIDs.insert(id)
+    }
+
+    func cancel(_ id: String) {
+        tasks[id]?.cancel()
+    }
+
+    private func handle(_ event: TranslationEvent, for id: String) {
+        switch event {
+        case .started(let total, let batches):
+            if total == 0 { flash("번역할 문단이 없습니다") } else { flash("번역 시작: \(total)문단, \(batches)배치") }
+        case .paragraphUpdated(let t):
+            documents[id]?.translation.paragraphs[t.paragraphId] = t
+            if let p = documents[id]?.progress {
+                update(id) { $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+            }
+            if selectedID == id { reader.updateParagraphs([t]) }
+        case .batchFailed(_, let error):
+            flash("배치 실패: \(error)")
+        case .log(let line):
+            statusMessage = line
+        case .batchStarted, .batchFinished, .finished:
+            break
+        }
+    }
+
+    private func translationFinished(_ id: String, document: PaperDocument) {
+        tasks[id] = nil
+        activeTaskIDs.remove(id)
+        documents[id] = document
+        let p = document.progress
+        update(id) { $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+        flash(p.failed > 0 ? "번역 끝: \(p.done)/\(p.total) (실패 \(p.failed))" : "번역 완료: \(p.done)/\(p.total)")
+        if settings.autoExport, p.done == p.total, p.total > 0 { exportToVault(id) }
+    }
+
+    private func translationFailed(_ id: String, error: Error) {
+        tasks[id] = nil
+        activeTaskIDs.remove(id)
+        update(id) { $0.status = .ready }
+        if let doc = try? PaperDocument.load(from: directory(for: entry(id)!)) { documents[id] = doc }
+        flash(error is CancellationError || (error as? TranslationError)?.code == "CANCELLED" ? "번역 취소됨" : "번역 중단: \(error.localizedDescription)")
+    }
+
+    // MARK: - Vault
+
+    func exportSelected() { if let id = selectedID { exportToVault(id) } }
+
+    func exportToVault(_ id: String) {
+        guard let entry = entry(id), let doc = document(for: id) else { return }
+        guard let config = settings.vaultConfig else { flash("설정에서 vault 경로를 지정하세요"); return }
+        do {
+            let result = try VaultExporter.export(document: doc, paperDirectory: directory(for: entry), config: config)
+            update(id) { $0.vaultNotePath = result.noteURL.path }
+            flash(result.createdNote ? "vault 노트 생성: \(result.noteURL.lastPathComponent)" : "vault 노트 갱신: \(result.noteURL.lastPathComponent)")
+        } catch {
+            flash("vault 내보내기 실패: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Misc
+
+    func revealSelected() {
+        guard let entry = selectedEntry else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([directory(for: entry)])
+    }
+
+    func remove(_ id: String) {
+        cancel(id)
+        guard let entry = entry(id) else { return }
+        try? FileManager.default.removeItem(at: directory(for: entry))
+        documents[id] = nil
+        library.removeAll { $0.id == id }
+        saveLibrary()
+        if selectedID == id { selectedID = library.first?.id }
+    }
+
+    func checkHealth() {
+        checkingHealth = true
+        let providers: [any TranslationProvider] = [
+            ClaudeCLIProvider(model: settings.claudeModel, executableOverride: settings.claudePath.isEmpty ? nil : settings.claudePath),
+            CodexCLIProvider(model: nil, executableOverride: settings.codexPath.isEmpty ? nil : settings.codexPath),
+        ]
+        Task { [weak self] in
+            var result: [String: ProviderHealth] = [:]
+            for p in providers { result[p.id] = await p.healthCheck() }
+            await MainActor.run { self?.health = result; self?.checkingHealth = false }
+        }
+    }
+
+    func flash(_ message: String) {
+        statusMessage = message
+        statusTimer?.invalidate()
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.statusMessage = nil }
+        }
+    }
+}
+
+// MARK: - Reader events
+
+extension AppStore: ReaderControllerDelegate {
+    func readerDidBecomeReady() {}
+
+    func readerDidClickParagraph(_ paragraphID: String) {
+        guard let doc = selectedID.flatMap(document(for:)), let p = doc.paper.paragraph(id: paragraphID) else { return }
+        guard pdfPanelVisible, selectedPDFURL != nil else { return }
+        let words = p.sentences.first?.text
+            .replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression)
+            .split(separator: " ").prefix(7).joined(separator: " ") ?? ""
+        guard !words.isEmpty else { return }
+        pdfJump = PDFJump(text: words, token: (pdfJump?.token ?? 0) + 1)
+    }
+
+    func readerDidRequestRetry(_ paragraphID: String) {
+        guard let id = selectedID else { return }
+        translate(id, only: [paragraphID])
+    }
+
+    func readerTopParagraphChanged(_ paragraphID: String) {}
+
+    func readerDidOpenImage(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+}

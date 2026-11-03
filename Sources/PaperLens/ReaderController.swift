@@ -1,0 +1,129 @@
+import Foundation
+import WebKit
+import SwiftUI
+import PaperLensCore
+
+@MainActor
+protocol ReaderControllerDelegate: AnyObject {
+    func readerDidBecomeReady()
+    func readerDidClickParagraph(_ paragraphID: String)
+    func readerDidRequestRetry(_ paragraphID: String)
+    func readerTopParagraphChanged(_ paragraphID: String)
+    func readerDidOpenImage(_ url: URL)
+}
+
+/// Owns the WKWebView that hosts reader.html and talks to window.PaperLens.
+@MainActor
+final class ReaderController: NSObject, ObservableObject {
+    let webView: WKWebView
+    weak var delegate: ReaderControllerDelegate?
+    private var pageLoaded = false
+    private var pendingLoad: String?
+    private let handler = MessageProxy()
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(handler, name: "paperlens")
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        handler.owner = self
+        webView.navigationDelegate = self
+        webView.setValue(false, forKey: "drawsBackground")
+    }
+
+    func loadPage(readerDirectory: URL, readAccess: URL) {
+        pageLoaded = false
+        webView.loadFileURL(readerDirectory.appendingPathComponent("reader.html"), allowingReadAccessTo: readAccess)
+    }
+
+    // MARK: JS API
+
+    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String) {
+        guard let data = try? JSONCoding.encoder.encode(document) else { return }
+        let json = String(decoding: data, as: UTF8.self)
+        var base = basePath.absoluteString
+        if !base.hasSuffix("/") { base += "/" }
+        let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)) }"
+        let js = "window.PaperLens.load(\(json), \(options));"
+        if pageLoaded { run(js) } else { pendingLoad = js }
+    }
+
+    func updateParagraphs(_ items: [TranslatedParagraph]) {
+        var dict: [String: TranslatedParagraph] = [:]
+        for t in items { dict[t.paragraphId] = t }
+        guard let data = try? JSONCoding.encoder.encode(dict) else { return }
+        run("window.PaperLens.updateParagraphs(\(String(decoding: data, as: UTF8.self)));")
+    }
+
+    func setMode(_ mode: String) { run("window.PaperLens.setMode(\(jsString(mode)));") }
+    func setFontSize(_ px: Int) { run("window.PaperLens.setFontSize(\(px));") }
+    func setTheme(_ theme: String) { run("window.PaperLens.setTheme(\(jsString(theme)));") }
+    func scrollToParagraph(_ id: String) { run("window.PaperLens.scrollToParagraph(\(jsString(id)));") }
+
+    private func run(_ js: String) {
+        guard pageLoaded else { return }
+        webView.evaluateJavaScript(js) { _, error in
+            if let error { NSLog("reader js error: \(error.localizedDescription)") }
+        }
+    }
+
+    private func jsString(_ s: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data()
+        let text = String(decoding: data, as: UTF8.self)
+        return String(text.dropFirst().dropLast())
+    }
+
+    // MARK: Messages from JS
+
+    fileprivate func receive(_ body: Any) {
+        guard let dict = body as? [String: Any], let type = dict["type"] as? String else { return }
+        switch type {
+        case "ready": delegate?.readerDidBecomeReady()
+        case "paragraphClick": if let id = dict["id"] as? String { delegate?.readerDidClickParagraph(id) }
+        case "retry": if let id = dict["id"] as? String { delegate?.readerDidRequestRetry(id) }
+        case "topParagraph": if let id = dict["id"] as? String { delegate?.readerTopParagraphChanged(id) }
+        case "openImage":
+            if let s = dict["url"] as? String, let url = URL(string: s) { delegate?.readerDidOpenImage(url) }
+        default: break
+        }
+    }
+
+    private final class MessageProxy: NSObject, WKScriptMessageHandler {
+        weak var owner: ReaderController?
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            let body = message.body
+            Task { @MainActor [weak owner] in owner?.receive(body) }
+        }
+    }
+}
+
+extension ReaderController: WKNavigationDelegate {
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in
+            self.pageLoaded = true
+            if let js = self.pendingLoad {
+                self.pendingLoad = nil
+                self.run(js)
+            }
+        }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // Open external links in the default browser; keep file: navigation inside.
+        if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url, !url.isFileURL {
+            Task { @MainActor in NSWorkspace.shared.open(url) }
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+}
+
+struct ReaderView: NSViewRepresentable {
+    let controller: ReaderController
+
+    func makeNSView(context: Context) -> WKWebView { controller.webView }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}

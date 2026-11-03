@@ -7,14 +7,11 @@ public struct ClaudeCLIProvider: TranslationProvider {
     public var model: String?
     public var executableOverride: String?
     public var timeout: TimeInterval
-    /// `--bare`: skip hooks, plugins and other session setup (faster, fewer side effects).
-    public var bare: Bool
 
-    public init(model: String? = "sonnet", executableOverride: String? = nil, timeout: TimeInterval = 300, bare: Bool = true) {
+    public init(model: String? = "sonnet", executableOverride: String? = nil, timeout: TimeInterval = 300) {
         self.model = model
         self.executableOverride = executableOverride
         self.timeout = timeout
-        self.bare = bare
     }
 
     public func executable() throws -> URL {
@@ -35,12 +32,17 @@ public struct ClaudeCLIProvider: TranslationProvider {
 
     public func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput] {
         let exe = try executable()
-        var args = ["-p", "--output-format", "json", "--json-schema", TranslationPrompt.outputSchemaJSON, "--no-session-persistence"]
-        if bare { args.append("--bare") }
+        // No --bare: it skips keychain reads, so subscription (OAuth) auth fails. Instead trim the
+        // context: own system prompt, no tools, empty working directory (no CLAUDE.md discovery).
+        var args = ["-p", "--output-format", "json", "--json-schema", TranslationPrompt.outputSchemaJSON,
+                    "--no-session-persistence", "--tools", "",
+                    "--system-prompt", TranslationPrompt.instructions(paperTitle: request.paperTitle)]
         if let model, !model.isEmpty { args += ["--model", model] }
 
-        let prompt = TranslationPrompt.build(request)
-        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: prompt, timeout: timeout)
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-claude", isDirectory: true)
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let prompt = TranslationPrompt.input(request)
+        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: prompt, workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
         let combined = result.stdout + "\n" + result.stderr

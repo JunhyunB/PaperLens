@@ -53,13 +53,17 @@ public struct Figure: Codable, Hashable, Sendable {
     /// "Figure 1"
     public var label: String?
     public var sourceId: String?
+    /// Inline SVG markup keyed by image path (TikZ pictures). The reader inserts these directly.
+    public var svg: [String: String]?
 
-    public init(id: String, images: [String], caption: Paragraph? = nil, label: String? = nil, sourceId: String? = nil) {
+    public init(id: String, images: [String], caption: Paragraph? = nil, label: String? = nil, sourceId: String? = nil,
+                svg: [String: String]? = nil) {
         self.id = id
         self.images = images
         self.caption = caption
         self.label = label
         self.sourceId = sourceId
+        self.svg = svg
     }
 }
 

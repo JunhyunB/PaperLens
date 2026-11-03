@@ -287,7 +287,15 @@
     (b.images || []).forEach(function (path, i) {
       const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': (b.label || 'Figure') + ' 이미지 ' + (i + 1) + ' 열기' });
       btn.dataset.path = path;
-      const img = el('img', null, { src: resolvePath(path), alt: b.label || '', loading: 'lazy', decoding: 'async', draggable: 'false' });
+      if (b.svg && b.svg[path]) {
+        // TikZ pictures: inline markup so foreignObject text and fonts render.
+        const holder = el('div', 'pl-inline-svg');
+        sanitizeInto(holder, b.svg[path]);
+        btn.appendChild(holder);
+        imgs.appendChild(btn);
+        return;
+      }
+      const img = el('img', null, { src: resolvePath(path), alt: b.label || '', decoding: 'async', draggable: 'false' });
       img.addEventListener('error', function () {
         btn.classList.add('pl-img-missing');
         btn.textContent = '이미지를 불러올 수 없음: ' + path;

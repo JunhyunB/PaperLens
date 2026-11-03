@@ -1,12 +1,77 @@
 import SwiftUI
+import AppKit
 import PaperLensCore
 
 @main
 struct PaperLensApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var store = AppStore.shared
+
     var body: some Scene {
-        WindowGroup {
-            Text("PaperLens")
-                .frame(minWidth: 600, minHeight: 400)
+        WindowGroup("PaperLens") {
+            ContentView()
+                .environmentObject(store)
+        }
+        .defaultSize(width: 1360, height: 900)
+        .commands { AppCommands(store: store) }
+
+        Settings {
+            SettingsView()
+                .environmentObject(store)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Needed when launched as a bare executable (swift run) rather than from a .app bundle.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            for url in urls { AppStore.shared.addPaper(url.isFileURL ? url.path : url.absoluteString) }
+        }
+    }
+}
+
+struct AppCommands: Commands {
+    @ObservedObject var store: AppStore
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("논문 추가...") { store.showAddSheet = true }
+                .keyboardShortcut("n", modifiers: .command)
+        }
+        CommandMenu("읽기") {
+            Button(store.readerMode == .compare ? "번역만 보기" : "원문 대조") { store.toggleMode() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Button(store.pdfPanelVisible ? "PDF 패널 닫기" : "PDF 패널") { store.pdfPanelVisible.toggle() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(store.selectedPDFURL == nil)
+            Divider()
+            Button("글자 크게") { store.adjustFontSize(1) }
+                .keyboardShortcut("=", modifiers: .command)
+            Button("글자 작게") { store.adjustFontSize(-1) }
+                .keyboardShortcut("-", modifiers: .command)
+        }
+        CommandMenu("논문") {
+            Button("번역 시작/재개") { store.translateSelected() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(store.selectedID == nil)
+            Button("번역 취소") { store.cancelSelected() }
+                .disabled(store.selectedID == nil || !store.isTranslatingSelected)
+            Button("실패 문단 다시 시도") { store.retryFailedSelected() }
+                .disabled(store.selectedID == nil)
+            Divider()
+            Button("Vault로 내보내기") { store.exportSelected() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(store.selectedID == nil)
+            Button("Finder에서 보기") { store.revealSelected() }
+                .disabled(store.selectedID == nil)
         }
     }
 }
