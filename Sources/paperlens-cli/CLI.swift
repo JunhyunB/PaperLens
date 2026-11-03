@@ -240,9 +240,14 @@ struct CLI {
         print("codex-cli  (출처: \(codex.sourcePath)\(codex.fetchedAt.map { ", 갱신 \($0)" } ?? ""))")
         print("  CLI 기본: model=\(codex.defaultModel ?? "-") effort=\(codex.defaultEffort ?? "-")")
         if let e = codex.error { print("  \(e)") }
-        for m in codex.models {
+        for m in codex.models where m.group == "codex" {
             print("  \(m.id)  [\(m.displayName)]  efforts=\(m.efforts.joined(separator: "/"))  default=\(m.defaultEffort ?? "-")")
             if let d = m.description { print("      \(d)") }
+        }
+        let others = codex.models.filter { $0.group != "codex" }
+        if !others.isEmpty {
+            let groups = Dictionary(grouping: others, by: \.group)
+            for g in groups.keys.sorted() { print("  (\(g)/ \(groups[g]!.count)개: \(groups[g]!.prefix(5).map(\.id).joined(separator: ", ")) ...)") }
         }
         print("claude-cli  (내장 목록; CLI에 목록 명령 없음, 임의 id 직접 입력 가능)")
         for m in ModelCatalog.claude() {

@@ -8,13 +8,16 @@ public struct ModelOption: Identifiable, Hashable, Sendable {
     /// Reasoning effort levels the model accepts (Codex). Empty when not applicable.
     public var efforts: [String]
     public var defaultEffort: String?
+    /// "codex" for native slugs, otherwise the slug prefix before "/" (e.g. "devin").
+    public var group: String
 
-    public init(id: String, displayName: String, description: String? = nil, efforts: [String] = [], defaultEffort: String? = nil) {
+    public init(id: String, displayName: String, description: String? = nil, efforts: [String] = [], defaultEffort: String? = nil, group: String = "codex") {
         self.id = id
         self.displayName = displayName
         self.description = description
         self.efforts = efforts
         self.defaultEffort = defaultEffort
+        self.group = group
     }
 }
 
@@ -37,50 +40,75 @@ public enum ModelCatalog {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
     }
 
-    /// Reads the catalog Codex itself cached on its last run (refreshed whenever codex runs).
+    /// Reads the model catalog Codex uses: `model_catalog_json` from config.toml when set
+    /// (kept current by the app that manages it), otherwise the cache Codex writes on its own runs.
     public static func codex() -> CodexCatalog {
-        let cacheURL = codexHome.appendingPathComponent("models_cache.json")
-        var catalog = CodexCatalog(models: [], sourcePath: cacheURL.path)
-        (catalog.defaultModel, catalog.defaultEffort) = codexConfigDefaults()
+        let config = codexConfig()
+        var sourceURL = codexHome.appendingPathComponent("models_cache.json")
+        if let custom = config["model_catalog_json"], !custom.isEmpty {
+            let url = URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+            if FileManager.default.fileExists(atPath: url.path) { sourceURL = url }
+        }
+        var catalog = CodexCatalog(models: [], sourcePath: sourceURL.path)
+        catalog.defaultModel = config["model"]
+        catalog.defaultEffort = config["model_reasoning_effort"]
 
-        guard let data = try? Data(contentsOf: cacheURL) else {
-            catalog.error = "models_cache.json 없음. codex를 한 번 실행하면 생성됩니다."
+        guard let data = try? Data(contentsOf: sourceURL) else {
+            catalog.error = "모델 목록 파일이 없습니다. codex를 한 번 실행하면 models_cache.json이 생성됩니다."
             return catalog
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path), let date = attrs[.modificationDate] as? Date {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            catalog.fetchedAt = f.string(from: date)
         }
         guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = top["models"] as? [[String: Any]] else {
             catalog.error = "models_cache.json 형식을 읽을 수 없음"
             return catalog
         }
-        if let f = top["fetched_at"] { catalog.fetchedAt = "\(f)" }
+        if catalog.fetchedAt == nil, let f = top["fetched_at"] { catalog.fetchedAt = "\(f)" }
 
-        var options: [(Int, ModelOption)] = []
+        var options: [(String, Int, String, ModelOption)] = []
         for item in list {
             guard let slug = item["slug"] as? String, !slug.isEmpty else { continue }
             let visibility = (item["visibility"] as? String) ?? "list"
             if visibility == "hide" { continue }
             let efforts = ((item["supported_reasoning_levels"] as? [[String: Any]]) ?? []).compactMap { $0["effort"] as? String }
+            let group = slug.contains("/") ? String(slug.split(separator: "/")[0]) : "codex"
             let option = ModelOption(id: slug,
                                      displayName: (item["display_name"] as? String) ?? slug,
                                      description: item["description"] as? String,
                                      efforts: efforts,
-                                     defaultEffort: item["default_reasoning_level"] as? String)
-            options.append(((item["priority"] as? Int) ?? Int.max, option))
+                                     defaultEffort: item["default_reasoning_level"] as? String,
+                                     group: group)
+            options.append((group == "codex" ? "" : group, (item["priority"] as? Int) ?? Int.max, slug, option))
         }
-        catalog.models = options.sorted { $0.0 < $1.0 }.map(\.1)
+        catalog.models = options.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }.map(\.3)
         return catalog
     }
 
-    static func codexConfigDefaults() -> (String?, String?) {
-        guard let text = try? String(contentsOf: codexHome.appendingPathComponent("config.toml"), encoding: .utf8) else { return (nil, nil) }
-        func value(_ key: String) -> String? {
-            let pattern = "(?m)^\\s*\(key)\\s*=\\s*\"([^\"]+)\""
-            guard let re = try? NSRegularExpression(pattern: pattern),
-                  let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-                  let r = Range(m.range(at: 1), in: text) else { return nil }
-            return String(text[r])
+    /// Top-level `key = "value"` pairs from ~/.codex/config.toml (string values only).
+    static func codexConfig() -> [String: String] {
+        guard let text = try? String(contentsOf: codexHome.appendingPathComponent("config.toml"), encoding: .utf8) else { return [:] }
+        var out: [String: String] = [:]
+        var inTable = false
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") { inTable = true; continue }
+            if inTable || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if let hash = value.firstIndex(of: "#"), !value.hasPrefix("\"") { value = String(value[..<hash]).trimmingCharacters(in: .whitespaces) }
+            if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
+                out[key] = String(value.dropFirst().dropLast())
+            } else {
+                out[key] = value
+            }
         }
-        return (value("model"), value("model_reasoning_effort"))
+        return out
     }
 
     /// Claude Code accepts family aliases (always the newest of that family) or full model ids.

@@ -4,6 +4,7 @@ import PaperLensCore
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
+    @State private var showOtherCodexGroups = false
 
     private static let customTag = "__custom__"
 
@@ -107,7 +108,9 @@ struct SettingsView: View {
     @ViewBuilder
     private var codexModelRows: some View {
         let catalog = store.codexCatalog
-        let models = catalog?.models ?? []
+        let allModels = catalog?.models ?? []
+        let otherGroups = Array(Set(allModels.map(\.group)).subtracting(["codex"])).sorted()
+        let models = allModels.filter { $0.group == "codex" || showOtherCodexGroups || $0.id == store.settings.codexModel }
         let known = Set(models.map(\.id)).union([""])
         let selection = Binding<String>(
             get: { known.contains(store.settings.codexModel) ? store.settings.codexModel : Self.customTag },
@@ -124,9 +127,18 @@ struct SettingsView: View {
         HStack {
             Picker("모델", selection: selection) {
                 Text("CLI 기본값" + (catalog?.defaultModel.map { " (\($0))" } ?? "")).tag("")
-                if !models.isEmpty {
+                let native = models.filter { $0.group == "codex" }
+                if !native.isEmpty {
                     Divider()
-                    ForEach(models) { m in Text(label(m)).tag(m.id) }
+                    ForEach(native) { m in Text(label(m)).tag(m.id) }
+                }
+                ForEach(otherGroups, id: \.self) { group in
+                    let items = models.filter { $0.group == group }
+                    if !items.isEmpty {
+                        Section(group) {
+                            ForEach(items) { m in Text(label(m)).tag(m.id) }
+                        }
+                    }
                 }
                 Divider()
                 Text("직접 입력...").tag(Self.customTag)
@@ -138,6 +150,10 @@ struct SettingsView: View {
         }
         if selection.wrappedValue == Self.customTag {
             TextField("모델 id", text: $store.settings.codexModel)
+        }
+        if !otherGroups.isEmpty {
+            let count = allModels.filter { $0.group != "codex" }.count
+            Toggle("다른 제공자 모델도 목록에 표시 (\(otherGroups.joined(separator: ", ")), \(count)개)", isOn: $showOtherCodexGroups)
         }
         if let m = models.first(where: { $0.id == store.settings.codexModel }), let d = m.description {
             Text(d).font(.caption).foregroundStyle(.secondary)
