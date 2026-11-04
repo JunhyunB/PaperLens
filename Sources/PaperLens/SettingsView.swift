@@ -53,6 +53,7 @@ struct SettingsView: View {
                 Toggle("가져온 뒤 바로 번역 시작", isOn: $store.settings.autoTranslate)
                 Toggle("원본 PDF도 받기 (PDF 패널용)", isOn: $store.settings.downloadPDF)
                 Toggle("PDF 폴백일 때 깨진 수식을 LLM으로 LaTeX 복원한 뒤 번역", isOn: $store.settings.restorePDFMath)
+                Toggle("PDF 파일은 레이아웃 유지 모드로 가져오기 (원본 모양 그대로 번역 PDF 생성)", isOn: $store.settings.pdfLayoutMode)
             }
 
             Section("읽기") {

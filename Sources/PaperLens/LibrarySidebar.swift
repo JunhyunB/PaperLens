@@ -102,6 +102,12 @@ struct LibraryRow: View {
                 .font(.body)
             HStack(spacing: 6) {
                 if active { ProgressView().controlSize(.mini) }
+                if entry.layout == true {
+                    Text("레이아웃")
+                        .font(.caption2)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                }
                 Text(entry.arxivId ?? "")
                     .font(.caption)
                     .foregroundStyle(.tertiary)

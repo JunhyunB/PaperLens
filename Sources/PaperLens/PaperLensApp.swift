@@ -52,6 +52,9 @@ struct AppCommands: Commands {
             Button(store.pdfPanelVisible ? "PDF 패널 닫기" : "PDF 패널") { store.pdfPanelVisible.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(store.selectedPDFURL == nil)
+            Button("레이아웃 번역 PDF 대조") { store.setMode(.layoutPDF) }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(!store.selectedHasLayout)
             Divider()
             Button("글자 크게") { store.adjustFontSize(1) }
                 .keyboardShortcut("=", modifiers: .command)
@@ -67,9 +70,11 @@ struct AppCommands: Commands {
             Button("실패 문단 다시 시도") { store.retryFailedSelected() }
                 .disabled(store.selectedID == nil)
             Button("PDF 제목 오인식 되돌리기") { store.repairHeadingsSelected() }
-                .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
+                .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
             Button("PDF 그림·표 추출") { store.extractFiguresSelected() }
-                .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
+                .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
+            Button("번역 PDF 다시 만들기") { store.renderSelected() }
+                .disabled(store.selectedID == nil || !store.selectedHasLayout)
             Button("PDF 수식 복원 (LLM)") { store.restoreMathSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
             Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }

@@ -5,6 +5,8 @@ import PaperLensCore
 enum ReaderMode: String {
     case translation
     case compare
+    /// Layout-preserving papers: translated PDF beside the original, sentence click/hover linked.
+    case layoutPDF
 }
 
 struct LibraryEntry: Codable, Identifiable, Hashable {
@@ -25,6 +27,8 @@ struct LibraryEntry: Codable, Identifiable, Hashable {
     var total = 0
     var failed = 0
     var vaultNotePath: String?
+    /// Layout-preserving PDF paper (layout.json + translated.pdf).
+    var layout: Bool?
 
     var progressText: String {
         switch status {
@@ -65,6 +69,13 @@ final class AppStore: ObservableObject {
     @Published var checkingHealth = false
     @Published var codexCatalog: ModelCatalog.CodexCatalog?
     @Published var claudeModels: [ModelOption] = ModelCatalog.claude()
+    /// Render index of each layout paper's translated PDF (sentence rectangles on both sides).
+    @Published private(set) var layoutIndexes: [String: LayoutRenderIndex] = [:]
+    /// Bumped whenever a translated PDF is rewritten, so the PDF view reloads it.
+    @Published private(set) var layoutReloadToken = 0
+    @Published private(set) var renderingIDs: Set<String> = []
+    private var layoutModels: [String: LayoutModel] = [:]
+    private var lastRenderAt: [String: Date] = [:]
 
     let reader = ReaderController()
     let rootDirectory: URL
@@ -163,20 +174,97 @@ final class AppStore: ObservableObject {
         pdfJump = nil
         guard let id = selectedID, let entry = entry(id), let doc = document(for: id) else { return }
         update(id) { $0.addedAt = $0.addedAt } // no-op keeps ordering stable
-        reader.load(document: doc, basePath: directory(for: entry), mode: readerMode.rawValue,
+        if hasLayout(id) {
+            if translatedPDFURL(for: id) != nil { readerMode = .layoutPDF }
+            else if readerMode == .layoutPDF { readerMode = .translation }
+            // The PDF was rendered from an older translation: redo it now.
+            if let p = Optional(doc.progress), p.done > 0, layoutIndex(for: id)?.translationStamp != doc.translationStamp, tasks[id] == nil {
+                renderTranslatedPDF(id)
+            }
+        } else if readerMode == .layoutPDF {
+            readerMode = .translation
+        }
+        reader.load(document: doc, basePath: directory(for: entry), mode: readerJSMode,
                     fontSize: settings.fontSize, theme: settings.theme)
         if selectedPDFURL == nil { pdfPanelVisible = false }
     }
 
+    /// The web reader only knows translation/compare.
+    private var readerJSMode: String { readerMode == .compare ? "compare" : "translation" }
+
     func toggleMode() {
         readerMode = readerMode == .compare ? .translation : .compare
-        reader.setMode(readerMode.rawValue)
+        reader.setMode(readerJSMode)
     }
 
     func setMode(_ mode: ReaderMode) {
         guard mode != readerMode else { return }
+        if mode == .layoutPDF, selectedID.map({ translatedPDFURL(for: $0) }) == nil { flash("번역 PDF가 아직 없습니다 (번역이 끝나면 만들어집니다)"); return }
         readerMode = mode
-        reader.setMode(mode.rawValue)
+        reader.setMode(readerJSMode)
+    }
+
+    // MARK: - Layout-preserving papers
+
+    func hasLayout(_ id: String) -> Bool {
+        entry(id)?.layout == true || document(for: id)?.paper.meta.layoutPath != nil
+    }
+
+    var selectedHasLayout: Bool { selectedID.map(hasLayout) ?? false }
+
+    func translatedPDFURL(for id: String) -> URL? {
+        guard let entry = entry(id) else { return nil }
+        let url = directory(for: entry).appendingPathComponent(TranslatedPDFRenderer.pdfFileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func layoutModel(for id: String) -> LayoutModel? {
+        if let cached = layoutModels[id] { return cached }
+        guard let entry = entry(id), let model = try? LayoutModel.load(from: directory(for: entry)) else { return nil }
+        layoutModels[id] = model
+        return model
+    }
+
+    func layoutIndex(for id: String) -> LayoutRenderIndex? {
+        if let cached = layoutIndexes[id] { return cached }
+        guard let entry = entry(id), let index = try? LayoutRenderIndex.load(from: directory(for: entry)) else { return nil }
+        layoutIndexes[id] = index
+        return index
+    }
+
+    func renderSelected() {
+        guard let id = selectedID else { return }
+        renderTranslatedPDF(id)
+    }
+
+    /// Rewrites translated.pdf and the sentence index from the current translation (background).
+    func renderTranslatedPDF(_ id: String, then: (() -> Void)? = nil) {
+        guard !renderingIDs.contains(id), let entry = entry(id), let doc = document(for: id),
+              let layout = layoutModel(for: id), let pdfPath = doc.paper.meta.pdfPath else { then?(); return }
+        let dir = directory(for: entry)
+        let pdfURL = dir.appendingPathComponent(pdfPath)
+        renderingIDs.insert(id)
+        lastRenderAt[id] = Date()
+        Task { [weak self] in
+            let outcome: Result<TranslatedPDFRenderer.Result, Error> = await Task.detached {
+                Result { try TranslatedPDFRenderer.render(document: doc, layout: layout, pdfURL: pdfURL, directory: dir) }
+            }.value
+            await MainActor.run { self?.renderFinished(id, outcome: outcome, then: then) }
+        }
+    }
+
+    private func renderFinished(_ id: String, outcome: Result<TranslatedPDFRenderer.Result, Error>, then: (() -> Void)?) {
+        renderingIDs.remove(id)
+        switch outcome {
+        case .success(let r):
+            if let entry = entry(id) { layoutIndexes[id] = try? LayoutRenderIndex.load(from: directory(for: entry)) }
+            layoutReloadToken += 1
+            flash("번역 PDF 갱신: \(r.rendered.count)문단" + (r.overflow.isEmpty ? "" : ", 넘침 \(r.overflow.count)"))
+            if selectedID == id, hasLayout(id), readerMode != .layoutPDF, tasks[id] == nil { readerMode = .layoutPDF }
+        case .failure(let error):
+            flash("번역 PDF 생성 실패: \(error.localizedDescription)")
+        }
+        then?()
     }
 
     func adjustFontSize(_ delta: Int) {
@@ -238,28 +326,35 @@ final class AppStore: ObservableObject {
         activeTaskIDs.insert(entry.id)
     }
 
-    func addPDF(_ url: URL) {
+    func addPDF(_ url: URL, layout: Bool? = nil) {
+        let useLayout = layout ?? settings.pdfLayoutMode
         // arXiv stamp on the first page -> HTML import (better structure), keep the PDF for the panel.
-        if let id = PDFImporter.detectArxivID(at: url) ?? ArxivID(parsing: url.lastPathComponent) {
+        if !useLayout, let id = PDFImporter.detectArxivID(at: url) ?? ArxivID(parsing: url.lastPathComponent) {
             addArxiv(id, localPDF: url)
             return
         }
         let hash = Hashing.sha256((try? Data(contentsOf: url)) ?? Data())
-        let entryID = "pdf-" + String(hash.prefix(12))
+        let entryID = (useLayout ? "pdfl-" : "pdf-") + String(hash.prefix(12))
         if let existing = entry(entryID) {
             selectedID = existing.id
             flash("이미 라이브러리에 있습니다")
             return
         }
-        let entry = LibraryEntry(id: entryID, title: url.deletingPathExtension().lastPathComponent, arxivId: nil,
+        var entry = LibraryEntry(id: entryID, title: url.deletingPathExtension().lastPathComponent, arxivId: nil,
                                  directoryName: entryID, addedAt: Date(), status: .importing)
+        entry.layout = useLayout
         library.insert(entry, at: 0)
         saveLibrary()
         selectedID = entry.id
         let dir = directory(for: entry)
         let task = Task { [weak self] in
             do {
-                let doc = try await Task.detached { try PDFImporter.importPaper(pdfURL: url, into: dir) }.value
+                let doc: PaperDocument
+                if useLayout {
+                    doc = try await Task.detached { try LayoutExtractor.importPaper(pdfURL: url, into: dir).0 }.value
+                } else {
+                    doc = try await Task.detached { try PDFImporter.importPaper(pdfURL: url, into: dir) }.value
+                }
                 await MainActor.run { self?.importFinished(entry.id, document: doc) }
             } catch {
                 await MainActor.run { self?.importFailed(entry.id, error: error) }
@@ -276,9 +371,11 @@ final class AppStore: ObservableObject {
         let p = document.progress
         update(id) {
             $0.title = document.paper.title.text
+            $0.arxivId = document.paper.arxivId ?? $0.arxivId
             $0.status = .ready
             $0.done = p.done; $0.total = p.total; $0.failed = p.failed
         }
+        layoutModels[id] = nil
         flash("가져오기 완료: \(document.paper.title.text)")
         if selectedID == id { selectionChanged() }
         if settings.autoTranslate {
@@ -291,6 +388,9 @@ final class AppStore: ObservableObject {
     var selectedIsPDFSource: Bool {
         selectedID.flatMap(document(for:))?.paper.source == .pdf
     }
+
+    /// Structural PDF import (headings/figures heuristics apply); layout papers keep the PDF as is.
+    var selectedIsStructuredPDF: Bool { selectedIsPDFSource && !selectedHasLayout }
 
     /// Demotes body lines that the PDF import mistook for section headings.
     func repairHeadingsSelected() {
@@ -464,7 +564,9 @@ final class AppStore: ObservableObject {
             flash("배치 실패: \(error)")
         case .log(let line):
             statusMessage = line
-        case .batchStarted, .batchFinished, .finished:
+        case .batchFinished:
+            if hasLayout(id), Date().timeIntervalSince(lastRenderAt[id] ?? .distantPast) > 25 { renderTranslatedPDF(id) }
+        case .batchStarted, .finished:
             break
         }
     }
@@ -476,7 +578,12 @@ final class AppStore: ObservableObject {
         let p = document.progress
         update(id) { $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
         flash(p.failed > 0 ? "번역 끝: \(p.done)/\(p.total) (실패 \(p.failed))" : "번역 완료: \(p.done)/\(p.total)")
-        if settings.autoExport, p.done == p.total, p.total > 0 { exportToVault(id) }
+        let export = settings.autoExport && p.done == p.total && p.total > 0
+        if hasLayout(id) {
+            renderTranslatedPDF(id) { [weak self] in if export { self?.exportToVault(id) } }
+        } else if export {
+            exportToVault(id)
+        }
     }
 
     private func translationFailed(_ id: String, error: Error) {
@@ -515,6 +622,8 @@ final class AppStore: ObservableObject {
         guard let entry = entry(id) else { return }
         try? FileManager.default.removeItem(at: directory(for: entry))
         documents[id] = nil
+        layoutModels[id] = nil
+        layoutIndexes[id] = nil
         library.removeAll { $0.id == id }
         saveLibrary()
         if selectedID == id { selectedID = library.first?.id }

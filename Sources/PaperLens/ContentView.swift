@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PaperLensCore
 
 struct ContentView: View {
@@ -22,9 +23,10 @@ struct ContentView: View {
             Picker("보기", selection: Binding(get: { store.readerMode }, set: { store.setMode($0) })) {
                 Text("번역").tag(ReaderMode.translation)
                 Text("대조").tag(ReaderMode.compare)
+                if store.selectedHasLayout { Text("PDF 대조").tag(ReaderMode.layoutPDF) }
             }
             .pickerStyle(.segmented)
-            .frame(width: 140)
+            .frame(width: store.selectedHasLayout ? 220 : 140)
             .disabled(store.selectedID == nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -35,6 +37,9 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: 360, alignment: .trailing)
+            }
+            if store.selectedID.map({ store.renderingIDs.contains($0) }) == true {
+                ProgressView().controlSize(.small).help("번역 PDF 생성 중")
             }
             if store.isTranslatingSelected {
                 ProgressView().controlSize(.small)
@@ -63,6 +68,11 @@ struct DetailView: View {
     var body: some View {
         if store.selectedID == nil {
             EmptyStateView()
+        } else if store.readerMode == .layoutPDF, let id = store.selectedID, let original = store.selectedPDFURL,
+                  let translated = store.translatedPDFURL(for: id) {
+            LayoutPDFView(originalURL: original, translatedURL: translated, index: store.layoutIndexes[id] ?? store.layoutIndex(for: id),
+                          reloadToken: store.layoutReloadToken)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HSplitView {
                 ReaderView(controller: store.reader)
@@ -84,9 +94,9 @@ struct EmptyStateView: View {
             Image(systemName: "text.book.closed")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("arXiv 링크나 id를 넣으면 번역본을 만들어 읽을 수 있습니다")
+            Text("arXiv 링크나 id, 또는 PDF 파일을 넣으면 번역본을 만들어 읽을 수 있습니다")
                 .font(.title3)
-            Text("번역문을 읽다가 문장에 마우스를 올리면 원문 문장이 함께 표시됩니다")
+            Text("arXiv 논문은 구조를 읽어 번역 뷰로, PDF 파일은 원본 모양 그대로의 번역 PDF로 만듭니다")
                 .foregroundStyle(.secondary)
             Button("논문 추가...") { store.showAddSheet = true }
                 .keyboardShortcut(.defaultAction)
@@ -105,14 +115,18 @@ struct AddPaperSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("논문 추가").font(.headline)
-            TextField("arXiv 링크 또는 id (예: 2404.16130, https://arxiv.org/abs/...)", text: $input)
+            TextField("arXiv 링크 또는 id (예: 2404.16130), 또는 PDF 파일 경로", text: $input)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 460)
                 .onSubmit(submit)
             Text("arXiv HTML에서 구조를 읽어 오고, 가져오기가 끝나면 번역이 자동으로 시작됩니다.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            Divider()
+            Toggle("PDF 파일은 레이아웃 유지 모드 (원본 모양 그대로 번역 PDF를 만들고 문장을 서로 연결)", isOn: $store.settings.pdfLayoutMode)
+                .font(.callout)
             HStack {
+                Button("PDF 파일 선택...") { choosePDF() }
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("추가") { submit() }.keyboardShortcut(.defaultAction)
@@ -131,6 +145,17 @@ struct AddPaperSheet: View {
         let text = input
         dismiss()
         store.addPaper(text)
+    }
+
+    private func choosePDF() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        dismiss()
+        for url in urls { store.addPDF(url) }
     }
 }
 

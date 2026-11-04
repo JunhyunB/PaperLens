@@ -32,7 +32,7 @@ public enum MathRestorer {
     // MARK: - Candidate detection
 
     private static let signals: [NSRegularExpression] = [
-        try! NSRegularExpression(pattern: "[−×÷∑∏∫√∂∇∈∉⊂⊆∪∩≈≤≥≠→←↔⟨⟩‖∞∀∃⊤⊥∘⊗⊕±]"),
+        try! NSRegularExpression(pattern: "[−×÷∑∏∫√∂∇∆∈∉⊂⊆∪∩≈≤≥≠→←↔⟨⟩‖∞∀∃⊤⊥∘⊗⊕±]"),
         try! NSRegularExpression(pattern: "[α-ωΑ-Ω]"),
         try! NSRegularExpression(pattern: "[A-Za-z)\\]}] ?= ?[A-Za-z(\\[{\\d]"),
         try! NSRegularExpression(pattern: "\\b[A-Za-z]{1,2}\\d\\b|\\b[a-zA-Z]\\([a-z0-9−-]{1,6}\\)|[²³¹⁰-⁹₀-₉]|\\^|_\\{"),

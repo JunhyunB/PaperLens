@@ -57,6 +57,18 @@ public enum VaultExporter {
             pdfRelative = "\(config.translationsDirectory)/\(slug)/paper.pdf"
         }
 
+        // Layout-preserving papers: the translated PDF and its sentence index travel too.
+        var translatedPDFRelative: String? = nil
+        if document.paper.meta.layoutPath != nil {
+            for name in [TranslatedPDFRenderer.pdfFileName, LayoutModel.fileName, LayoutRenderIndex.fileName]
+            where fm.fileExists(atPath: paperDirectory.appendingPathComponent(name).path) {
+                try syncFile(from: paperDirectory.appendingPathComponent(name), to: translationDir.appendingPathComponent(name))
+            }
+            if fm.fileExists(atPath: translationDir.appendingPathComponent(TranslatedPDFRenderer.pdfFileName).path) {
+                translatedPDFRelative = "\(config.translationsDirectory)/\(slug)/\(TranslatedPDFRenderer.pdfFileName)"
+            }
+        }
+
         // 2. 번역.md
         let relativeDir = "\(config.translationsDirectory)/\(slug)"
         let markdown = MarkdownRenderer.render(document: document, vaultRelativeDirectory: relativeDir, today: today)
@@ -66,8 +78,9 @@ public enum VaultExporter {
         // 3. Inbox note (create or update frontmatter only).
         let translationLink = "[[\(relativeDir)/번역.md]]"
         let pdfLink = pdfRelative.map { "[[\($0)]]" }
+        let translatedPDFLink = translatedPDFRelative.map { "[[\($0)]]" }
         if let existing = try findExistingNote(for: document.paper, config: config) {
-            try mergeFrontmatter(into: existing, keys: [("번역", quote(translationLink)), ("PDF", pdfLink.map(quote))])
+            try mergeFrontmatter(into: existing, keys: [("번역", quote(translationLink)), ("PDF", pdfLink.map(quote)), ("번역PDF", translatedPDFLink.map(quote))])
             return VaultExportResult(noteURL: existing, translationDirectory: translationDir, markdownURL: markdownURL, createdNote: false, slug: slug)
         }
 
@@ -80,7 +93,8 @@ public enum VaultExporter {
             n += 1
         }
         let template = (try? String(contentsOf: config.vaultRoot.appendingPathComponent(config.templatePath), encoding: .utf8)) ?? defaultTemplate
-        let note = InboxNoteBuilder.build(document: document, template: template, translationLink: translationLink, pdfLink: pdfLink, today: today)
+        let note = InboxNoteBuilder.build(document: document, template: template, translationLink: translationLink, pdfLink: pdfLink,
+                                          translatedPDFLink: translatedPDFLink, today: today)
         try note.write(to: noteURL, atomically: true, encoding: .utf8)
         return VaultExportResult(noteURL: noteURL, translationDirectory: translationDir, markdownURL: markdownURL, createdNote: true, slug: slug)
     }
@@ -216,7 +230,8 @@ public enum VaultExporter {
 // MARK: - Inbox note
 
 enum InboxNoteBuilder {
-    static func build(document: PaperDocument, template: String, translationLink: String, pdfLink: String?, today: Date) -> String {
+    static func build(document: PaperDocument, template: String, translationLink: String, pdfLink: String?,
+                      translatedPDFLink: String? = nil, today: Date) -> String {
         let paper = document.paper
         let body: String
         if let block = VaultExporter.frontmatterBlock(of: template) {
@@ -240,6 +255,7 @@ enum InboxNoteBuilder {
         fm.append("  - Paper")
         fm.append("번역: \(VaultExporter.quote(translationLink))")
         if let pdfLink { fm.append("PDF: \(VaultExporter.quote(pdfLink))") }
+        if let translatedPDFLink { fm.append("번역PDF: \(VaultExporter.quote(translatedPDFLink))") }
 
         var out = "---\n" + fm.joined(separator: "\n") + "\n---" + body
 

@@ -3,6 +3,26 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-11-04
+
+### Implemented Updates
+- 레이아웃 유지 번역 PDF 모드를 추가했다 (`Sources/PaperLensCore/Layout/`). PDF 파일은 이제 구조를 추측하지 않고 원본의 글 덩어리 위치만 쓴다.
+  - `LayoutExtractor`: PDFKit 줄 → 블록(세로 간격·들여쓰기·단·글자 크기 변화로 자름, 같은 줄의 위첨자 조각은 합침, 여백 줄번호는 떼어냄) → 역할(본문·제목·캡션·참고문헌·표·수식·그림 글자·메타) → 단위(단·페이지를 넘어 이어지는 문단은 한 단위). 저자·소속·이메일, "Figure N" 캡션 위/"Table N" 캡션 아래 영역의 글자, 참고문헌, 표 행, 수식 줄은 번역하지 않고 원본 그대로 둔다. 단위 하나가 `Paragraph` 하나라서 번역·수식 복원 파이프라인은 그대로 쓴다.
+  - `TranslatedPDFRenderer`: 원본 페이지를 그리고 번역된 단위의 사각형을 덮은 뒤 CoreText로 한국어를 채운다(Apple SD Gothic Neo, 제목은 Bold). 안 들어가면 4%씩 줄이고(최소 62%), 그래도 안 되면 아래 빈 공간으로 늘린다. 수식 사이에 끼어 끊긴 문단은 문장 경계에서 나눠 수식 앞·뒤 자리에 각각 채운다. 인라인 수식 `⟦m⟧`은 `LaTeXPlainText`로 유니코드(그리스 문자·첨자·√·분수)로 바꿔 이탤릭 세리프로 그린다. 덮개 색은 페이지 렌더를 샘플링해 음영 상자를 유지한다.
+  - `layout-index.json`: 원문 문장 사각형(PDFKit 선택 영역, 못 찾으면 단위 전체로 근사)과 번역 문장 사각형(CoreText 줄·오프셋)을 적는다. `LayoutRenderIndex`가 양방향 조회(n:m 그룹 확장 포함)를 제공한다.
+- 앱: PDF 파일은 기본으로 레이아웃 모드로 들어온다(설정·추가 시트에서 끌 수 있음, ⌘N에 "PDF 파일 선택..."). 번역 중 25초마다, 끝나면 바로 `translated.pdf`를 다시 그리고 "PDF 대조" 모드(⇧⌘L)로 바뀐다. `LayoutPDFView`는 번역 PDF(왼쪽)·원본(오른쪽) 두 PDFView를 두고 hover는 연하게, 클릭은 진하게 상대편 문장을 칠하며 스크롤한다. 사이드바에 "레이아웃" 배지. vault 내보내기에 translated.pdf·layout 파일과 frontmatter `번역PDF:` 링크를 더했다.
+- CLI: `layout-import`, `layout-debug`(역할별 색 상자 PNG), `render-pdf [--debug]`, `pdf-png`.
+- 테스트: 생성한 2단 PDF로 블록·단위·제목 추출, 가짜 번역으로 렌더·색인 왕복(클릭 좌표 → 문장 id → 반대편) 검증, `LaTeXPlainText`. 총 20개 통과.
+
+### Improvements
+- `MathRestorer`의 수식 신호에 ∆를 추가했다.
+- `NormalizedText.find(_:after:)`로 같은 문장이 여러 번 나와도 앞에서부터 차례로 찾는다.
+
+### Open Notes
+- PDFKit은 글꼴 이름을 모두 "Helvetica"로 보고하므로 굵은 글씨를 알 수 없다. 제목 역할만 Bold로 그린다.
+- 번역 PDF에서 덮개 아래 원문 텍스트 레이어가 남는다(검색·복사 시 영어가 잡힘). 앱의 문장 연결은 색인만 쓰므로 영향 없음.
+- 레이아웃 모드 논문은 웹 reader에서 섹션 구분 없이 문단 나열로 보인다. 읽기 흐름은 PDF 대조 화면이 담당.
+
 ## 2026-11-03
 
 ### Implemented Updates

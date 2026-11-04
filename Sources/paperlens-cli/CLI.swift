@@ -1,4 +1,6 @@
 import Foundation
+import PDFKit
+import AppKit
 import PaperLensCore
 
 @main
@@ -21,6 +23,10 @@ struct CLI {
             case "show": try runShow(args)
             case "render": try runRender(args)
             case "export-vault": try runExportVault(args)
+            case "layout-import": try runLayoutImport(args)
+            case "layout-debug": try runLayoutDebug(args)
+            case "render-pdf": try runRenderPDF(args)
+            case "pdf-png": try runPDFPNG(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -47,6 +53,10 @@ struct CLI {
           repair-headings <dir>                                            본문 줄을 제목으로 오인한 섹션을 문단으로 되돌림
           restore-math <dir> [--provider ..] [--model M] [--limit N] [--concurrency N] [--all]
                                                                            PDF 폴백 문단의 깨진 수식을 LLM으로 LaTeX 복원
+          layout-import <file.pdf> [-o <dir>]                              레이아웃 유지 모드: layout.json + translation.json
+          layout-debug <dir> [--page N] [-o <png>]                         블록 추출 결과를 PNG로 (역할별 색)
+          render-pdf <dir> [--debug]                                       번역 PDF(translated.pdf) + layout-index.json 생성
+          pdf-png <file.pdf> --page N [-o <png>] [--scale S]               PDF 한 페이지를 PNG로
         """)
     }
 
@@ -56,7 +66,7 @@ struct CLI {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale"]
 
         init(_ args: [String]) {
             var i = 0
@@ -332,5 +342,77 @@ struct CLI {
             print("\(p.id): installed=\(h.installed) path=\(h.executablePath ?? "-") version=\(h.version ?? "-") auth=\(h.authenticated.map { "\($0)" } ?? "unknown")")
             if let m = h.message, !m.isEmpty { print("  \(m)") }
         }
+    }
+
+    // MARK: Layout-preserving mode
+
+    static func runLayoutImport(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let input = opts.positional.first else { usage(); exit(2) }
+        let url = URL(fileURLWithPath: input)
+        let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(url.deletingPathExtension().lastPathComponent)-layout")
+        let started = Date()
+        let (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        print("레이아웃 모드 가져오기 (\(String(format: "%.1f", Date().timeIntervalSince(started)))s): \(dir.path)")
+        print("제목: \(doc.paper.title.text)")
+        var roles: [String: Int] = [:]
+        for b in layout.blocks { roles[b.role.rawValue + (b.translate ? "" : "(skip)"), default: 0] += 1 }
+        print("페이지 \(layout.pages.count), 블록 \(layout.blocks.count): " + roles.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        print("단위(문단) \(layout.units.count), 여러 블록에 걸친 단위 \(layout.units.filter { $0.blockIDs.count > 1 }.count)")
+        print(doc.paper.stats)
+    }
+
+    static func runLayoutDebug(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let layout = try LayoutModel.load(from: dir)
+        let page = Int(opts.values["page"] ?? "") ?? 0
+        guard let pdf = PDFDocument(url: dir.appendingPathComponent("paper.pdf")) else { throw ImportError.unsupportedInput("paper.pdf 없음") }
+        let unitOf = Dictionary(uniqueKeysWithValues: layout.units.flatMap { u in u.blockIDs.map { ($0, u.paragraphID) } })
+        for b in layout.blocks where b.page == page {
+            let r = b.rect
+            print("\(unitOf[b.id] ?? "-")/\(b.id) \(b.role.rawValue)\(b.translate ? "" : "(skip)") size=\(b.fontSize) pitch=\(String(format: "%.1f", b.linePitch)) lines=\(b.lines.count) [\(Int(r.minX))..\(Int(r.maxX)) x \(Int(r.minY))..\(Int(r.maxY))]\(b.centered ? " centered" : "")\(b.bold ? " bold" : "")")
+            print("    " + b.text.prefix(110))
+        }
+        if let out = opts.values["out"], let data = LayoutExtractor.debugImage(document: pdf, layout: layout, page: page) {
+            try data.write(to: URL(fileURLWithPath: out))
+            print("PNG: \(out)")
+        }
+    }
+
+    static func runRenderPDF(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let layout = try LayoutModel.load(from: dir)
+        guard let pdfPath = doc.paper.meta.pdfPath else { throw ImportError.unsupportedInput("이 문서에는 PDF가 없습니다") }
+        var options = TranslatedPDFRenderer.Options()
+        options.debug = opts.flags.contains("debug")
+        let started = Date()
+        let result = try TranslatedPDFRenderer.render(document: doc, layout: layout, pdfURL: dir.appendingPathComponent(pdfPath), directory: dir, options: options)
+        print("번역 PDF: \(dir.appendingPathComponent(TranslatedPDFRenderer.pdfFileName).path) (\(String(format: "%.1f", Date().timeIntervalSince(started)))s)")
+        print("페이지 \(result.pages), 채운 단위 \(result.rendered.count), 넘침 \(result.overflow.count), 미번역 \(result.untranslated.count)")
+        if !result.overflow.isEmpty { print("  넘침: " + result.overflow.prefix(20).joined(separator: " ")) }
+        let index = try LayoutRenderIndex.load(from: dir)
+        let approx = index.sources.filter(\.approximate).count
+        print("색인: 원문 문장 \(index.sources.count) (근사 \(approx)), 번역 문장 \(index.targets.count)")
+    }
+
+    static func runPDFPNG(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let input = opts.positional.first else { usage(); exit(2) }
+        let page = Int(opts.values["page"] ?? "") ?? 0
+        let scale = CGFloat(Double(opts.values["scale"] ?? "") ?? 2)
+        guard let pdf = PDFDocument(url: URL(fileURLWithPath: input)), let p = pdf.page(at: page) else { throw ImportError.unsupportedInput("PDF/페이지 없음") }
+        let box = p.bounds(for: .mediaBox)
+        let image = p.thumbnail(of: CGSize(width: box.width * scale, height: box.height * scale), for: .mediaBox)
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let data = rep.representation(using: .png, properties: [:]) else {
+            throw ImportError.unsupportedInput("렌더 실패")
+        }
+        let out = opts.values["out"] ?? "page\(page).png"
+        try data.write(to: URL(fileURLWithPath: out))
+        print("PNG: \(out)")
     }
 }

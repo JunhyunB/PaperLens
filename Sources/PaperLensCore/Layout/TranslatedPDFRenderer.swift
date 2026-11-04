@@ -1,0 +1,529 @@
+import Foundation
+import PDFKit
+import CoreText
+import AppKit
+
+/// Draws the translated PDF: every page of the original, with each translated unit's rectangles
+/// painted over and refilled with the Korean text (shrunk until it fits), and writes the render
+/// index that maps sentences to rectangles on both sides.
+public enum TranslatedPDFRenderer {
+    public static let version = "render-1"
+    public static let pdfFileName = "translated.pdf"
+
+    public struct Options: Sendable {
+        public var fontName = "AppleSDGothicNeo-Regular"
+        public var boldFontName = "AppleSDGothicNeo-Bold"
+        public var mathFontName = "TimesNewRomanPS-ItalicMT"
+        /// Korean glyphs are wider than Latin: start a little smaller than the original size.
+        public var initialScale = 0.96
+        public var minScale = 0.62
+        public var scaleStep = 0.04
+        /// Draw sentence rectangles (debugging).
+        public var debug = false
+
+        public init() {}
+    }
+
+    public struct Result: Sendable {
+        public var pages = 0
+        public var rendered: [String] = []
+        public var overflow: [String] = []
+        public var untranslated: [String] = []
+    }
+
+    public enum RenderError: Error, LocalizedError {
+        case unreadable(String)
+        case cannotCreate(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unreadable(let p): return "PDF를 열 수 없습니다: \(p)"
+            case .cannotCreate(let p): return "PDF를 만들 수 없습니다: \(p)"
+            }
+        }
+    }
+
+    // MARK: - Entry point
+
+    @discardableResult
+    public static func render(document doc: PaperDocument, layout: LayoutModel, pdfURL: URL, directory: URL,
+                              options: Options = Options()) throws -> Result {
+        guard let pdf = PDFDocument(url: pdfURL) else { throw RenderError.unreadable(pdfURL.path) }
+        var result = Result()
+        let byID = Dictionary(uniqueKeysWithValues: layout.blocks.map { ($0.id, $0) })
+        let paragraphs = Dictionary(uniqueKeysWithValues: doc.paper.translatableParagraphs().map { ($0.id, $0) })
+
+        // 1. Lay out every translated unit (CoreText frames per block rectangle).
+        var laidOut: [LaidOutUnit] = []
+        var framesByPage: [Int: [(LaidOutUnit, Int)]] = [:]   // page -> (unit, frame index)
+        for unit in layout.units {
+            let blocks = unit.blockIDs.compactMap { byID[$0] }
+            guard !blocks.isEmpty, let paragraph = paragraphs[unit.paragraphID],
+                  let t = doc.translation.paragraphs[unit.paragraphID], t.status == .done,
+                  t.sourceHash == Hashing.sha256(paragraph.text), !t.sentences.isEmpty else {
+                result.untranslated.append(unit.paragraphID)
+                continue
+            }
+            let lu = layoutUnit(unit, blocks: blocks, paragraph: paragraph, translated: t, inlineMath: doc.paper.inlineMath,
+                                allBlocks: layout.blocks, options: options)
+            laidOut.append(lu)
+            if lu.overflow { result.overflow.append(unit.paragraphID) }
+            result.rendered.append(unit.paragraphID)
+            for (i, f) in lu.frames.enumerated() { framesByPage[f.page, default: []].append((lu, i)) }
+        }
+
+        // 2. Draw the PDF.
+        let outURL = directory.appendingPathComponent(pdfFileName)
+        let tmpURL = directory.appendingPathComponent(".translated.pdf.tmp")
+        try? FileManager.default.removeItem(at: tmpURL)
+        guard let consumer = CGDataConsumer(url: tmpURL as CFURL) else { throw RenderError.cannotCreate(tmpURL.path) }
+        let firstBox = pdf.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+        var mediaBox = firstBox
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else { throw RenderError.cannotCreate(tmpURL.path) }
+        let backgrounds = BackgroundSampler(document: pdf)
+
+        for index in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: index) else { continue }
+            var box = page.bounds(for: .mediaBox)
+            let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            ctx.saveGState()
+            ctx.setFillColor(CGColor.white)
+            ctx.fill(box)
+            page.draw(with: .mediaBox, to: ctx)
+            ctx.restoreGState()
+
+            let frames = framesByPage[index] ?? []
+            // Cover the original text of every rendered block on this page.
+            for (lu, i) in frames {
+                let f = lu.frames[i]
+                let cover = f.cover
+                ctx.setFillColor(backgrounds.color(for: f.block, page: page))
+                ctx.fill(cover)
+            }
+            for (lu, i) in frames {
+                let f = lu.frames[i]
+                ctx.saveGState()
+                ctx.textMatrix = .identity
+                ctx.clip(to: f.rect.insetBy(dx: -2, dy: -2))
+                CTFrameDraw(f.frame, ctx)
+                ctx.restoreGState()
+                if options.debug {
+                    ctx.setStrokeColor(CGColor(red: 0, green: 0.4, blue: 1, alpha: 0.6))
+                    ctx.setLineWidth(0.4)
+                    ctx.stroke(f.rect)
+                }
+            }
+            if options.debug {
+                ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0, alpha: 0.6))
+                ctx.setLineWidth(0.3)
+                for lu in laidOut { for t in lu.targets { for r in t.rects where r.page == index { ctx.stroke(r.rect) } } }
+            }
+            ctx.endPDFPage()
+            result.pages += 1
+        }
+        ctx.closePDF()
+        try? FileManager.default.removeItem(at: outURL)
+        try FileManager.default.moveItem(at: tmpURL, to: outURL)
+
+        // 3. Index: sources (original PDF) and targets (translated PDF).
+        var sources: [LayoutRenderIndex.Source] = []
+        var targets: [LayoutRenderIndex.Target] = []
+        var units: [String: LayoutRenderIndex.UnitInfo] = [:]
+        let pageStrings = (0..<pdf.pageCount).map { (pdf.page(at: $0)?.string ?? "") as NSString }
+        for lu in laidOut {
+            targets.append(contentsOf: lu.targets)
+            units[lu.unit.paragraphID] = LayoutRenderIndex.UnitInfo(rects: lu.blocks.map(\.pageRect), scale: lu.scale, overflow: lu.overflow)
+            if let paragraph = paragraphs[lu.unit.paragraphID] {
+                sources.append(contentsOf: sourceRects(paragraph: paragraph, blocks: lu.blocks, pdf: pdf, pageStrings: pageStrings))
+            }
+        }
+        let index = LayoutRenderIndex(version: version, translationStamp: doc.translationStamp,
+                                      sources: sources, targets: targets, units: units)
+        try index.save(to: directory)
+        return result
+    }
+
+    // MARK: - Unit layout
+
+    struct PlacedFrame {
+        var block: LayoutBlock
+        var page: Int
+        var rect: CGRect
+        var cover: CGRect
+        var frame: CTFrame
+    }
+
+    struct LaidOutUnit {
+        var unit: LayoutUnit
+        var blocks: [LayoutBlock]
+        var frames: [PlacedFrame]
+        var targets: [LayoutRenderIndex.Target]
+        var scale: Double
+        var overflow: Bool
+    }
+
+    struct UnitText {
+        var attributed: NSAttributedString
+        /// Translated sentence index -> UTF-16 range in `attributed`.
+        var sentenceRanges: [(Int, NSRange)]
+    }
+
+    /// A run of the unit's blocks that is filled with its own translated sentences. A paragraph
+    /// interrupted by a display equation becomes two segments when a sentence ends at the break, so
+    /// the text after the equation stays after it.
+    struct FlowSegment {
+        var blocks: [LayoutBlock]
+        var sentenceIndices: [Int]
+    }
+
+    static func layoutUnit(_ unit: LayoutUnit, blocks: [LayoutBlock], paragraph: Paragraph, translated t: TranslatedParagraph,
+                           inlineMath: [String: String], allBlocks: [LayoutBlock], options: Options) -> LaidOutUnit {
+        let segments = flowSegments(blocks: blocks, paragraph: paragraph, translated: t, allBlocks: allBlocks)
+        let extensions = segments.map { freeSpaceBelow($0.blocks[$0.blocks.count - 1], among: allBlocks) }
+        var scale = options.initialScale
+        var extended = false
+        var best: (frames: [PlacedFrame], texts: [UnitText], fits: Bool)? = nil
+
+        while true {
+            var allFrames: [PlacedFrame] = []
+            var texts: [UnitText] = []
+            var allFit = true
+            for (si, segment) in segments.enumerated() {
+                let text = unitText(t, indices: segment.sentenceIndices, blocks: segment.blocks, inlineMath: inlineMath, scale: scale, options: options)
+                texts.append(text)
+                let framesetter = CTFramesetterCreateWithAttributedString(text.attributed)
+                var start = 0
+                let total = text.attributed.length
+                for (i, block) in segment.blocks.enumerated() {
+                    var rect = block.rect.insetBy(dx: -0.5, dy: 0)
+                    rect.origin.y -= 0.5; rect.size.height += 1
+                    if i == segment.blocks.count - 1, extended { rect.origin.y -= extensions[si]; rect.size.height += extensions[si] }
+                    let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: start, length: 0), CGPath(rect: rect, transform: nil), nil)
+                    let visible = CTFrameGetVisibleStringRange(frame)
+                    allFrames.append(PlacedFrame(block: block, page: block.page, rect: rect, cover: block.rect.insetBy(dx: -1.5, dy: -1.5), frame: frame))
+                    start = visible.location + visible.length
+                    if start >= total { break }
+                }
+                if start < total { allFit = false }
+            }
+            best = (allFrames, texts, allFit)
+            if allFit { break }
+            if scale - options.scaleStep >= options.minScale - 1e-9 { scale -= options.scaleStep; continue }
+            if !extended, extensions.contains(where: { $0 > 2 }) { extended = true; scale = options.initialScale; continue }
+            break
+        }
+        let (frames, texts, fits) = best!
+        var targets: [LayoutRenderIndex.Target] = []
+        var frameCursor = 0
+        for (si, segment) in segments.enumerated() {
+            let count = min(segment.blocks.count, frames.count - frameCursor)
+            let segFrames = Array(frames[frameCursor..<(frameCursor + count)])
+            frameCursor += count
+            targets.append(contentsOf: targetRects(frames: segFrames, text: texts[si], unit: unit, translated: t))
+        }
+        return LaidOutUnit(unit: unit, blocks: blocks, frames: frames, targets: targets, scale: scale, overflow: !fits)
+    }
+
+    /// Splits the unit's blocks where another block (an equation, a figure) sits between two of
+    /// them on the page and no source sentence runs across that break.
+    static func flowSegments(blocks: [LayoutBlock], paragraph: Paragraph, translated t: TranslatedParagraph,
+                             allBlocks: [LayoutBlock]) -> [FlowSegment] {
+        let all = Array(t.sentences.indices)
+        guard blocks.count > 1, t.alignment == .sentence, !t.sentences.contains(where: { $0.src.isEmpty }) else {
+            return [FlowSegment(blocks: blocks, sentenceIndices: all)]
+        }
+        // Unit text with each block's start offset (same joining as the import).
+        var text = ""
+        var starts: [Int] = []
+        for b in blocks {
+            if text.hasSuffix("-"), let f = b.text.first, f.isLowercase { text.removeLast() } else if !text.isEmpty { text += " " }
+            starts.append(text.utf16.count)
+            text += b.text
+        }
+        func blockIndex(at offset: Int) -> Int { max(0, (starts.lastIndex { $0 <= offset } ?? 0)) }
+        let normalized = NormalizedText(text)
+        var startBlock: [String: Int] = [:]
+        var endBlock: [String: Int] = [:]
+        var cursor = 0
+        var lastBlock = 0
+        for s in paragraph.sentences {
+            let query = TextNormalizer.collapseWhitespace(s.text.replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression))
+            var hit: NSRange? = nil
+            for attempt in PDFTextLocator.attempts(for: query) {
+                if let r = normalized.find(attempt, after: cursor) { hit = r; break }
+            }
+            if let hit {
+                startBlock[s.id] = blockIndex(at: hit.location)
+                endBlock[s.id] = blockIndex(at: hit.location + hit.length - 1)
+                cursor = hit.location + hit.length
+                lastBlock = endBlock[s.id]!
+            } else {
+                startBlock[s.id] = lastBlock
+                endBlock[s.id] = lastBlock
+            }
+        }
+        // Boundaries that may split: interrupted on the page and not crossed by any sentence.
+        var splitAfter = Set<Int>()
+        for i in 0..<(blocks.count - 1) {
+            let a = blocks[i], b = blocks[i + 1]
+            guard a.page == b.page, isInterrupted(a, b, among: allBlocks) else { continue }
+            let crossed = paragraph.sentences.contains { (startBlock[$0.id] ?? 0) <= i && (endBlock[$0.id] ?? 0) >= i + 1 }
+            if !crossed { splitAfter.insert(i) }
+        }
+        guard !splitAfter.isEmpty else { return [FlowSegment(blocks: blocks, sentenceIndices: all)] }
+        var segments: [FlowSegment] = []
+        var current: [LayoutBlock] = []
+        for (i, b) in blocks.enumerated() {
+            current.append(b)
+            if splitAfter.contains(i) { segments.append(FlowSegment(blocks: current, sentenceIndices: [])); current = [] }
+        }
+        if !current.isEmpty { segments.append(FlowSegment(blocks: current, sentenceIndices: [])) }
+        // Each translated sentence goes to the segment holding the block where its first source sentence starts.
+        var firstBlockOfSegment: [Int] = []
+        var acc = 0
+        for seg in segments { firstBlockOfSegment.append(acc); acc += seg.blocks.count }
+        func segmentIndex(forBlock bi: Int) -> Int { max(0, (firstBlockOfSegment.lastIndex { $0 <= bi } ?? 0)) }
+        for (k, ts) in t.sentences.enumerated() {
+            let bi = ts.src.compactMap { startBlock[$0] }.min() ?? 0
+            segments[segmentIndex(forBlock: bi)].sentenceIndices.append(k)
+        }
+        return segments
+    }
+
+    /// True when some other block lies vertically between a and b in the same column.
+    static func isInterrupted(_ a: LayoutBlock, _ b: LayoutBlock, among all: [LayoutBlock]) -> Bool {
+        let top = max(a.rect.minY, b.rect.minY), bottom = min(a.rect.maxY, b.rect.maxY)
+        // a above b (or b above a): the gap between them.
+        let gapTop = a.rect.minY > b.rect.maxY ? a.rect.minY : (b.rect.minY > a.rect.maxY ? b.rect.minY : top)
+        let gapBottom = a.rect.minY > b.rect.maxY ? b.rect.maxY : (b.rect.minY > a.rect.maxY ? a.rect.maxY : bottom)
+        guard gapTop - gapBottom > 4 else { return false }
+        for other in all where other.page == a.page && other.id != a.id && other.id != b.id {
+            guard other.rect.midY < gapTop, other.rect.midY > gapBottom else { continue }
+            let overlap = min(other.rect.maxX, max(a.rect.maxX, b.rect.maxX)) - max(other.rect.minX, min(a.rect.minX, b.rect.minX))
+            if overlap > 10 { return true }
+        }
+        return false
+    }
+
+    /// Distance from the block's bottom to the next block below it in the same column (minus a margin).
+    static func freeSpaceBelow(_ block: LayoutBlock, among all: [LayoutBlock]) -> CGFloat {
+        var limit = block.rect.minY - 36   // page margin fallback
+        for other in all where other.page == block.page && other.id != block.id {
+            guard other.rect.maxY <= block.rect.minY + 1 else { continue }
+            let overlap = min(other.rect.maxX, block.rect.maxX) - max(other.rect.minX, block.rect.minX)
+            guard overlap > 10 else { continue }
+            limit = max(limit, other.rect.maxY)
+        }
+        let space = block.rect.minY - limit - 3
+        return max(0, min(space, block.rect.height * 1.5))
+    }
+
+    static func unitText(_ t: TranslatedParagraph, indices: [Int], blocks: [LayoutBlock], inlineMath: [String: String], scale: Double,
+                         options: Options) -> UnitText {
+        let first = blocks[0]
+        let size = CGFloat(first.fontSize * scale)
+        let pitch = CGFloat(first.linePitch * scale)
+        let fontName = (first.bold || first.role == .heading) ? options.boldFontName : options.fontName
+        let font = CTFontCreateWithName(fontName as CFString, size, nil)
+        let mathFont = CTFontCreateWithName(options.mathFontName as CFString, size, nil)
+
+        // Ragged right: justified Korean with unbreakable English terms leaves ugly gaps.
+        var alignment: CTTextAlignment = first.centered ? .center : .natural
+        var lineBreak = CTLineBreakMode.byWordWrapping
+        var minHeight = pitch, maxHeight = pitch
+        var align = alignment
+        let settings: [CTParagraphStyleSetting] = [
+            CTParagraphStyleSetting(spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: &align),
+            CTParagraphStyleSetting(spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: &lineBreak),
+            CTParagraphStyleSetting(spec: .minimumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: &minHeight),
+            CTParagraphStyleSetting(spec: .maximumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: &maxHeight),
+        ]
+        let style = CTParagraphStyleCreate(settings, settings.count)
+        let base: [NSAttributedString.Key: Any] = [
+            kCTFontAttributeName as NSAttributedString.Key: font,
+            kCTParagraphStyleAttributeName as NSAttributedString.Key: style,
+            kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor.black,
+        ]
+        let mathAttrs: [NSAttributedString.Key: Any] = [kCTFontAttributeName as NSAttributedString.Key: mathFont]
+
+        let out = NSMutableAttributedString()
+        var ranges: [(Int, NSRange)] = []
+        for k in indices {
+            let (plain, mathRanges) = LaTeXPlainText.substitute(t.sentences[k].ko, inlineMath: inlineMath)
+            guard !plain.isEmpty else { continue }
+            if out.length > 0 { out.append(NSAttributedString(string: " ", attributes: base)) }
+            let start = out.length
+            out.append(NSAttributedString(string: plain, attributes: base))
+            for r in mathRanges where r.length > 0 { out.addAttributes(mathAttrs, range: NSRange(location: start + r.location, length: r.length)) }
+            ranges.append((k, NSRange(location: start, length: plain.utf16.count)))
+        }
+        return UnitText(attributed: out, sentenceRanges: ranges)
+    }
+
+    /// Rectangles of each translated sentence inside the frames (line origins are relative to the frame rect).
+    static func targetRects(frames: [PlacedFrame], text: UnitText, unit: LayoutUnit, translated t: TranslatedParagraph) -> [LayoutRenderIndex.Target] {
+        var rectsByIndex: [Int: [PageRect]] = [:]
+        for f in frames {
+            let lines = CTFrameGetLines(f.frame) as! [CTLine]
+            var origins = [CGPoint](repeating: .zero, count: lines.count)
+            CTFrameGetLineOrigins(f.frame, CFRange(location: 0, length: 0), &origins)
+            for (i, line) in lines.enumerated() {
+                let lr = CTLineGetStringRange(line)
+                let lineRange = NSRange(location: lr.location, length: lr.length)
+                var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+                let origin = CGPoint(x: f.rect.minX + origins[i].x, y: f.rect.minY + origins[i].y)
+                for (k, sr) in text.sentenceRanges {
+                    let inter = NSIntersectionRange(lineRange, sr)
+                    guard inter.length > 0 else { continue }
+                    let x0 = CTLineGetOffsetForStringIndex(line, inter.location, nil)
+                    let x1 = CTLineGetOffsetForStringIndex(line, inter.location + inter.length, nil)
+                    guard x1 - x0 > 0.5 else { continue }
+                    let rect = CGRect(x: origin.x + x0, y: origin.y - descent, width: x1 - x0, height: ascent + descent)
+                    rectsByIndex[k, default: []].append(PageRect(page: f.page, rect: rect))
+                }
+            }
+        }
+        return t.sentences.indices.compactMap { k in
+            guard let rects = rectsByIndex[k] else { return nil }
+            return LayoutRenderIndex.Target(paragraphID: unit.paragraphID, index: k, src: t.sentences[k].src, rects: rects)
+        }
+    }
+
+    // MARK: - Source rectangles (original PDF)
+
+    static func sourceRects(paragraph: Paragraph, blocks: [LayoutBlock], pdf: PDFDocument, pageStrings: [NSString]) -> [LayoutRenderIndex.Source] {
+        // Concatenate the page-string spans of the unit's blocks, remembering where each piece came from.
+        struct Segment { var page: Int; var pageOffset: Int; var start: Int; var length: Int }
+        var combined = ""
+        var segments: [Segment] = []
+        for block in blocks {
+            guard block.page < pageStrings.count,
+                  let first = block.lines.first(where: { $0.location >= 0 }), let last = block.lines.last(where: { $0.location >= 0 }) else { continue }
+            let pageStr = pageStrings[block.page]
+            let loc = first.location
+            let len = min(pageStr.length, last.location + last.length) - loc
+            guard len > 0 else { continue }
+            segments.append(Segment(page: block.page, pageOffset: loc, start: combined.utf16.count, length: len))
+            combined += pageStr.substring(with: NSRange(location: loc, length: len)) + "\n"
+        }
+        let unitRects = blocks.map(\.pageRect)
+        guard !segments.isEmpty else {
+            return paragraph.sentences.map { LayoutRenderIndex.Source(id: $0.id, paragraphID: paragraph.id, rects: unitRects, approximate: true) }
+        }
+        let normalized = NormalizedText(combined)
+
+        var hits: [(sentence: Sentence, range: NSRange?, partial: Bool)] = []
+        var cursor = 0
+        for s in paragraph.sentences {
+            let query = TextNormalizer.collapseWhitespace(s.text.replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression))
+            var found: NSRange? = nil
+            var partial = false
+            for (i, attempt) in PDFTextLocator.attempts(for: query).enumerated() {
+                if let r = normalized.find(attempt, after: cursor) ?? normalized.find(attempt) {
+                    found = r; partial = i > 0; break
+                }
+            }
+            if let found { cursor = found.location + (partial ? 0 : found.length) }
+            hits.append((s, found, partial))
+        }
+        // A partial hit (prefix window) extends to the next sentence's start.
+        for i in hits.indices where hits[i].partial {
+            guard let r = hits[i].range else { continue }
+            let nextStart = hits.dropFirst(i + 1).compactMap { $0.range?.location }.first { $0 > r.location } ?? (combined.utf16.count)
+            hits[i].range = NSRange(location: r.location, length: max(r.length, nextStart - r.location))
+        }
+
+        var out: [LayoutRenderIndex.Source] = []
+        for hit in hits {
+            guard let r = hit.range else {
+                out.append(LayoutRenderIndex.Source(id: hit.sentence.id, paragraphID: paragraph.id, rects: unitRects, approximate: true))
+                continue
+            }
+            var rects: [PageRect] = []
+            for seg in segments {
+                let segRange = NSRange(location: seg.start, length: seg.length)
+                let inter = NSIntersectionRange(segRange, r)
+                guard inter.length > 0, let page = pdf.page(at: seg.page) else { continue }
+                let pageRange = NSRange(location: seg.pageOffset + (inter.location - seg.start), length: inter.length)
+                guard let sel = page.selection(for: pageRange) else { continue }
+                for line in sel.selectionsByLine() {
+                    let b = line.bounds(for: page)
+                    if b.width > 0.5, b.height > 0.5 { rects.append(PageRect(page: seg.page, rect: b)) }
+                }
+            }
+            if rects.isEmpty {
+                out.append(LayoutRenderIndex.Source(id: hit.sentence.id, paragraphID: paragraph.id, rects: unitRects, approximate: true))
+            } else {
+                out.append(LayoutRenderIndex.Source(id: hit.sentence.id, paragraphID: paragraph.id, rects: rects, approximate: false))
+            }
+        }
+        return out
+    }
+
+    // MARK: - Background colour under a block
+
+    /// Samples the rendered page just outside a block so shaded boxes keep their colour.
+    final class BackgroundSampler {
+        private let document: PDFDocument
+        private var bitmaps: [Int: NSBitmapImageRep] = [:]
+        private let scale: CGFloat = 0.5
+
+        init(document: PDFDocument) { self.document = document }
+
+        private func bitmap(for index: Int, page: PDFPage) -> NSBitmapImageRep? {
+            if let b = bitmaps[index] { return b }
+            let box = page.bounds(for: .mediaBox)
+            let size = CGSize(width: max(1, box.width * scale), height: max(1, box.height * scale))
+            let image = page.thumbnail(of: size, for: .mediaBox)
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            bitmaps[index] = rep
+            return rep
+        }
+
+        func color(for block: LayoutBlock, page: PDFPage) -> CGColor {
+            guard let rep = bitmap(for: block.page, page: page) else { return .white }
+            let box = page.bounds(for: .mediaBox)
+            let r = block.rect
+            let probes = [CGPoint(x: r.minX - 3, y: r.midY), CGPoint(x: r.maxX + 3, y: r.midY),
+                          CGPoint(x: r.midX, y: r.maxY + 2), CGPoint(x: r.midX, y: r.minY - 2)]
+            var colors: [(CGFloat, CGFloat, CGFloat)] = []
+            for p in probes {
+                let px = Int((p.x - box.minX) / box.width * CGFloat(rep.pixelsWide))
+                let py = Int((box.maxY - p.y) / box.height * CGFloat(rep.pixelsHigh))
+                guard px >= 0, py >= 0, px < rep.pixelsWide, py < rep.pixelsHigh, let c = rep.colorAt(x: px, y: py) else { continue }
+                colors.append((c.redComponent, c.greenComponent, c.blueComponent))
+            }
+            guard colors.count >= 3 else { return .white }
+            let avg = colors.reduce((0, 0, 0)) { ($0.0 + $1.0, $0.1 + $1.1, $0.2 + $1.2) }
+            let n = CGFloat(colors.count)
+            let mean = (avg.0 / n, avg.1 / n, avg.2 / n)
+            let spread = colors.map { abs($0.0 - mean.0) + abs($0.1 - mean.1) + abs($0.2 - mean.2) }.max() ?? 0
+            // Uniform and not white: keep it. Otherwise (text, lines, gradients) paint white.
+            if spread < 0.08, mean.0 + mean.1 + mean.2 < 2.94, mean.0 + mean.1 + mean.2 > 1.2 {
+                return CGColor(red: mean.0, green: mean.1, blue: mean.2, alpha: 1)
+            }
+            return .white
+        }
+    }
+}
+
+extension NormalizedText {
+    /// Like `find`, but only matches that start at or after the given ORIGINAL offset.
+    public func find(_ query: String, after originalOffset: Int) -> NSRange? {
+        let q = Self.normalizeQuery(query)
+        guard !q.isEmpty else { return nil }
+        // First normalized index whose original offset is >= originalOffset.
+        var lo = 0, hi = map.count
+        while lo < hi { let mid = (lo + hi) / 2; if map[mid] < originalOffset { lo = mid + 1 } else { hi = mid } }
+        guard lo < map.count else { return nil }
+        let startIndex = normalized.utf16.index(normalized.utf16.startIndex, offsetBy: lo)
+        guard let r = normalized.range(of: q, range: startIndex..<normalized.endIndex) else { return nil }
+        let ns = NSRange(r, in: normalized)
+        guard ns.location < map.count else { return nil }
+        let start = map[ns.location]
+        let lastIndex = min(map.count - 1, ns.location + ns.length - 1)
+        return NSRange(location: start, length: max(1, map[lastIndex] + 1 - start))
+    }
+}

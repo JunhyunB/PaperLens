@@ -16,6 +16,8 @@ struct AppSettings: Codable, Equatable {
     var autoExport = true
     var downloadPDF = true
     var restorePDFMath = true
+    /// PDF files are imported in layout-preserving mode (translated PDF with the original look).
+    var pdfLayoutMode = true
     var fontSize = 17
     var theme = "auto"
 
