@@ -32,3 +32,24 @@ final class PDFTextLocatorTests: XCTestCase {
         XCTAssertTrue(a.contains { $0.split(separator: " ").count == 4 })
     }
 }
+
+final class PDFHeadingTests: XCTestCase {
+    func testHeadingPlausibility() {
+        XCTAssertTrue(PDFImporter.isPlausibleHeadingText("Related Work"))
+        XCTAssertTrue(PDFImporter.isPlausibleHeadingText("Why Rank-1 SVD Components Define Functional Subspaces"))
+        XCTAssertTrue(PDFImporter.isPlausibleHeadingText("Experimental Setup: Datasets, Models, and Prompts"))
+        XCTAssertTrue(PDFImporter.isPlausibleHeadingText("Empirical validation", number: "D.2"))
+        XCTAssertFalse(PDFImporter.isPlausibleHeadingText("The cat looks very happy Syntax–Semantics Adjective completion", number: "1"))
+        XCTAssertFalse(PDFImporter.isPlausibleHeadingText("Transformer comprises a vocabulary embedding layer fol-"))
+        XCTAssertFalse(PDFImporter.isPlausibleHeadingText("The square root of 64 is 8 Factual / Math Arithmetic fact retrieval"))
+        XCTAssertFalse(PDFImporter.isPlausibleHeadingText("John and Mary went to the church Semantics Plausible location inference"))
+    }
+
+    func testNumberedHeadingLines() {
+        XCTAssertTrue(PDFImporter.looksLikeHeading("3 Methods"))
+        XCTAssertTrue(PDFImporter.looksLikeHeading("3.1. Experimental Setup"))
+        XCTAssertTrue(PDFImporter.looksLikeHeading("A. Related Work"))
+        XCTAssertFalse(PDFImporter.looksLikeHeading("A Transformer comprises a vocabulary embedding layer fol-"))
+        XCTAssertFalse(PDFImporter.looksLikeHeading("3 The square root of 64 is 8 Factual / Math Arithmetic fact retrieval"))
+    }
+}

@@ -63,7 +63,8 @@ public enum PDFImporter {
 
     // MARK: - Parsing
 
-    static let headingNumbered = try! NSRegularExpression(pattern: "^(\\d+(?:\\.\\d+)*|[A-Z](?:\\.\\d+)*|Appendix [A-Z])\\.?\\s+([A-Z][^.]{1,70})$")
+    // "3 Methods", "3.1. Setup", "A. Related Work", "A.2 Details", "Appendix B Proofs". A single letter needs a dot.
+    static let headingNumbered = try! NSRegularExpression(pattern: "^(?:(\\d+(?:\\.\\d+)*)\\.?|([A-Z](?:\\.\\d+)*)\\.|(Appendix [A-Z]))\\s+([A-Z][^.]{1,70})$")
     static let knownHeadings: Set<String> = ["abstract", "introduction", "related work", "background", "method", "methods", "methodology",
                                              "experiments", "experimental setup", "results", "discussion", "conclusion", "conclusions",
                                              "references", "acknowledgements", "acknowledgments", "appendix", "limitations", "ethics statement",
@@ -189,14 +190,69 @@ public enum PDFImporter {
         guard !line.isEmpty, line.count <= 90, !line.hasSuffix(".") else { return false }
         let lower = line.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ":"))
         if knownHeadings.contains(lower) { return true }
-        if headingNumbered.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { return true }
-        return false
+        let (number, text) = splitHeading(line)
+        return number != nil && isPlausibleHeadingText(text, number: number)
+    }
+
+    /// Headings are short and mostly Title Case; body lines and table rows are not. A short
+    /// sentence-case heading ("D.2 Empirical validation") passes when it carries a section number.
+    public static func isPlausibleHeadingText(_ text: String, number: String? = nil) -> Bool {
+        let words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty, words.count <= 10, !text.hasSuffix("-") else { return false }
+        if knownHeadings.contains(text.lowercased()) { return true }
+        if let number, words.count <= 5, number.contains(".") || number.hasPrefix("Appendix") || Int(number) != nil { return true }
+        let small: Set<String> = ["a", "an", "the", "of", "and", "for", "to", "in", "on", "via", "with", "at", "by", "from", "or", "vs", "vs.", "as", "is", "are", "its"]
+        let significant = words.filter { !small.contains($0.lowercased()) }
+        guard !significant.isEmpty else { return false }
+        let capitalized = significant.filter { w in
+            guard let f = w.first else { return false }
+            return f.isUppercase || f.isNumber || !f.isLetter
+        }.count
+        return Double(capitalized) / Double(significant.count) >= 0.6
     }
 
     static func splitHeading(_ line: String) -> (String?, String) {
         guard let m = headingNumbered.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              let nr = Range(m.range(at: 1), in: line), let tr = Range(m.range(at: 2), in: line) else { return (nil, line) }
-        return (String(line[nr]), String(line[tr]))
+              let tr = Range(m.range(at: 4), in: line) else { return (nil, line) }
+        for g in 1...3 where m.range(at: g).location != NSNotFound {
+            if let nr = Range(m.range(at: g), in: line) { return (String(line[nr]), String(line[tr])) }
+        }
+        return (nil, line)
+    }
+
+    /// Demotes sections whose "heading" is really a body line or table row (older imports), merging
+    /// them back into the previous section. Returns the number of sections demoted.
+    @discardableResult
+    public static func repairFalseHeadings(in paper: inout Paper) -> Int {
+        let splitter = SentenceSplitter()
+        var out: [Section] = []
+        var demoted = 0
+        for section in paper.sections {
+            guard let heading = section.heading, !isPlausibleHeadingText(heading.text, number: section.number) else {
+                out.append(section)
+                continue
+            }
+            demoted += 1
+            var text = ((section.number.map { $0 + " " } ?? "") + heading.text)
+            var rest = section.blocks
+            // Re-join a hyphenated or lowercase continuation that became the next paragraph.
+            if case .paragraph(let next)? = rest.first, text.hasSuffix("-") || (next.text.first?.isLowercase ?? false) {
+                if text.hasSuffix("-"), let f = next.text.first, f.isLowercase { text.removeLast() } else { text += " " }
+                text += next.text
+                rest.removeFirst()
+            }
+            let sentences = splitter.split(text).enumerated().map { Sentence(id: "\(heading.id)-s\($0.offset + 1)", text: $0.element) }
+            var blocks: [Block] = []
+            if !sentences.isEmpty { blocks.append(.paragraph(Paragraph(id: heading.id, sentences: sentences, sourceId: heading.sourceId))) }
+            blocks.append(contentsOf: rest)
+            if out.isEmpty {
+                out.append(Section(id: section.id, level: section.level, number: nil, heading: nil, blocks: blocks, sourceId: section.sourceId))
+            } else {
+                out[out.count - 1].blocks.append(contentsOf: blocks)
+            }
+        }
+        paper.sections = out
+        return demoted
     }
 
     static func joinLines(_ lines: [String]) -> String {

@@ -17,6 +17,7 @@ struct CLI {
             case "models": runModels()
             case "restore-math": try await runRestoreMath(args)
             case "extract-figures": try runExtractFigures(args)
+            case "repair-headings": try runRepairHeadings(args)
             case "show": try runShow(args)
             case "render": try runRender(args)
             case "export-vault": try runExportVault(args)
@@ -43,6 +44,7 @@ struct CLI {
           health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
           models                                                           엔진별 선택 가능한 모델 목록
           extract-figures <dir>                                            PDF 캡션 위치로 그림·표 영역을 잘라 figures/에 저장
+          repair-headings <dir>                                            본문 줄을 제목으로 오인한 섹션을 문단으로 되돌림
           restore-math <dir> [--provider ..] [--model M] [--limit N] [--concurrency N] [--all]
                                                                            PDF 폴백 문단의 깨진 수식을 LLM으로 LaTeX 복원
         """)
@@ -239,6 +241,21 @@ struct CLI {
         print("노트: \(result.noteURL.path) (\(result.createdNote ? "생성" : "frontmatter 갱신"))")
         print("번역: \(result.markdownURL.path)")
         print("폴더: \(result.translationDirectory.path)")
+    }
+
+    static func runRepairHeadings(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        var doc = try PaperDocument.load(from: dir)
+        let before = doc.paper.sections.compactMap { s -> String? in
+            guard let h = s.heading, !PDFImporter.isPlausibleHeadingText(h.text, number: s.number) else { return nil }
+            return "[\(s.number ?? "-")] \(h.text)"
+        }
+        let n = PDFImporter.repairFalseHeadings(in: &doc.paper)
+        try doc.save(to: dir)
+        print("되돌린 제목 \(n)개")
+        for b in before { print("  " + b.prefix(100)) }
     }
 
     static func runExtractFigures(_ args: [String]) throws {

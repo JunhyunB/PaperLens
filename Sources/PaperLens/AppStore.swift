@@ -292,6 +292,21 @@ final class AppStore: ObservableObject {
         selectedID.flatMap(document(for:))?.paper.source == .pdf
     }
 
+    /// Demotes body lines that the PDF import mistook for section headings.
+    func repairHeadingsSelected() {
+        guard let id = selectedID, tasks[id] == nil, let entry = entry(id), var doc = document(for: id) else { return }
+        let n = PDFImporter.repairFalseHeadings(in: &doc.paper)
+        guard n > 0 else { flash("되돌릴 제목이 없습니다"); return }
+        do {
+            try doc.save(to: directory(for: entry))
+            documents[id] = doc
+            flash("제목 오인식 \(n)개를 문단으로 되돌렸습니다")
+            if selectedID == id { selectionChanged() }
+        } catch {
+            flash("저장 실패: \(error.localizedDescription)")
+        }
+    }
+
     /// Cuts figure/table images out of the PDF at caption positions (PDF-fallback papers).
     func extractFiguresSelected() {
         guard let id = selectedID, tasks[id] == nil, let entry = entry(id), var doc = document(for: id),
