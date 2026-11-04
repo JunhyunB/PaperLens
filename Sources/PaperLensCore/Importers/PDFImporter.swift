@@ -42,7 +42,7 @@ public enum PDFImporter {
     }
 
     /// Parses the PDF into a Paper, copies it into the directory as paper.pdf, writes translation.json.
-    public static func importPaper(pdfURL: URL, into directory: URL) throws -> PaperDocument {
+    public static func importPaper(pdfURL: URL, into directory: URL, extractFigures: Bool = true) throws -> PaperDocument {
         guard let document = PDFDocument(url: pdfURL) else { throw PDFImportError.unreadable(pdfURL.path) }
         let data = try Data(contentsOf: pdfURL)
         let hash = Hashing.sha256(data)
@@ -53,7 +53,10 @@ public enum PDFImporter {
         paper.meta.pdfPath = "paper.pdf"
         var translation = Translation()
         if let existing = try? PaperDocument.load(from: directory) { translation = existing.translation }
-        let doc = PaperDocument(paper: paper, translation: translation)
+        var doc = PaperDocument(paper: paper, translation: translation)
+        if extractFigures {
+            _ = try? PDFFigureExtractor.extract(document: &doc, pdfURL: target, directory: directory)
+        }
         try doc.save(to: directory)
         return doc
     }
@@ -80,6 +83,8 @@ public enum PDFImporter {
         guard lines.contains(where: { !$0.text.isEmpty }) else { throw PDFImportError.noText }
 
         let title = titleGuess(document: document) ?? sourceURL.deletingPathExtension().lastPathComponent
+        let titleNorm = NormalizedText.normalizeQuery(title)
+        lines.removeAll { !$0.text.isEmpty && NormalizedText.normalizeQuery($0.text) == titleNorm && $0.page > 0 }
         let median = medianLength(lines.filter { !$0.text.isEmpty }.map(\.text))
 
         // 1. Group lines into raw paragraphs, remembering the page they start on.
@@ -99,6 +104,7 @@ public enum PDFImporter {
                 paragraphs.append((line, true, entry.page))
                 continue
             }
+            if PDFFigureExtractor.captionInfo(line) != nil { flushBuffer() }   // captions start their own paragraph
             if buffer.isEmpty { bufferPage = entry.page }
             buffer.append(line)
             let endsSentence = line.last.map { ".?!".contains($0) } ?? false

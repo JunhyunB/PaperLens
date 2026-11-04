@@ -292,6 +292,22 @@ final class AppStore: ObservableObject {
         selectedID.flatMap(document(for:))?.paper.source == .pdf
     }
 
+    /// Cuts figure/table images out of the PDF at caption positions (PDF-fallback papers).
+    func extractFiguresSelected() {
+        guard let id = selectedID, tasks[id] == nil, let entry = entry(id), var doc = document(for: id),
+              let pdfPath = doc.paper.meta.pdfPath else { return }
+        let dir = directory(for: entry)
+        do {
+            let result = try PDFFigureExtractor.extract(document: &doc, pdfURL: dir.appendingPathComponent(pdfPath), directory: dir)
+            try doc.save(to: dir)
+            documents[id] = doc
+            flash("그림 추출: \(result.extracted.count)개" + (result.skipped.isEmpty ? "" : ", 건너뜀 \(result.skipped.count)개"))
+            if selectedID == id { selectionChanged() }
+        } catch {
+            flash("그림 추출 실패: \(error.localizedDescription)")
+        }
+    }
+
     func restoreMathSelected() {
         guard let id = selectedID else { return }
         restoreMath(id, thenTranslate: true)

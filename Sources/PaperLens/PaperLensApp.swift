@@ -66,6 +66,8 @@ struct AppCommands: Commands {
                 .disabled(store.selectedID == nil || !store.isTranslatingSelected)
             Button("실패 문단 다시 시도") { store.retryFailedSelected() }
                 .disabled(store.selectedID == nil)
+            Button("PDF 그림·표 추출") { store.extractFiguresSelected() }
+                .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
             Button("PDF 수식 복원 (LLM)") { store.restoreMathSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
             Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }

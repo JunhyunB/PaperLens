@@ -261,6 +261,19 @@ public struct Paper: Codable, Hashable, Sendable {
         translatableParagraphs().first { $0.id == id }
     }
 
+    /// Replaces the body block that IS the given paragraph (e.g. turn a caption paragraph into a figure).
+    public mutating func replaceBlock(paragraphID: String, with block: Block) -> Bool {
+        for si in sections.indices {
+            for bi in sections[si].blocks.indices {
+                if case .paragraph(let p) = sections[si].blocks[bi], p.id == paragraphID {
+                    sections[si].blocks[bi] = block
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     /// Swaps a paragraph (matched by id) wherever it lives. Returns false if the id is unknown.
     public mutating func replaceParagraph(_ updated: Paragraph) -> Bool {
         let id = updated.id

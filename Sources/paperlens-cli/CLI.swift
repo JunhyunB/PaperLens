@@ -16,6 +16,7 @@ struct CLI {
             case "health": await runHealth(args)
             case "models": runModels()
             case "restore-math": try await runRestoreMath(args)
+            case "extract-figures": try runExtractFigures(args)
             case "show": try runShow(args)
             case "render": try runRender(args)
             case "export-vault": try runExportVault(args)
@@ -41,6 +42,7 @@ struct CLI {
           export-vault <dir> --vault <vault-root>                          11_Translations + 10_INBOX 노트 생성
           health [--provider claude-cli|codex-cli]                         CLI 설치·인증 상태
           models                                                           엔진별 선택 가능한 모델 목록
+          extract-figures <dir>                                            PDF 캡션 위치로 그림·표 영역을 잘라 figures/에 저장
           restore-math <dir> [--provider ..] [--model M] [--limit N] [--concurrency N] [--all]
                                                                            PDF 폴백 문단의 깨진 수식을 LLM으로 LaTeX 복원
         """)
@@ -237,6 +239,20 @@ struct CLI {
         print("노트: \(result.noteURL.path) (\(result.createdNote ? "생성" : "frontmatter 갱신"))")
         print("번역: \(result.markdownURL.path)")
         print("폴더: \(result.translationDirectory.path)")
+    }
+
+    static func runExtractFigures(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path)
+        var doc = try PaperDocument.load(from: dir)
+        guard let pdfPath = doc.paper.meta.pdfPath else { throw ImportError.unsupportedInput("이 문서에는 PDF가 없습니다") }
+        let pdfURL = dir.appendingPathComponent(pdfPath)
+        print("캡션 후보: \(PDFFigureExtractor.candidates(in: doc.paper).count)")
+        let result = try PDFFigureExtractor.extract(document: &doc, pdfURL: pdfURL, directory: dir) { print("  " + $0) }
+        try doc.save(to: dir)
+        print("문단 분리 \(result.split)개, 추출 \(result.extracted.count)개, 건너뜀 \(result.skipped.count)개, 잡문단 제거 \(result.dropped)개")
+        for (id, why) in result.skipped { print("  건너뜀 \(id): \(why)") }
     }
 
     static func runRestoreMath(_ args: [String]) async throws {

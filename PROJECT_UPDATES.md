@@ -14,6 +14,7 @@
 - SwiftUI 앱: 라이브러리 사이드바, WKWebView 읽기 화면과 JS 브리지, PDF 패널(문단 클릭 시 이동), 설정 창.
 - vault 내보내기: `11_Translations/<slug>/` + `번역.md` + inbox 템플릿 노트 생성, 기존 노트는 frontmatter만 병합.
 - `paperlens-cli` (import/stats/sentences/translate/show/render/export-vault/health/models), `scripts/build_app.sh`.
+- PDF 폴백 논문에서 그림·표를 뽑는 `PDFFigureExtractor`를 추가했다. "Figure N."/"Table N." 캡션 위치를 페이지에서 찾아 그 위(그림) 또는 아래(표) 영역을 페이지 렌더(3배)에서 잘라 `figures/figN.png`로 저장하고 캡션 문단을 그림 블록으로 바꾼다. 본문 문단 안에 묻힌 캡션은 먼저 분리하고(참조 "in Table 3."은 제외), 단어 간격이 넓은 줄(표 행·축 눈금)은 본문으로 치지 않으며, 표는 캡션 아래 행 묶음에서 끝낸다. 잘라낸 영역 안의 셀 텍스트와 머리글 문단은 제거한다. PDF 가져오기 시 자동 실행, 논문 메뉴 "PDF 그림·표 추출", CLI `extract-figures`.
 - PDF 폴백 논문의 깨진 수식을 복원하는 `MathRestorer`를 추가했다. 수식 잔해가 있는 문단을 골라 현재 엔진에 보내 LaTeX(`$...$`)로 다시 쓰게 하고, 결과를 arXiv HTML과 같은 `⟦m12⟧` 자리표시자로 바꿔 KaTeX로 렌더한다. PDF 가져오기 후 자동 실행(설정으로 끔), 논문 메뉴 "PDF 수식 복원", CLI `restore-math`. 수식 번호 `\tag{n}`은 떼어 "(n)"으로 붙인다.
 - PDF 패널 검색을 PDFKit `findString` 대신 정규화 매칭(`NormalizedText`)으로 바꿨다. 줄바꿈 하이픈·합자(ﬁ, ﬂ)·따옴표 변형·공백 차이를 무시하고 찾으며, PDF 폴백 문단은 가져올 때 기억한 페이지(`sourceId: page:N`)부터 찾는다. reader는 드래그 선택만 클릭에서 제외하고 더블클릭 단어 선택은 클릭으로 처리한다.
 - PDF 패널 이동을 고쳤다. 클릭한 문장(번역 문장이면 대응 원문 문장들)을 전부 찾아 노란 하이라이트 주석으로 칠하고 첫 문장을 화면 가운데로 스크롤한다. 문장 전체 → 앞 14/10/7/5/4단어 → 중간 6단어 순으로 검색한다.
