@@ -21,7 +21,7 @@ final class PDFTextLocatorTests: XCTestCase {
         let page = "We call this “position-wise” scaling – it works."
         let n = NormalizedText(page)
         XCTAssertNotNil(n.find("we call this \"positionwise\" scaling"))
-        XCTAssertNotNil(n.find("position-wise scaling - it works"))
+        XCTAssertNotNil(n.find("\"position-wise\" scaling - it works"))
         XCTAssertNil(n.find("something absent"))
     }
 

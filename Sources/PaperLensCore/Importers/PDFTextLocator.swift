@@ -40,8 +40,15 @@ public struct NormalizedText {
                 continue
             }
             if Self.hyphens.contains(u) {
-                // Dropped entirely: "interpretabil-\nity" and "position-wise" both match their hyphen-free forms.
-                i += 1
+                // Dropped entirely, so "position-wise" matches "positionwise". When the hyphen ends a line
+                // ("interpretabil-\nity"), the line break is swallowed too so the word is joined.
+                var j = i + 1
+                var sawLineBreak = false
+                while j < units.count, isSpace(units[j]) {
+                    if units[j] == 0x0A || units[j] == 0x0D { sawLineBreak = true }
+                    j += 1
+                }
+                i = sawLineBreak ? j : i + 1
                 continue
             }
             if isSpace(u) {
