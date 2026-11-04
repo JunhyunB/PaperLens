@@ -67,40 +67,43 @@ public enum PDFImporter {
                                              "broader impact", "preliminaries", "approach", "evaluation", "analysis", "future work"]
 
     public static func parse(document: PDFDocument, id: String, sourceURL: URL) throws -> Paper {
-        var lines: [String] = []
+        var lines: [(text: String, page: Int)] = []
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index), let text = page.string else { continue }
             for raw in text.components(separatedBy: .newlines) {
                 let line = TextNormalizer.collapseWhitespace(raw)
                 if isNoise(line) { continue }
-                lines.append(line)
+                lines.append((line, index))
             }
-            lines.append("")   // page boundary
+            lines.append(("", index))   // page boundary
         }
-        guard lines.contains(where: { !$0.isEmpty }) else { throw PDFImportError.noText }
+        guard lines.contains(where: { !$0.text.isEmpty }) else { throw PDFImportError.noText }
 
         let title = titleGuess(document: document) ?? sourceURL.deletingPathExtension().lastPathComponent
-        let median = medianLength(lines.filter { !$0.isEmpty })
+        let median = medianLength(lines.filter { !$0.text.isEmpty }.map(\.text))
 
-        // 1. Group lines into raw paragraphs.
-        var paragraphs: [(text: String, heading: Bool)] = []
+        // 1. Group lines into raw paragraphs, remembering the page they start on.
+        var paragraphs: [(text: String, heading: Bool, page: Int)] = []
         var buffer: [String] = []
+        var bufferPage = 0
         func flushBuffer() {
             let joined = joinLines(buffer)
-            if !joined.isEmpty { paragraphs.append((joined, false)) }
+            if !joined.isEmpty { paragraphs.append((joined, false, bufferPage)) }
             buffer = []
         }
-        for (i, line) in lines.enumerated() {
+        for (i, entry) in lines.enumerated() {
+            let line = entry.text
             if line.isEmpty { continue }
             if looksLikeHeading(line) {
                 flushBuffer()
-                paragraphs.append((line, true))
+                paragraphs.append((line, true, entry.page))
                 continue
             }
+            if buffer.isEmpty { bufferPage = entry.page }
             buffer.append(line)
             let endsSentence = line.last.map { ".?!".contains($0) } ?? false
             let short = Double(line.count) < 0.72 * median
-            let next = lines.dropFirst(i + 1).first { !$0.isEmpty } ?? ""
+            let next = lines.dropFirst(i + 1).first { !$0.text.isEmpty }?.text ?? ""
             let nextStartsUpper = next.first.map { $0.isUppercase } ?? false
             if endsSentence, short, nextStartsUpper || looksLikeHeading(next) { flushBuffer() }
         }
@@ -110,11 +113,12 @@ public enum PDFImporter {
         let splitter = SentenceSplitter()
         var counters: [String: Int] = [:]
         func next(_ prefix: String) -> String { let n = (counters[prefix] ?? 0) + 1; counters[prefix] = n; return "\(prefix)\(n)" }
-        func makeParagraph(_ text: String) -> Paragraph? {
+        func makeParagraph(_ text: String, page: Int? = nil) -> Paragraph? {
             let pieces = splitter.split(text)
             guard !pieces.isEmpty else { return nil }
             let pid = next("p")
-            return Paragraph(id: pid, sentences: pieces.enumerated().map { Sentence(id: "\(pid)-s\($0.offset + 1)", text: $0.element) })
+            return Paragraph(id: pid, sentences: pieces.enumerated().map { Sentence(id: "\(pid)-s\($0.offset + 1)", text: $0.element) },
+                             sourceId: page.map { "page:\($0)" })
         }
 
         let titleParagraph = makeParagraph(title) ?? Paragraph(id: next("p"), sentences: [Sentence(id: "p0-s1", text: title)])
@@ -129,7 +133,7 @@ public enum PDFImporter {
                 let lower = item.text.lowercased()
                 if lower == "abstract" {
                     if let nextItem = paragraphs.dropFirst(index + 1).first(where: { !$0.heading }) {
-                        abstract = makeParagraph(nextItem.text)
+                        abstract = makeParagraph(nextItem.text, page: nextItem.page)
                     }
                     continue
                 }
@@ -141,7 +145,7 @@ public enum PDFImporter {
                 if !current.isEmpty { sections.append(current) }
                 let (number, text) = splitHeading(item.text)
                 current = Section(id: next("sec"), level: number.map { $0.filter { $0 == "." }.count + 1 } ?? 1,
-                                  number: number, heading: makeParagraph(text))
+                                  number: number, heading: makeParagraph(text, page: item.page))
                 seenBody = true
                 continue
             }
@@ -149,12 +153,12 @@ public enum PDFImporter {
             if !seenBody {
                 // Front matter before the first heading: skip author blocks, keep the abstract if unlabeled.
                 if abstract == nil, item.text.count > 300, !item.text.contains("@") {
-                    abstract = makeParagraph(item.text)
+                    abstract = makeParagraph(item.text, page: item.page)
                 }
                 continue
             }
             if abstract != nil, let a = abstract, a.text == item.text { continue }
-            if let p = makeParagraph(item.text) { current.blocks.append(.paragraph(p)) }
+            if let p = makeParagraph(item.text, page: item.page) { current.blocks.append(.paragraph(p)) }
         }
         if !current.isEmpty { sections.append(current) }
 

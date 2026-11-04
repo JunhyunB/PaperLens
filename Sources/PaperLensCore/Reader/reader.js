@@ -465,6 +465,8 @@
 
   /* ---------- clicks ---------- */
 
+  const dragState = { x: 0, y: 0, moved: false };
+
   function onClick(e) {
     const t = e.target;
     if (!t || !t.closest) return;
@@ -485,8 +487,8 @@
     if (t.closest('a, button, .pl-table-scroll')) return;
     const row = t.closest('.pl-row[data-pid]');
     if (!row) return;
-    const selection = window.getSelection && window.getSelection();
-    if (selection && !selection.isCollapsed && String(selection).trim()) return;
+    // Ignore clicks that end a drag-selection (copying text); a double-click's word selection is fine.
+    if (dragState.moved) return;
     const id = row.dataset.pid;
     const groupEl = t.closest('[data-group]');
     post('paragraphClick', { id: id, group: groupEl ? groupEl.dataset.group : null, sid: groupEl && groupEl.dataset.sid ? groupEl.dataset.sid : null });
@@ -573,6 +575,10 @@
     if (!state.listenersBound) {
       root.addEventListener('mouseover', onOver);
       root.addEventListener('mouseleave', function () { clearHighlight(); });
+      root.addEventListener('mousedown', function (e) { dragState.x = e.clientX; dragState.y = e.clientY; dragState.moved = false; });
+      root.addEventListener('mousemove', function (e) {
+        if (e.buttons === 1 && (Math.abs(e.clientX - dragState.x) > 4 || Math.abs(e.clientY - dragState.y) > 4)) dragState.moved = true;
+      });
       root.addEventListener('click', onClick);
       window.addEventListener('scroll', onScroll, { passive: true });
       window.addEventListener('resize', onScroll, { passive: true });

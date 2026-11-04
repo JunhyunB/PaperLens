@@ -77,6 +77,8 @@ final class AppStore: ObservableObject {
     struct PDFJump: Equatable {
         /// Sentence texts to find and highlight, in order. The first one is scrolled into view.
         var texts: [String]
+        /// 0-based page index the paragraph came from (PDF-fallback papers), searched first.
+        var pageHint: Int?
         var token: Int
     }
 
@@ -528,7 +530,9 @@ extension AppStore: ReaderControllerDelegate {
             .map { TextNormalizer.collapseWhitespace($0) }
             .filter { !$0.isEmpty }
         guard !texts.isEmpty else { return }
-        pdfJump = PDFJump(texts: texts, token: (pdfJump?.token ?? 0) + 1)
+        var hint: Int? = nil
+        if let sid = p.sourceId, sid.hasPrefix("page:") { hint = Int(sid.dropFirst(5)) }
+        pdfJump = PDFJump(texts: texts, pageHint: hint, token: (pdfJump?.token ?? 0) + 1)
     }
 
     /// Maps a clicked reader element (a source sentence, a translated sentence group, or the paragraph)

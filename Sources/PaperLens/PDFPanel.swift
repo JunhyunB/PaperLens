@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import PaperLensCore
 
 /// Original PDF beside the translation. Jumps to a paragraph when the reader reports a click.
 struct PDFPanel: NSViewRepresentable {
@@ -22,7 +23,7 @@ struct PDFPanel: NSViewRepresentable {
         context.coordinator.load(url, into: view)
         guard let jump, jump.token != context.coordinator.lastToken else { return }
         context.coordinator.lastToken = jump.token
-        context.coordinator.jump(to: jump.texts, in: view)
+        context.coordinator.jump(to: jump.texts, pageHint: jump.pageHint, in: view)
     }
 
     final class Coordinator {
@@ -32,6 +33,8 @@ struct PDFPanel: NSViewRepresentable {
         func load(_ url: URL, into view: PDFView) {
             guard loadedURL != url else { return }
             loadedURL = url
+            pageTextCache = [:]
+            highlights = []
             view.document = PDFDocument(url: url)
         }
 
@@ -42,13 +45,27 @@ struct PDFPanel: NSViewRepresentable {
             highlights = []
         }
 
+        private var pageTextCache: [Int: NormalizedText] = [:]
+
+        private func normalizedText(of document: PDFDocument, page index: Int) -> NormalizedText? {
+            if let cached = pageTextCache[index] { return cached }
+            guard let page = document.page(at: index), let text = page.string else { return nil }
+            let n = NormalizedText(text)
+            pageTextCache[index] = n
+            return n
+        }
+
         /// Finds each sentence, paints it with a yellow highlight annotation, and centers the first hit.
-        func jump(to texts: [String], in view: PDFView) {
+        func jump(to texts: [String], pageHint: Int?, in view: PDFView) {
             guard let document = view.document else { return }
             clearHighlights()
             var found: [PDFSelection] = []
+            var lastPage = pageHint
             for text in texts {
-                if let sel = find(text, in: document) { found.append(sel) }
+                if let (sel, page) = find(text, in: document, near: lastPage) {
+                    found.append(sel)
+                    lastPage = page
+                }
             }
             guard let first = found.first else { return }
 
@@ -73,18 +90,24 @@ struct PDFPanel: NSViewRepresentable {
             view.go(to: rect, on: page)
         }
 
-        /// Tries the whole sentence, then shorter word windows (PDF text breaks on hyphenation and ligatures).
-        private func find(_ text: String, in document: PDFDocument) -> PDFSelection? {
-            let cleaned = text
-                .replacingOccurrences(of: "[“”]", with: "\"", options: .regularExpression)
-                .replacingOccurrences(of: "[‘’]", with: "'", options: .regularExpression)
-            let words = cleaned.split(separator: " ").map(String.init)
-            var attempts: [String] = [cleaned]
-            for n in [14, 10, 7, 5, 4] where words.count > n { attempts.append(words.prefix(n).joined(separator: " ")) }
-            if words.count > 8 { attempts.append(words.dropFirst(words.count / 2).prefix(6).joined(separator: " ")) }
-            for query in attempts where query.count >= 12 || query == cleaned {
-                if let hit = document.findString(query, withOptions: [.caseInsensitive, .diacriticInsensitive]).first {
-                    return hit
+        /// Normalized substring search (hyphenation, ligatures, quotes, whitespace) page by page.
+        /// The hinted page and its neighbours are searched first, then the rest; longer queries win.
+        private func find(_ text: String, in document: PDFDocument, near hint: Int?) -> (PDFSelection, Int)? {
+            let count = document.pageCount
+            guard count > 0 else { return nil }
+            var order: [Int] = []
+            if let hint {
+                for i in [hint, hint + 1, hint - 1] where i >= 0 && i < count { order.append(i) }
+            }
+            for i in 0..<count where !order.contains(i) { order.append(i) }
+
+            for query in PDFTextLocator.attempts(for: text) {
+                for index in order {
+                    guard let normalized = normalizedText(of: document, page: index),
+                          let range = normalized.find(query),
+                          let page = document.page(at: index),
+                          let selection = page.selection(for: range) else { continue }
+                    return (selection, index)
                 }
             }
             return nil
