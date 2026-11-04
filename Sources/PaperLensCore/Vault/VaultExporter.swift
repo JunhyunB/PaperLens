@@ -112,21 +112,29 @@ public enum VaultExporter {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// Looks for a note whose frontmatter has `arXiv: "<id>"` in the inbox or papers folders.
+    /// Looks for a note about this paper in the inbox or papers folders: same `arXiv:` id, else the
+    /// same `제목:` (or file name) for papers without an arXiv id.
     static func findExistingNote(for paper: Paper, config: VaultConfig) throws -> URL? {
-        guard let id = paper.arxivId else { return nil }
         let fm = FileManager.default
+        let id = paper.arxivId
+        let title = NormalizedText.normalizeQuery(paper.title.text)
+        let slugName = slug(for: paper) + ".md"
+        var titleMatch: URL? = nil
         for dir in [config.inboxDirectory, config.papersDirectory] {
             let url = config.vaultRoot.appendingPathComponent(dir)
             guard let names = try? fm.contentsOfDirectory(atPath: url.path) else { continue }
             for name in names where name.hasSuffix(".md") {
                 let file = url.appendingPathComponent(name)
                 guard let text = try? String(contentsOf: file, encoding: .utf8), text.hasPrefix("---") else { continue }
-                let fm = frontmatter(of: text)
-                if let v = fm["arXiv"], v.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")).hasPrefix(id) { return file }
+                let front = frontmatter(of: text)
+                if let id, let v = front["arXiv"], v.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")).hasPrefix(id) { return file }
+                if titleMatch == nil, !title.isEmpty {
+                    let noteTitle = NormalizedText.normalizeQuery((front["제목"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")))
+                    if noteTitle == title || name == slugName { titleMatch = file }
+                }
             }
         }
-        return nil
+        return titleMatch
     }
 
     static func frontmatter(of text: String) -> [String: String] {
