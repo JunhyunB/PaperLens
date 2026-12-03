@@ -38,6 +38,14 @@ scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
 
 직접 빌드한 앱은 macOS가 막지 않는다. `scripts/make_dmg.sh` 는 배포용 DMG를 `build/` 에 만든다.
 
+### 업데이트
+
+앱을 열 때 새 버전이 있으면 알림이 뜨고, "내려받기"를 누르면 새 DMG를 받는다. 받은 DMG에서 PaperLens를 Applications로 끌어 넣어 덮어쓰면 된다. 라이브러리와 번역은 그대로 남는다. 메뉴 PaperLens > "업데이트 확인..."으로 직접 확인할 수도 있다.
+
+저장소가 비공개라 업데이트 확인에는 GitHub CLI 로그인이 필요하다. `brew install gh` 후 `gh auth login` 을 한 번 해 두면 된다. 없으면 알림이 뜨지 않을 뿐 앱은 그대로 쓸 수 있다.
+
+새 버전을 내는 쪽은 `scripts/release.sh <버전> "<바뀐 점>"` 한 줄이다.
+
 ### 처음 실행
 
 1. 설정(⌘,)에서 엔진(Claude / Codex)과 모델을 고른다. "상태 확인" 버튼으로 설치·로그인 여부를 볼 수 있다.

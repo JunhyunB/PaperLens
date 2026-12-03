@@ -3,6 +3,17 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-12-03
+
+### Implemented Updates
+- 배포: `scripts/make_dmg.sh`(DMG), `scripts/release.sh <버전> "<바뀐 점>"`(버전 올림, DMG, 커밋·푸시, GitHub 릴리스). README 맨 위 링크는 `releases/latest/download/PaperLens.dmg`.
+- 업데이트 알림(`UpdateChecker.swift`): 실행 시(12시간에 한 번) GitHub 최신 릴리스의 태그와 앱 버전을 비교해 새 버전이면 팝업(내려받기 / 나중에 / 이 버전 건너뛰기). 메뉴 PaperLens > 업데이트 확인. 비공개 저장소라 `gh auth token`으로 인증한다.
+- 예전 웹 버전의 실행 스크립트 삭제, vault 미설정 시 자동 내보내기 생략.
+
+### Open Notes
+- 앱은 ad-hoc 서명이다. 다른 Mac에서는 첫 실행 때 "그래도 열기"가 필요하다.
+- gh 로그인이 없는 사용자는 업데이트 알림을 받지 못한다. 공개 버전 파일을 두면 해결되지만 버전 번호가 공개된다.
+
 ## 2026-12-01
 
 ### Implemented Updates

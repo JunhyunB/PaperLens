@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Needed when launched as a bare executable (swift run) rather than from a .app bundle.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.checkAtLaunch() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -42,6 +43,9 @@ struct AppCommands: Commands {
     @ObservedObject var store: AppStore
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("업데이트 확인...") { UpdateChecker.check(userInitiated: true) }
+        }
         CommandGroup(replacing: .newItem) {
             Button("논문 추가...") { store.showAddSheet = true }
                 .keyboardShortcut("n", modifiers: .command)
