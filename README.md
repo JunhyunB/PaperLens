@@ -1,5 +1,7 @@
 # PaperLens
 
+**[PaperLens.dmg 내려받기](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)** (macOS 15 이상, Apple Silicon)
+
 논문과 웹 글을 한국어로 번역해 읽는 macOS 앱. 번역문을 글처럼 읽다가 문장에 마우스를 올리면 원문의 대응 문장이 같이 밝아진다.
 
 - **arXiv 논문**: arXiv HTML에서 섹션·수식·그림·표를 그대로 가져와 번역 / 대조 화면으로 읽는다.
@@ -18,7 +20,7 @@
 
 ### 방법 1: DMG로 설치
 
-1. 저장소의 Releases에서 `PaperLens-<버전>.dmg` 를 받는다.
+1. [PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg) 를 받는다. (비공개 저장소라 GitHub에 로그인돼 있어야 받아진다.)
 2. DMG를 열고 PaperLens를 Applications 폴더로 끌어 넣는다.
 3. 처음 열 때 macOS가 "확인되지 않은 개발자"라며 막는다 (Apple 서명이 없는 앱이라 그렇다). 한 번만 아래 둘 중 하나를 한다.
    - 시스템 설정 > 개인정보 보호 및 보안 > 맨 아래 "PaperLens ... 그래도 열기"
