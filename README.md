@@ -1,6 +1,6 @@
 # PaperLens
 
-**[PaperLens.dmg 내려받기](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)** (macOS 15 이상, Apple Silicon)
+Download: **[PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)** (macOS 15 이상, Apple Silicon)
 
 논문과 웹 글을 한국어로 번역해 읽는 macOS 앱. 번역문을 글처럼 읽다가 문장에 마우스를 올리면 원문의 대응 문장이 같이 밝아진다.
 
