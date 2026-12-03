@@ -5,6 +5,8 @@ public struct TranslationOptions: Sendable {
     public var concurrency = 2
     public var maxParagraphsPerBatch = 10
     public var maxCharactersPerBatch = 6000
+    /// Web pages have many short units (labels, cells): pack more of them into one call.
+    public static let webParagraphsPerBatch = 30
     public var retryFailed = true
     /// Translate at most this many pending paragraphs (testing).
     public var limit: Int? = nil
@@ -92,6 +94,16 @@ public actor TranslationRunner {
         do { try document.save(to: directory) } catch { /* keep going; next save retries */ }
     }
 
+    /// True when the "translation" is the source text itself and that text has ordinary English words.
+    static func leftUntranslated(_ sentences: [TranslatedSentence], paragraph: Paragraph) -> Bool {
+        func squash(_ s: String) -> String { s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+        let source = squash(paragraph.text)
+        guard squash(sentences.map(\.ko).joined(separator: " ")) == source else { return false }
+        let plain = source.replacingOccurrences(of: "⟦m\\d+⟧", with: " ", options: .regularExpression)
+        let words = plain.split(whereSeparator: { !$0.isLetter }).filter { $0.count >= 3 && $0.allSatisfy(\.isASCII) }
+        return words.contains { $0.first?.isLowercase == true } || words.count >= 3
+    }
+
     // MARK: - Batch logic (nonisolated so batches run in parallel)
 
     nonisolated static func translateBatch(_ batch: [Paragraph], title: String, provider: any TranslationProvider,
@@ -133,6 +145,9 @@ public actor TranslationRunner {
                 switch AlignmentValidator.validate(sentences, paragraph: p) {
                 case .valid:
                     results[p.id] = done(p, sentences, .sentence)
+                    // The model sometimes hands a short heading or label back in English. Ask once more;
+                    // if it comes back the same again (a name, an identifier) the first answer stands.
+                    if firstPass, Self.leftUntranslated(sentences, paragraph: p) { retry.append(p) }
                 case .invalid(let reason):
                     onEvent(.log("\(p.id): 대응 검증 실패 (\(reason))"))
                     if sentences.contains(where: { !$0.ko.isEmpty }) { fallback[p.id] = sentences }
@@ -142,7 +157,9 @@ public actor TranslationRunner {
             return retry
         }
 
+        var firstPass = true
         var retry = await attempt(batch)
+        firstPass = false
         if !retry.isEmpty {
             retry = await attempt(retry)
         }

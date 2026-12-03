@@ -148,8 +148,9 @@ body {
     column-gap: var(--pl-gap);
     align-items: start;
   }
-  .pl-mode-compare .pl-row > .pl-src { order: 0; display: block; color: var(--pl-fg-2); }
-  .pl-mode-compare .pl-row > .pl-ko { order: 1; }
+  /* translation on the left, original on the right */
+  .pl-mode-compare .pl-row > .pl-ko { order: 0; }
+  .pl-mode-compare .pl-row > .pl-src { order: 1; display: block; color: var(--pl-fg-2); }
   .pl-mode-compare .pl-row.pl-k-li > .pl-cell { padding-left: 1.4em; }
   .pl-mode-compare .pl-colhead {
     position: sticky;
@@ -195,6 +196,40 @@ body {
   .pl-mode-compare .pl-row.pl-k-title > .pl-src,
   .pl-mode-compare .pl-row[class*="pl-k-h"] > .pl-src {
     background: none; border: 0; padding: 0; margin-top: 0.2em;
+  }
+}
+
+/* compare mode: one title, in English, across both columns */
+.pl-mode-compare .pl-row.pl-k-title { display: block; }
+.pl-mode-compare .pl-row.pl-k-title > .pl-ko { display: none; }
+.pl-mode-compare .pl-row.pl-k-title > .pl-src {
+  display: block; background: none; border: 0; padding: 0; margin-top: 0;
+  color: var(--pl-fg); font-size: 1.75rem;
+}
+
+/* Switching modes keeps the page continuous (reader.js measures the offsets):
+   the translation column glides from where it was to its new place, and the original starts
+   hidden behind it and slides out to the right. */
+@keyframes pl-ko-shift {
+  from { transform: translateX(var(--pl-ko-dx, 0px)); }
+  to { transform: none; }
+}
+@keyframes pl-src-out {
+  from { transform: translateX(var(--pl-src-dx, -64px)); opacity: 0; }
+  30% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  html.pl-shift { overflow-x: clip; }
+  .pl-shift .pl-row:not(.pl-span) > .pl-ko,
+  .pl-shift.pl-mode-compare .pl-row.pl-k-title > .pl-src {
+    position: relative;
+    z-index: 1;
+    background: var(--pl-bg);
+    animation: pl-ko-shift 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .pl-shift.pl-mode-compare .pl-row:not(.pl-span):not(.pl-k-title) > .pl-src {
+    animation: pl-src-out 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) both;
   }
 }
 

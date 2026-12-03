@@ -46,6 +46,18 @@ struct AppCommands: Commands {
             Button("논문 추가...") { store.showAddSheet = true }
                 .keyboardShortcut("n", modifiers: .command)
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("찾기...") { store.openFind() }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(store.selectedID == nil)
+            Button("다음 찾기") { store.find(backwards: false) }
+                .keyboardShortcut("g", modifiers: .command)
+                .disabled(store.findQuery.isEmpty)
+            Button("이전 찾기") { store.find(backwards: true) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(store.findQuery.isEmpty)
+        }
         CommandMenu("읽기") {
             Button(store.readerMode == .compare ? "번역만 보기" : "원문 대조") { store.toggleMode() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
@@ -73,6 +85,9 @@ struct AppCommands: Commands {
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
             Button("PDF 그림·표 추출") { store.extractFiguresSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
+            Button("웹 페이지 다시 읽기 (바뀐 문단만 번역)") { store.rereadWebSelected() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.selectedID == nil || !store.selectedIsWeb || store.isTranslatingSelected)
             Button("번역 PDF 다시 만들기") { store.renderSelected() }
                 .disabled(store.selectedID == nil || !store.selectedHasLayout)
             Button("PDF 수식 복원 (LLM)") { store.restoreMathSelected() }

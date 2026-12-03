@@ -194,6 +194,8 @@ public enum PaperSource: String, Codable, Sendable {
     case arxivHTML = "arxiv-html"
     case ar5iv
     case pdf
+    /// A live web page translated in place (see WebPageImporter).
+    case web
 }
 
 public struct PaperMeta: Codable, Hashable, Sendable {
@@ -209,6 +211,8 @@ public struct PaperMeta: Codable, Hashable, Sendable {
     public var restoredMath: [String]?
     /// "layout.json" for layout-preserving PDF papers (see LayoutExtractor).
     public var layoutPath: String?
+    /// "web.json" for web pages translated in place (see WebPageIndex).
+    public var webIndexPath: String?
 
     public init(fetchedAt: Date = Date(), extractorVersion: String, sourceURL: String? = nil, pdfPath: String? = nil,
                 published: String? = nil, comment: String? = nil, primaryCategory: String? = nil, journalRef: String? = nil) {

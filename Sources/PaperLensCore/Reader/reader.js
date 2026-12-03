@@ -640,8 +640,27 @@
     setMode: function (mode) {
       if (MODES.indexOf(mode) < 0 || mode === state.mode) return;
       const anchor = topRow();
+      // Where the translation column sits now, to animate from there (see pl-shift in reader.css).
+      const pick = function (row) { return row && !row.classList.contains('pl-span') && !row.classList.contains('pl-k-title') ? row : null; };
+      const ref = pick(anchor) || state.root.querySelector('.pl-row[data-pid]:not(.pl-span):not(.pl-k-title)');
+      const ko = ref && ref.querySelector(':scope > .pl-ko');
+      const before = ko ? ko.getBoundingClientRect().left : null;
       applyMode(mode);
       if (anchor) api.scrollToParagraph(anchor.dataset.pid, { flash: false, behavior: 'auto' });
+      const html = document.documentElement;
+      clearTimeout(state.shiftTimer);
+      html.classList.remove('pl-shift');
+      if (before === null) return;
+      const after = ko.getBoundingClientRect().left;
+      html.style.setProperty('--pl-ko-dx', (before - after) + 'px');
+      if (mode === 'compare') {
+        const src = ref.querySelector(':scope > .pl-src');
+        // The original starts exactly under the translation column's old position.
+        html.style.setProperty('--pl-src-dx', (before - (src ? src.getBoundingClientRect().left : after)) + 'px');
+      }
+      void html.offsetWidth; // restart the animation when modes are toggled quickly
+      html.classList.add('pl-shift');
+      state.shiftTimer = setTimeout(function () { html.classList.remove('pl-shift'); }, 650);
     },
 
     setFontSize: function (px) {

@@ -3,6 +3,51 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-12-01
+
+### Implemented Updates
+- 찾기(⌘F, 다음 ⌘G, 이전 ⇧⌘G, 닫기 esc): 찾기 막대 하나(`FindBar.swift`)가 화면에 보이는 내용에 요청을 보낸다. 읽기 화면과 웹 페이지는 `WKWebView.find`, PDF 대조는 `PDFDocument.findString`으로 찾아 전체 강조 후 차례로 이동한다. 대조 화면에서는 양쪽 칸을 함께 찾는다.
+
+### Open Notes
+- 웹 뷰 찾기는 일치 개수를 알려 주지 않는다 (찾음/결과 없음만 표시).
+- 원본 PDF 옆 패널(PDF 패널)은 찾기 대상이 아니다.
+
+## 2026-11-30
+
+### Implemented Updates
+- 웹 페이지 나란히 대조: 같은 페이지를 두 개 띄워 왼쪽은 번역, 오른쪽은 원문. `WebPaperView` + `WebPaneLink`가 두 페이지 스크립트의 메시지(hover·leave·click·scroll)를 서로 넘긴다.
+  - 원문 쪽도 문단을 원문 문장 단위로 다시 채워(`sourcesJSON`) 문장 강조와 스크롤 기준점으로 쓴다. 채운 뒤에도 글자는 원본과 같다.
+  - 스크롤은 화면의 고정 높이에 걸린 문단과 그 문단 안 비율을 보내 반대쪽이 같은 문단을 같은 높이에 맞춘다 (길이가 달라도 어긋나지 않음).
+  - 문장에 마우스를 올리면 반대쪽의 대응 문장이 강조되고, 클릭하면 반대쪽이 그 문장으로 이동한다. 대응은 원문 문장 번호(`sids`)로 맞춘다.
+  - 보기 전환은 번역 / 대조 / 원문.
+- 웹 페이지 다시 읽기 (논문 메뉴, ⇧⌘R): 페이지를 다시 열어 단위를 새로 만들고, 글자가 그대로인 문단의 번역은 유지하고 바뀐 문단만 번역한다.
+- 읽기 화면(arXiv) 대조: 번역 왼쪽·원문 오른쪽, 제목은 영어 한 줄, 번역→대조 전환 시 번역 칸이 제자리에서 왼쪽으로 옮겨 가고 원문이 그 뒤에서 오른쪽으로 열려 나온다.
+- 동시에 여러 글을 번역하면 앱이 죽던 문제 수정: 파이프 입출력을 GCD 스레드로 옮기고(Claude CLI는 stdin을 3초만 기다림) SIGPIPE를 무시한다. 묶음 실패는 NSLog로 남긴다.
+- 시험용 환경 변수: `PAPERLENS_ROOT`(임시 라이브러리), `PAPERLENS_ADD`, `PAPERLENS_MODE`, `PAPERLENS_REREAD`, `PAPERLENS_PROBE`. CLI `web-pair`.
+
+### Open Notes
+- 앱 창 화면은 캡처 권한이 없어 눈으로 확인하지 못했다. 연동은 `web-pair`와 앱 내 probe 기록으로 확인.
+- 창을 반으로 나누면 사이트가 좁은 화면 배치로 바뀔 수 있다.
+
+## 2026-11-11
+
+### Implemented Updates
+- 웹 페이지 모드를 추가했다 (`Sources/PaperLensCore/Web/`, `Reader/webpage.js`, 앱 `WebPageView`). arXiv가 아닌 http(s) 링크는 원본 페이지를 웹 뷰에 그대로 띄우고 글자만 제자리에서 한국어로 바꾼다.
+  - 페이지 스크립트가 번역 단위를 찾아 원문을 만들고(인라인 요소는 `⟦mN⟧`), 번역을 입힐 때 원래의 인라인 요소(링크·굵은 글씨·수식)를 그대로 재사용한다. 사이트가 화면을 다시 그리면 변경 감지 후 다시 입힌다.
+  - 번역 문장 hover 시 문장 강조 + 원문 툴팁, "원문" 보기로 번역 걷어 내기, 페이지 밖으로 나가는 링크는 기본 브라우저로 연다.
+  - 재가져오기 때 문단 id가 밀려도 원문 글자가 같은 단위의 번역은 그대로 옮긴다.
+  - `.pdf` 링크는 내려받아 기존 PDF 경로로 가져온다.
+  - CLI: `web-import`, `web-shot` (`--check`로 원문 복원·hover 확인). 웹 문서는 한 호출에 30단위까지 묶는다.
+- Claude CLI 호출에서 extended thinking을 껐다 (`MAX_THINKING_TOKENS=0`). 10문단 묶음 하나가 thinking 28k 토큰으로 300초 제한에 걸리던 문제. 같은 묶음이 25~40초로 끝난다.
+
+### Improvements
+- Goodfire "Neurons as an Interpretable Basis" 글에서 확인: 번역 단위 1,269개(22.6만 자), 원문 복원 후 DOM이 번역 전과 일치(사이트 자체 애니메이션 영역 제외).
+
+### Open Notes
+- 웹 페이지 모드는 페이지를 매번 사이트에서 불러온다. 오프라인 저장본과 vault 내보내기는 없다.
+- 그림·캔버스·SVG 안의 글자는 번역하지 않는다. 폭이 고정된 칸에서는 한국어가 넘칠 수 있다.
+- thinking을 끈 번역은 "영어 용어 먼저" 규칙을 덜 지킨다 (한국어(영어) 순서가 섞임). 프롬프트를 바꾸면 버전이 올라가 기존 번역이 전부 다시 돌므로 보류.
+
 ## 2026-11-04
 
 ### Implemented Updates
@@ -88,7 +133,6 @@
 - 더블클릭으로 실행할 수 있는 macOS 런처 구조를 추가했다.
   - `scripts/launch_paperlens.sh`
   - `scripts/stop_paperlens.sh`
-  - `macos/PaperLensLauncher.applescript`
 - Obsidian vault 루트 `AGENTS.md`와 `~/workspace/PaperLens/AGENTS.md`의 역할을 분리해 명시했다.
 - `~/workspace/PaperLens/AGENTS.md`를 코드 작업의 canonical project instruction file로 지정했다.
 - Obsidian 쪽 `35_Projects/PaperLens/AGENTS.md`는 reference copy임을 명시했다.

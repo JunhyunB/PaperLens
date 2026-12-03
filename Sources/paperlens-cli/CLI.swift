@@ -27,6 +27,9 @@ struct CLI {
             case "layout-debug": try runLayoutDebug(args)
             case "render-pdf": try runRenderPDF(args)
             case "pdf-png": try runPDFPNG(args)
+            case "web-import": try await runWebImport(args)
+            case "web-shot": try await runWebShot(args)
+            case "web-pair": try await runWebPair(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -66,7 +69,7 @@ struct CLI {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale", "y", "batch", "width", "height"]
 
         init(_ args: [String]) {
             var i = 0
@@ -191,6 +194,8 @@ struct CLI {
         if let c = Int(opts.values["concurrency"] ?? "") { options.concurrency = c }
         options.retryFailed = !opts.flags.contains("no-retry-failed")
         options.force = opts.flags.contains("force")
+        if doc.paper.source == .web { options.maxParagraphsPerBatch = TranslationOptions.webParagraphsPerBatch }
+        if let b = Int(opts.values["batch"] ?? "") { options.maxParagraphsPerBatch = b }
 
         print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
         let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
@@ -398,6 +403,145 @@ struct CLI {
         let index = try LayoutRenderIndex.load(from: dir)
         let approx = index.sources.filter(\.approximate).count
         print("색인: 원문 문장 \(index.sources.count) (근사 \(approx)), 번역 문장 \(index.targets.count)")
+    }
+
+    // MARK: Web pages
+
+    @MainActor
+    static func runWebImport(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let input = opts.positional.first, let url = URL(string: input), url.scheme?.hasPrefix("http") == true else { usage(); exit(2) }
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: opts.values["out"] ?? "out/\(WebPageImporter.paperID(for: url))")
+        let started = Date()
+        let (doc, index) = try await WebPageImporter.importPage(url: url, into: dir)
+        let chars = index.units.reduce(0) { $0 + $1.key.count }
+        var tags: [String: Int] = [:]
+        for u in index.units { tags[u.tag, default: 0] += 1 }
+        print("완료 (\(String(format: "%.1f", Date().timeIntervalSince(started)))s) -> \(dir.path)")
+        print("제목: \(doc.paper.title.text)")
+        print("번역 단위: \(index.units.count)개 (숨김 \(index.units.filter { $0.hidden == true }.count)개), \(chars)자")
+        print("태그: " + tags.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+        if opts.flags.contains("list") {
+            for u in index.units { print("\(u.id) [\(u.tag)\(u.hidden == true ? ",hidden" : "")] \(u.key.prefix(110))") }
+        }
+    }
+
+    /// Side-by-side check without the app: one page with the translation, one with the source sentences.
+    /// Reports whether the source pane still reads exactly like the page, and whether scrolling and
+    /// sentence highlighting carry over from one pane to the other.
+    @MainActor
+    static func runWebPair(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let index = try WebPageIndex.load(from: dir)
+        guard let url = URL(string: index.url) else { throw WebPageError.loadFailed(index.url) }
+        let size = CGSize(width: Double(opts.values["width"] ?? "") ?? 900, height: Double(opts.values["height"] ?? "") ?? 900)
+        let left = WebPageSession(size: size), right = WebPageSession(size: size)
+        try await left.load(url)
+        try await right.load(url)
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        let text = "(function(){var r=document.querySelector('article')||document.body;return r.textContent.replace(/\\s+/g,'')})()"
+        let before = try await right.evaluate(text) as? String ?? ""
+        let nl = try await left.evaluate(WebPageScript.setTranslations(index.translationsJSON(document: doc)))
+        let nr = try await right.evaluate(WebPageScript.setTranslations(index.sourcesJSON(document: doc)))
+        let after = try await right.evaluate(text) as? String ?? ""
+        print("적용: 번역 쪽 \(nl ?? "?")개, 원문 쪽 \(nr ?? "?")개")
+        if before == after { print("원문 쪽 글자: 문장 단위로 나눈 뒤에도 원본과 일치 (\(after.count)자)") }
+        else {
+            let a = Array(before), b = Array(after)
+            let k = zip(a, b).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(a.count, b.count)
+            print("원문 쪽 글자: 다름 (\(a.count) vs \(b.count)), 첫 차이 \(k): …\(String(a[max(0, k - 40)..<min(a.count, k + 40)]))… / …\(String(b[max(0, k - 40)..<min(b.count, k + 40)]))…")
+        }
+        for s in [left, right] { try await s.evaluate(WebPageScript.setLinked(true)) }
+        let ys = (opts.values["y"] ?? "1500,6000,20000").split(separator: ",").compactMap { Double($0) }
+        var matched = 0
+        for y in ys {
+            try await left.evaluate("window.scrollTo({top: \(Int(y)), behavior: 'instant'}); true")
+            try await Task.sleep(nanoseconds: 600_000_000)
+            guard let a = try await left.evaluate("JSON.stringify(window.__paperlens.anchor())") as? String, a != "null" else { print("y=\(Int(y)): 기준 문단 없음"); continue }
+            try await right.evaluate(WebPageScript.receive("{\"type\":\"scroll\",\"a\":\(a),\"p\":0}"))
+            try await Task.sleep(nanoseconds: 400_000_000)
+            let b = try await right.evaluate("JSON.stringify(window.__paperlens.anchor())") as? String ?? "null"
+            func field(_ json: String, _ key: String) -> String {
+                ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]).flatMap { $0[key] }.map { "\($0)" } ?? "?"
+            }
+            let same = field(a, "id") == field(b, "id") && field(a, "n") == field(b, "n")
+            if same { matched += 1 }
+            print("y=\(Int(y)): 번역 쪽 \(field(a, "id")) → 원문 쪽 \(field(b, "id")) \(same ? "같은 문단" : "다른 문단") (원문 쪽 scrollY \(try await right.evaluate("Math.round(window.scrollY)") ?? "?"))")
+        }
+        print("스크롤 연동: \(matched)/\(ys.count)")
+        // Hover: a translated sentence in the left pane -> which source text lights up on the right.
+        let ref = "(function(){var s=[...document.querySelectorAll('article p[data-pl-id] .pl-s')].filter(x=>x.textContent.length>40)[3];if(!s)return null;var h=s.closest('[data-pl-id]');return JSON.stringify({ko:s.textContent.slice(0,70),msg:{type:'hover',id:h.dataset.plId,n:0,sids:JSON.parse(window.__paperlens.sidsOf(s))}})})()"
+        if let r = try await left.evaluate(ref) as? String, let obj = (try? JSONSerialization.jsonObject(with: Data(r.utf8))) as? [String: Any],
+           let msg = obj["msg"], let msgData = try? JSONSerialization.data(withJSONObject: msg) {
+            try await right.evaluate(WebPageScript.receive(String(decoding: msgData, as: UTF8.self)))
+            let lit = try await right.evaluate("[...document.querySelectorAll('.pl-hl2')].map(x=>x.textContent).join(' ').slice(0,110)") as? String ?? ""
+            print("hover: 번역 \"\(obj["ko"] ?? "")\" → 원문 강조 \"\(lit)\"")
+        }
+        if let out = opts.values["out"] {
+            try await left.evaluate("window.scrollTo({top: \(Int(ys.first ?? 0)), behavior: 'instant'}); true")
+            if let a = try await left.evaluate("JSON.stringify(window.__paperlens.anchor())") as? String {
+                try await right.evaluate(WebPageScript.receive("{\"type\":\"scroll\",\"a\":\(a),\"p\":0}"))
+            }
+            try await left.snapshot(scrollY: ys.first ?? 0).write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-left.png")))
+            let ry = (try await right.evaluate("window.scrollY") as? Double) ?? 0
+            try await right.snapshot(scrollY: ry).write(to: URL(fileURLWithPath: out.replacingOccurrences(of: ".png", with: "-right.png")))
+            print("저장: \(out) (-left / -right)")
+        }
+    }
+
+    /// Loads the page, applies the stored translation and writes a PNG of the viewport at --y.
+    @MainActor
+    static func runWebShot(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first else { usage(); exit(2) }
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: path)
+        let doc = try PaperDocument.load(from: dir)
+        let index = try WebPageIndex.load(from: dir)
+        guard let url = URL(string: index.url) else { throw WebPageError.loadFailed(index.url) }
+        let size = CGSize(width: Double(opts.values["width"] ?? "") ?? 1280, height: Double(opts.values["height"] ?? "") ?? 900)
+        let session = WebPageSession(size: size)
+        try await session.load(url)
+        if opts.flags.contains("check") { try await Task.sleep(nanoseconds: 4_000_000_000) }
+        if opts.flags.contains("check") { try await session.evaluate("window.__plBefore=(document.querySelector('article')||document.body).cloneNode(true);true") }
+        if !opts.flags.contains("original") {
+            let applied = try await session.evaluate(WebPageScript.setTranslations(index.translationsJSON(document: doc)))
+            print("적용: \(applied ?? "?")개 단위")
+        }
+        if let stats = try await session.evaluate("window.__paperlens.stats()") { print(stats) }
+        if opts.flags.contains("check") {
+            // Round trip: original mode must give back exactly the page as it was before translating.
+            try await session.evaluate(WebPageScript.setMode("original"))
+            let diff = "(function(){var out=[];function sn(n){return n?((n.outerHTML||n.data||'').replace(/\\s+/g,' ').slice(0,200)):'(none)'}function w(a,b,path){if(out.length>=8)return;if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName||(a.nodeType===3&&a.data!==b.data)){out.push(path+' | '+sn(a)+'  =>  '+sn(b));return}if(a.childNodes.length!==b.childNodes.length){var i=0;while(i<a.childNodes.length&&i<b.childNodes.length&&a.childNodes[i].nodeName===b.childNodes[i].nodeName&&(a.childNodes[i].textContent===b.childNodes[i].textContent))i++;out.push(path+'/'+a.nodeName+' children '+a.childNodes.length+' vs '+b.childNodes.length+' at '+i+' | '+sn(a.childNodes[i-1])+' || '+sn(a.childNodes[i])+'  =>  '+sn(b.childNodes[i-1])+' || '+sn(b.childNodes[i]));return}for(var i=0;i<a.childNodes.length;i++)w(a.childNodes[i],b.childNodes[i],path+'/'+a.nodeName)}w(window.__plBefore,document.querySelector('article')||document.body,'');return out.join('\\n---\\n')})()"
+            let d = (try await session.evaluate(diff) as? String) ?? ""
+            print(d.isEmpty ? "원문 복원: 번역 전 DOM과 일치" : "원문 복원: 번역 전 DOM과 다른 곳 (페이지가 스스로 바꾼 부분 포함)\n" + d)
+            try await session.evaluate(WebPageScript.setMode("translation"))
+            if let stats = try await session.evaluate("window.__paperlens.stats()") { print("다시 적용: \(stats)") }
+        }
+        if opts.flags.contains("check"), !opts.flags.contains("original") {
+            // Hover: the sentence under the pointer is highlighted and its source text shows in the tip.
+            try await session.evaluate("(function(){var s=[...document.querySelectorAll('article p .pl-s')].find(x=>x.textContent.length>30);if(!s)return;s.scrollIntoView({block:'center'});window.__plHover=s})();true")
+            try await Task.sleep(nanoseconds: 2_500_000_000)
+            try await session.evaluate("(function(){var s=window.__plHover;if(!s)return;var r=s.getBoundingClientRect();s.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,clientX:r.left+20,clientY:r.top+5}));window.__plHover=s})();true")
+            try await Task.sleep(nanoseconds: 900_000_000)
+            if let hover = try await session.evaluate("(function(){var t=document.getElementById('paperlens-tip');return JSON.stringify({ko:window.__plHover&&window.__plHover.textContent.slice(0,60),highlighted:document.querySelectorAll('.pl-hl').length,tip:t&&t.classList.contains('on')?t.textContent.slice(0,90):null})})()") {
+                print("hover: \(hover)")
+            }
+            try await session.evaluate("document.dispatchEvent(new Event('scroll'));true")
+        }
+        let ys = (opts.values["y"] ?? "0").split(separator: ",").compactMap { Double($0) }
+        let out = opts.values["out"] ?? dir.appendingPathComponent("web.png").path
+        for (i, y) in ys.enumerated() {
+            let data = try await session.snapshot(scrollY: y)
+            let target = ys.count == 1 ? out : out.replacingOccurrences(of: ".png", with: "-\(i).png")
+            try data.write(to: URL(fileURLWithPath: target))
+            print("저장: \(target)")
+        }
     }
 
     static func runPDFPNG(_ args: [String]) throws {

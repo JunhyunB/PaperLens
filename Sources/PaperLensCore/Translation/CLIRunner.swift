@@ -17,9 +17,18 @@ public enum CLIRunner {
         var continuation: CheckedContinuation<Void, Never>?
     }
 
+    private static func readToEnd(_ handle: FileHandle) async -> Data {
+        await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: handle.readDataToEndOfFile()) }
+        }
+    }
+
     public static func run(executable: URL, arguments: [String], stdin: String? = nil,
                            environment: [String: String] = [:], workingDirectory: URL? = nil,
                            timeout: TimeInterval) async throws -> CLIResult {
+        // A child that exits before reading its stdin would otherwise kill this process with SIGPIPE
+        // (no crash report). With the signal ignored the write just fails and the call reports an error.
+        signal(SIGPIPE, SIG_IGN)
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -52,15 +61,18 @@ public enum CLIRunner {
         let start = Date()
         try process.run()
 
-        let outTask = Task.detached { stdoutPipe.fileHandleForReading.readDataToEndOfFile() }
-        let errTask = Task.detached { stderrPipe.fileHandleForReading.readDataToEndOfFile() }
+        // Pipe I/O blocks, so it runs on GCD threads, never on Swift's small cooperative pool: with
+        // several CLI calls at once the blocked readers used to starve the stdin writer, and the Claude
+        // CLI gives up when no stdin arrives within 3 seconds.
         if let stdin {
             let handle = stdinPipe.fileHandleForWriting
-            Task.detached {
+            DispatchQueue.global(qos: .userInitiated).async {
                 try? handle.write(contentsOf: Data(stdin.utf8))
                 try? handle.close()
             }
         }
+        let outTask = Task { await Self.readToEnd(stdoutPipe.fileHandleForReading) }
+        let errTask = Task { await Self.readToEnd(stderrPipe.fileHandleForReading) }
 
         let timer = DispatchWorkItem {
             state.lock.lock()

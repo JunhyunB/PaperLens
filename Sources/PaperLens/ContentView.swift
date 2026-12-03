@@ -13,6 +13,7 @@ struct ContentView: View {
             DetailView()
         }
         .toolbar { toolbarContent }
+        .overlay(alignment: .topTrailing) { if store.findVisible { FindBar() } }
         .sheet(isPresented: $store.showAddSheet) { AddPaperSheet() }
         .navigationTitle(store.selectedEntry?.title ?? "PaperLens")
     }
@@ -23,10 +24,11 @@ struct ContentView: View {
             Picker("보기", selection: Binding(get: { store.readerMode }, set: { store.setMode($0) })) {
                 Text("번역").tag(ReaderMode.translation)
                 Text("대조").tag(ReaderMode.compare)
+                if store.selectedIsWeb { Text("원문").tag(ReaderMode.original) }
                 if store.selectedHasLayout { Text("PDF 대조").tag(ReaderMode.layoutPDF) }
             }
             .pickerStyle(.segmented)
-            .frame(width: store.selectedHasLayout ? 220 : 140)
+            .frame(width: store.selectedHasLayout || store.selectedIsWeb ? 220 : 140)
             .disabled(store.selectedID == nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -68,6 +70,17 @@ struct DetailView: View {
     var body: some View {
         if store.selectedID == nil {
             EmptyStateView()
+        } else if let id = store.selectedID, store.isWeb(id) {
+            if let index = store.webIndex(for: id), let url = URL(string: index.url) {
+                WebPaperView(entryID: id, url: url, index: index)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(store.selectedEntry?.progressText ?? "").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else if store.readerMode == .layoutPDF, let id = store.selectedID, let original = store.selectedPDFURL,
                   let translated = store.translatedPDFURL(for: id) {
             LayoutPDFView(originalURL: original, translatedURL: translated, index: store.layoutIndexes[id] ?? store.layoutIndex(for: id),
@@ -94,9 +107,9 @@ struct EmptyStateView: View {
             Image(systemName: "text.book.closed")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("arXiv 링크나 id, 또는 PDF 파일을 넣으면 번역본을 만들어 읽을 수 있습니다")
+            Text("arXiv 링크나 id, PDF 파일, 웹 페이지 링크를 넣으면 번역본을 만들어 읽을 수 있습니다")
                 .font(.title3)
-            Text("arXiv 논문은 구조를 읽어 번역 뷰로, PDF 파일은 원본 모양 그대로의 번역 PDF로 만듭니다")
+            Text("arXiv 논문은 구조를 읽어 번역 뷰로, PDF는 원본 모양 그대로의 번역 PDF로, 웹 페이지는 원래 화면 그대로 글자만 번역합니다")
                 .foregroundStyle(.secondary)
             Button("논문 추가...") { store.showAddSheet = true }
                 .keyboardShortcut(.defaultAction)
@@ -115,11 +128,11 @@ struct AddPaperSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("논문 추가").font(.headline)
-            TextField("arXiv 링크 또는 id (예: 2404.16130), 또는 PDF 파일 경로", text: $input)
+            TextField("arXiv 링크·id (예: 2404.16130), 웹 페이지 링크, PDF 링크나 파일 경로", text: $input)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 460)
                 .onSubmit(submit)
-            Text("arXiv HTML에서 구조를 읽어 오고, 가져오기가 끝나면 번역이 자동으로 시작됩니다.")
+            Text("arXiv는 HTML에서 구조를 읽어 오고, 그 밖의 웹 링크는 원래 페이지 위에서 글자만 번역합니다. 가져오기가 끝나면 번역이 자동으로 시작됩니다.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Divider()
@@ -135,7 +148,8 @@ struct AddPaperSheet: View {
         }
         .padding(20)
         .onAppear {
-            if let clip = NSPasteboard.general.string(forType: .string), ArxivID(parsing: clip) != nil, input.isEmpty {
+            if let clip = NSPasteboard.general.string(forType: .string), input.isEmpty,
+               ArxivID(parsing: clip) != nil || clip.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("http") {
                 input = clip.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }

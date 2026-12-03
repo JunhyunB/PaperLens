@@ -41,7 +41,11 @@ public struct ClaudeCLIProvider: TranslationProvider {
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-claude", isDirectory: true)
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: input, workingDirectory: work, timeout: timeout)
+        // Extended thinking is on by default in the CLI: one 10-paragraph batch spent ~28k thinking tokens
+        // (300 s) for ~3k tokens of translation. Translation does not need it, so turn it off.
+        let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: input,
+                                             environment: ["MAX_THINKING_TOKENS": "0"],
+                                             workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
         let combined = result.stdout + "\n" + result.stderr

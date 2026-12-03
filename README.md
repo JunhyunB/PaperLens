@@ -1,21 +1,68 @@
 # PaperLens
 
-arXiv 논문을 한국어로 번역해 읽는 개인용 macOS 앱. 번역문을 글처럼 읽다가 문장에 마우스를 올리면 원문의 대응 문장이 같이 밝아지고, 번역이 끝나면 Obsidian vault의 `10_INBOX/`에 논문 노트가 생긴다.
+논문과 웹 글을 한국어로 번역해 읽는 macOS 앱. 번역문을 글처럼 읽다가 문장에 마우스를 올리면 원문의 대응 문장이 같이 밝아진다.
 
-- 번역 엔진: 설치된 `claude` CLI 또는 `codex` CLI (구독 사용, API 키 없음)
-- 논문 구조: arXiv HTML(LaTeXML)에서 섹션·수식·그림·표를 그대로 가져옴
-- PDF 파일: 레이아웃 유지 모드. 원본 PDF의 글 덩어리 자리에 한국어를 채운 번역 PDF를 만들고(제목·목록·수식·그림·표는 원래 자리 그대로), 원본과 번역 PDF를 나란히 놓고 문장을 클릭·hover하면 상대편 문장이 밝아진다
-- 읽기 화면: SwiftUI 쉘 + WKWebView (KaTeX 수식, 인라인 SVG 그림), 번역 모드 / 대조 모드 / PDF 대조 모드
+- **arXiv 논문**: arXiv HTML에서 섹션·수식·그림·표를 그대로 가져와 번역 / 대조 화면으로 읽는다.
+- **PDF 파일**: 원본 PDF의 글 자리에 한국어를 채운 번역 PDF를 만들고, 원본과 나란히 놓고 문장을 서로 연결한다.
+- **웹 페이지**: 원본 페이지를 그대로 띄우고 글자만 한국어로 바꾼다. 원문 페이지와 나란히 놓고 같이 스크롤할 수 있다.
+- **번역 엔진**: 내 Mac에 설치된 `claude` CLI 또는 `codex` CLI. API 키가 아니라 각자의 구독 로그인을 쓴다.
+
+## 설치
+
+### 필요한 것
+
+- macOS 15 이상, Apple Silicon Mac
+- 번역 엔진 둘 중 하나가 설치되고 로그인된 상태 (없으면 가져오기는 되지만 번역이 안 된다)
+  - Claude Code: `claude` 를 터미널에서 한 번 실행해 로그인
+  - Codex CLI: `codex login`
+
+### 방법 1: DMG로 설치
+
+1. 저장소의 Releases에서 `PaperLens-<버전>.dmg` 를 받는다.
+2. DMG를 열고 PaperLens를 Applications 폴더로 끌어 넣는다.
+3. 처음 열 때 macOS가 "확인되지 않은 개발자"라며 막는다 (Apple 서명이 없는 앱이라 그렇다). 한 번만 아래 둘 중 하나를 한다.
+   - 시스템 설정 > 개인정보 보호 및 보안 > 맨 아래 "PaperLens ... 그래도 열기"
+   - 또는 터미널에서 `xattr -dr com.apple.quarantine /Applications/PaperLens.app`
+
+### 방법 2: 소스에서 빌드
+
+Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요하다.
+
+```bash
+git clone https://github.com/ddoch11/PaperLens.git
+cd PaperLens
+scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
+```
+
+직접 빌드한 앱은 macOS가 막지 않는다. `scripts/make_dmg.sh` 는 배포용 DMG를 `build/` 에 만든다.
+
+### 처음 실행
+
+1. 설정(⌘,)에서 엔진(Claude / Codex)과 모델을 고른다. "상태 확인" 버튼으로 설치·로그인 여부를 볼 수 있다.
+2. Obsidian을 쓰지 않으면 vault 경로를 비워 둔다. 비어 있으면 vault 내보내기는 하지 않는다.
+3. ⌘N으로 arXiv 링크·id, 웹 페이지 링크, PDF 링크나 파일을 넣는다.
 
 ## 사용
 
-1. `scripts/build_app.sh --install` 로 `/Applications/PaperLens.app` 설치 (또는 `swift run PaperLens`).
-2. 앱에서 ⌘N → arXiv 링크나 id 입력 (PDF 파일을 사이드바에 떨어뜨려도 됨). 가져오기가 끝나면 번역이 자동으로 시작되고, 번역된 문단부터 읽을 수 있다.
-3. ⇧⌘O 로 원문 대조, ⇧⌘P 로 원본 PDF 패널, 문단 클릭 시 PDF의 해당 위치로 이동.
-   PDF 파일(⌘N → "PDF 파일 선택..." 또는 드롭)은 레이아웃 유지 모드로 들어오고, 번역이 끝나면 `translated.pdf`가 만들어져 "PDF 대조"(⇧⌘L) 화면이 열린다. 번역 중에도 25초마다 번역 PDF를 갱신한다. 논문 메뉴 "번역 PDF 다시 만들기"로 수동 갱신.
-4. 설정(⌘,)에서 엔진(Claude/Codex)·모델·동시성·vault 경로를 바꾼다. 번역 완료 시 vault로 자동 내보내기(기본 켜짐).
+1. ⌘N → arXiv 링크나 id, 웹 링크 입력 (PDF 파일을 사이드바에 떨어뜨려도 됨). 가져오기가 끝나면 번역이 자동으로 시작되고, 번역된 문단부터 읽을 수 있다.
+2. 보기 전환(위쪽 가운데)으로 번역 / 대조를 바꾼다. 대조는 번역이 왼쪽, 원문이 오른쪽이다. ⇧⌘O 로도 전환한다.
+3. arXiv 논문은 ⇧⌘P 로 원본 PDF 패널을 열고, 문단을 클릭하면 PDF의 해당 위치로 이동한다.
+4. PDF 파일(⌘N → "PDF 파일 선택..." 또는 드롭)은 레이아웃 유지 모드로 들어오고, 번역이 끝나면 `translated.pdf`가 만들어져 "PDF 대조"(⇧⌘L) 화면이 열린다. 번역 중에도 25초마다 번역 PDF를 갱신한다. 논문 메뉴 "번역 PDF 다시 만들기"로 수동 갱신.
+5. 설정(⌘,)에서 엔진·모델·동시 호출 수·호출 제한 시간·vault 경로를 바꾼다.
 
-vault에는 `11_Translations/<논문 제목>/` (translation.json, 번역.md, figures/, paper.pdf, 레이아웃 모드면 translated.pdf와 색인)과 `10_INBOX/<논문 제목>.md` (inbox 템플릿 형식, `번역:`·`PDF:` 링크 포함)가 생긴다. 같은 arXiv id의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더한다.
+라이브러리와 번역은 `~/Library/Application Support/PaperLens/` 에 저장된다.
+
+### Obsidian vault 연동 (선택)
+
+설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보낸다. vault에는 `11_Translations/<논문 제목>/` (translation.json, 번역.md, figures/, paper.pdf, 레이아웃 모드면 translated.pdf와 색인)과 `10_INBOX/<논문 제목>.md` (`번역:`·`PDF:` 링크 포함)가 생긴다. 같은 arXiv id의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더한다. 폴더 이름은 만든 사람의 vault 구조를 따른 것이다.
+
+### 웹 페이지
+
+arXiv가 아닌 웹 링크를 넣으면 원본 페이지를 그대로 띄우고 글자만 한국어로 바꾼다. 배치, 링크, 사이트의 hover 같은 동작은 그대로 남는다. 번역 문장에 마우스를 올리면 원문이 뜨고, 보기 전환의 "원문"을 누르면 번역을 걷어 낸 원래 페이지가 된다. `.pdf`로 끝나는 링크는 내려받아 PDF로 가져온다. 그림·캔버스 안의 글자, 코드, 참고문헌은 번역하지 않는다. 보기 전환의 "대조"는 번역 페이지와 원문 페이지를 나란히 놓고 스크롤과 문장 강조를 서로 맞춘다. 사이트 글이 바뀌면 논문 메뉴의 "웹 페이지 다시 읽기"(⇧⌘R)로 바뀐 문단만 다시 번역한다. 페이지를 매번 사이트에서 불러오므로 인터넷 연결이 필요하고, vault 내보내기는 아직 없다.
+
+### 찾기
+
+⌘F로 찾기 막대를 열고 Return 또는 ⌘G로 다음, ⇧⌘G로 이전 결과로 간다. 읽기 화면, 웹 페이지, PDF 대조에서 동작하고, 대조 화면에서는 양쪽을 함께 찾는다.
 
 ## CLI
 

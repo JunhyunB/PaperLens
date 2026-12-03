@@ -7,6 +7,8 @@ enum ReaderMode: String {
     case compare
     /// Layout-preserving papers: translated PDF beside the original, sentence click/hover linked.
     case layoutPDF
+    /// Web pages: the page as it is on the site, translation taken out.
+    case original
 }
 
 struct LibraryEntry: Codable, Identifiable, Hashable {
@@ -29,6 +31,8 @@ struct LibraryEntry: Codable, Identifiable, Hashable {
     var vaultNotePath: String?
     /// Layout-preserving PDF paper (layout.json + translated.pdf).
     var layout: Bool?
+    /// Web page translated in place (web.json).
+    var web: Bool?
 
     var progressText: String {
         switch status {
@@ -75,6 +79,18 @@ final class AppStore: ObservableObject {
     @Published private(set) var layoutReloadToken = 0
     @Published private(set) var renderingIDs: Set<String> = []
     private var layoutModels: [String: LayoutModel] = [:]
+    /// Bumped whenever a web page paper gets new translated paragraphs, so the page view pushes them.
+    @Published private(set) var webRevision = 0
+    /// Bumped when a web page was read again, so the page views reload it.
+    @Published private(set) var webReloadToken = 0
+    private var webIndexes: [String: WebPageIndex] = [:]
+    // ⌘F
+    @Published var findVisible = false
+    @Published var findQuery = ""
+    @Published private(set) var findStatus: String?
+    @Published private(set) var findFocusToken = 0
+    private var findToken = 0
+    private var findFound = false
     private var lastRenderAt: [String: Date] = [:]
 
     let reader = ReaderController()
@@ -95,7 +111,12 @@ final class AppStore: ObservableObject {
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        rootDirectory = support.appendingPathComponent("PaperLens", isDirectory: true)
+        // PAPERLENS_ROOT: run against a throwaway library (tests, reproductions) instead of the real one.
+        if let override = ProcessInfo.processInfo.environment["PAPERLENS_ROOT"], !override.isEmpty {
+            rootDirectory = URL(fileURLWithPath: override, isDirectory: true)
+        } else {
+            rootDirectory = support.appendingPathComponent("PaperLens", isDirectory: true)
+        }
         papersDirectory = rootDirectory.appendingPathComponent("papers", isDirectory: true)
         settings = AppSettings.load()
         providerHolder.set(settings.makeProvider())
@@ -116,6 +137,34 @@ final class AppStore: ObservableObject {
             library[i].status = .ready
         }
         refreshProgressFromDisk()
+        // PAPERLENS_MODE=compare|original|translation: open the first paper in that mode (reproductions).
+        // PAPERLENS_REREAD=1: then read that web page again.
+        let env = ProcessInfo.processInfo.environment
+        if let mode = env["PAPERLENS_MODE"].flatMap(ReaderMode.init(rawValue:)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.selectedID = self?.library.first?.id
+                self?.setMode(mode)
+            }
+            if let query = env["PAPERLENS_FIND"], !query.isEmpty {
+                // PAPERLENS_FIND=word: search twice (reproductions); the outcome goes to the log.
+                for delay in [14.0, 16.0, 18.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self else { return }
+                        if delay == 18.0 { NSLog("PaperLens find '%@': %@", query, self.findFound ? "found" : (self.findStatus ?? "no answer")); return }
+                        self.findQuery = query
+                        self.find()
+                    }
+                }
+            }
+            if env["PAPERLENS_REREAD"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.rereadWebSelected() }
+            }
+        }
+        // PAPERLENS_ADD="a,b": add these inputs right after launch, as if typed into the add sheet.
+        if let inputs = ProcessInfo.processInfo.environment["PAPERLENS_ADD"], !inputs.isEmpty {
+            let list = inputs.split(separator: ",").map(String.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in list.forEach { self?.addPaper($0) } }
+        }
     }
 
     // MARK: - Library persistence
@@ -174,6 +223,13 @@ final class AppStore: ObservableObject {
         pdfJump = nil
         guard let id = selectedID, let entry = entry(id), let doc = document(for: id) else { return }
         update(id) { $0.addedAt = $0.addedAt } // no-op keeps ordering stable
+        if isWeb(id) {
+            // The live page is shown by WebPageView; "compare" means the original page here.
+            if readerMode == .layoutPDF { readerMode = .translation }
+            pdfPanelVisible = false
+            return
+        }
+        if readerMode == .original { readerMode = .translation }
         if hasLayout(id) {
             if translatedPDFURL(for: id) != nil { readerMode = .layoutPDF }
             else if readerMode == .layoutPDF { readerMode = .translation }
@@ -194,6 +250,7 @@ final class AppStore: ObservableObject {
 
     func toggleMode() {
         readerMode = readerMode == .compare ? .translation : .compare
+        if selectedIsWeb { return }
         reader.setMode(readerJSMode)
     }
 
@@ -201,7 +258,156 @@ final class AppStore: ObservableObject {
         guard mode != readerMode else { return }
         if mode == .layoutPDF, selectedID.map({ translatedPDFURL(for: $0) }) == nil { flash("번역 PDF가 아직 없습니다 (번역이 끝나면 만들어집니다)"); return }
         readerMode = mode
+        if selectedIsWeb { return }
         reader.setMode(readerJSMode)
+    }
+
+    // MARK: - Find (⌘F)
+
+    func openFind() {
+        guard selectedID != nil else { return }
+        findVisible = true
+        findFocusToken += 1
+    }
+
+    func closeFind() {
+        findVisible = false
+        findStatus = nil
+        post(FindRequest(query: "", backwards: false, target: findTarget, token: findToken))
+    }
+
+    /// What is on screen decides who searches: the reader, the web page panes or the PDF views.
+    private var findTarget: FindRequest.Target {
+        guard let id = selectedID else { return .reader }
+        if isWeb(id) { return .web }
+        if readerMode == .layoutPDF, translatedPDFURL(for: id) != nil { return .pdf }
+        return .reader
+    }
+
+    func find(backwards: Bool = false) {
+        let query = findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { findStatus = nil; return }
+        if !findVisible { openFind() }
+        findToken += 1
+        findFound = false
+        findStatus = nil
+        let token = findToken
+        post(FindRequest(query: query, backwards: backwards, target: findTarget, token: token))
+        // Several views may answer (two panes); "not found" only when none of them found it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.findToken == token, !self.findFound else { return }
+            self.findStatus = "결과 없음"
+        }
+    }
+
+    func findReported(found: Bool, token: Int) {
+        guard token == findToken, found else { return }
+        findFound = true
+        findStatus = nil
+    }
+
+    private func post(_ request: FindRequest) {
+        NotificationCenter.default.post(name: .paperLensFind, object: nil, userInfo: ["request": request])
+    }
+
+    // MARK: - Web pages
+
+    func isWeb(_ id: String) -> Bool {
+        entry(id)?.web == true || document(for: id)?.paper.source == .web
+    }
+
+    var selectedIsWeb: Bool { selectedID.map(isWeb) ?? false }
+
+    func webIndex(for id: String) -> WebPageIndex? {
+        if let cached = webIndexes[id] { return cached }
+        guard let entry = entry(id), let index = try? WebPageIndex.load(from: directory(for: entry)) else { return nil }
+        webIndexes[id] = index
+        return index
+    }
+
+    func rereadWebSelected() { if let id = selectedID { rereadWeb(id) } }
+
+    /// Opens the page again and rebuilds its units. Translations stay with every paragraph whose text
+    /// did not change; only new or edited paragraphs are left to translate.
+    func rereadWeb(_ id: String) {
+        guard isWeb(id), let entry = entry(id), let index = webIndex(for: id), let url = URL(string: index.url) else { return }
+        if tasks[id] != nil { flash("번역이 진행 중입니다. 먼저 취소하세요."); return }
+        let dir = directory(for: entry)
+        let oldKeys = Set(index.units.map(\.key))
+        flash("페이지를 다시 읽는 중: \(url.host ?? "")")
+        let task = Task { [weak self] in
+            do {
+                let (doc, newIndex) = try await WebPageImporter.importPage(url: url, into: dir)
+                guard let self else { return }
+                self.tasks[id] = nil
+                self.activeTaskIDs.remove(id)
+                self.documents[id] = doc
+                self.webIndexes[id] = newIndex
+                let p = doc.progress
+                self.update(id) { $0.title = doc.paper.title.text; $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+                let newKeys = Set(newIndex.units.map(\.key))
+                let added = newKeys.subtracting(oldKeys).count, removed = oldKeys.subtracting(newKeys).count
+                self.webReloadToken += 1
+                NSLog("PaperLens reread %@: +%d changed/new, -%d gone, %d/%d translated", id, added, removed, p.done, p.total)
+                self.flash(added == 0 && removed == 0 ? "바뀐 문단이 없습니다" : "바뀌거나 새로 생긴 문단 \(added)개, 없어진 문단 \(removed)개")
+                if p.done < p.total { self.translate(id) }
+            } catch {
+                self?.tasks[id] = nil
+                self?.activeTaskIDs.remove(id)
+                self?.flash("다시 읽기 실패: \(error.localizedDescription)")
+            }
+        }
+        tasks[id] = task
+        activeTaskIDs.insert(id)
+    }
+
+    private func addWeb(_ url: URL) {
+        let entryID = WebPageImporter.paperID(for: url)
+        if let existing = entry(entryID) {
+            selectedID = existing.id
+            flash("이미 라이브러리에 있습니다")
+            return
+        }
+        var entry = LibraryEntry(id: entryID, title: url.host.map { "\($0)\(url.path)" } ?? url.absoluteString, arxivId: nil,
+                                 directoryName: entryID, addedAt: Date(), status: .importing)
+        entry.web = true
+        library.insert(entry, at: 0)
+        saveLibrary()
+        selectedID = entry.id
+        let dir = directory(for: entry)
+        flash("페이지를 여는 중: \(url.host ?? "")")
+        let task = Task { [weak self] in
+            do {
+                let (doc, index) = try await WebPageImporter.importPage(url: url, into: dir)
+                self?.webIndexes[entryID] = index
+                self?.importFinished(entryID, document: doc)
+            } catch {
+                self?.importFailed(entryID, error: error)
+            }
+        }
+        tasks[entry.id] = task
+        activeTaskIDs.insert(entry.id)
+    }
+
+    /// A link to a PDF file: download it, then import it like a local PDF.
+    private func addRemotePDF(_ url: URL) {
+        flash("PDF 내려받는 중: \(url.lastPathComponent)")
+        Task { [weak self] in
+            do {
+                let (tmp, response) = try await URLSession.shared.download(from: url)
+                guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else {
+                    throw URLError(.badServerResponse)
+                }
+                let name = url.lastPathComponent.isEmpty ? "paper.pdf" : url.lastPathComponent
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-download-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let target = folder.appendingPathComponent(name)
+                try FileManager.default.moveItem(at: tmp, to: target)
+                self?.addPDF(target)
+            } catch {
+                self?.flash("PDF 내려받기 실패: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: - Layout-preserving papers
@@ -283,8 +489,15 @@ final class AppStore: ObservableObject {
             addPDF(URL(fileURLWithPath: trimmed))
             return
         }
+        let web = URL(string: trimmed).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil ? $0 : nil }
+        let isArxivHost = web?.host?.lowercased().hasSuffix("arxiv.org") ?? false
+        if let web, !isArxivHost {
+            // Any other link: a PDF file is downloaded, a page is translated in place.
+            if web.pathExtension.lowercased() == "pdf" { addRemotePDF(web) } else { addWeb(web) }
+            return
+        }
         guard let id = ArxivID(parsing: trimmed) else {
-            flash("arXiv id를 찾을 수 없습니다: \(trimmed)")
+            flash("arXiv id나 링크를 알아볼 수 없습니다: \(trimmed)")
             return
         }
         addArxiv(id, localPDF: nil)
@@ -530,6 +743,7 @@ final class AppStore: ObservableObject {
         options.concurrency = max(1, settings.concurrency)
         options.onlyParagraphIDs = only
         options.force = force
+        if doc.paper.source == .web { options.maxParagraphsPerBatch = TranslationOptions.webParagraphsPerBatch }
         update(id) { $0.status = .translating }
         let runner = TranslationRunner(document: doc, directory: dir, providerFactory: { holder.get() })
         let task = Task { [weak self] in
@@ -559,8 +773,9 @@ final class AppStore: ObservableObject {
             if let p = documents[id]?.progress {
                 update(id) { $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
             }
-            if selectedID == id { reader.updateParagraphs([t]) }
-        case .batchFailed(_, let error):
+            if isWeb(id) { webRevision += 1 } else if selectedID == id { reader.updateParagraphs([t]) }
+        case .batchFailed(let ids, let error):
+            NSLog("PaperLens batch failed (%@, %d paragraphs): %@", id, ids.count, error)
             flash("배치 실패: \(error)")
         case .log(let line):
             statusMessage = line
@@ -578,7 +793,9 @@ final class AppStore: ObservableObject {
         let p = document.progress
         update(id) { $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
         flash(p.failed > 0 ? "번역 끝: \(p.done)/\(p.total) (실패 \(p.failed))" : "번역 완료: \(p.done)/\(p.total)")
-        let export = settings.autoExport && p.done == p.total && p.total > 0
+        if isWeb(id) { webRevision += 1 }
+        // No vault configured (someone without Obsidian): skip the automatic export quietly.
+        let export = settings.autoExport && settings.vaultConfig != nil && p.done == p.total && p.total > 0 && !isWeb(id)
         if hasLayout(id) {
             renderTranslatedPDF(id) { [weak self] in if export { self?.exportToVault(id) } }
         } else if export {
@@ -600,6 +817,7 @@ final class AppStore: ObservableObject {
 
     func exportToVault(_ id: String) {
         guard let entry = entry(id), let doc = document(for: id) else { return }
+        if isWeb(id) { flash("웹 페이지는 아직 vault 내보내기를 지원하지 않습니다"); return }
         guard let config = settings.vaultConfig else { flash("설정에서 vault 경로를 지정하세요"); return }
         do {
             let result = try VaultExporter.export(document: doc, paperDirectory: directory(for: entry), config: config)
@@ -624,6 +842,7 @@ final class AppStore: ObservableObject {
         documents[id] = nil
         layoutModels[id] = nil
         layoutIndexes[id] = nil
+        webIndexes[id] = nil
         library.removeAll { $0.id == id }
         saveLibrary()
         if selectedID == id { selectedID = library.first?.id }

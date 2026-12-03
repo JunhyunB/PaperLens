@@ -50,6 +50,22 @@ struct LayoutPDFView: NSViewRepresentable {
         private var clickHighlights: [(PDFPage, PDFAnnotation)] = []
         private var hoverHighlights: [(PDFPage, PDFAnnotation)] = []
         private var hoverKey: String?
+        private let findStates = (translated: PDFFindState(), original: PDFFindState())
+        private var findObserver: NSObjectProtocol?
+
+        init() {
+            findObserver = NotificationCenter.default.addObserver(forName: .paperLensFind, object: nil, queue: .main) { [weak self] note in
+                guard let request = note.userInfo?["request"] as? FindRequest, request.target == .pdf else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.translated.window != nil else { return }
+                    let a = self.findStates.translated.find(request, in: self.translated)
+                    let b = self.findStates.original.find(request, in: self.original)
+                    AppStore.shared.findReported(found: a || b, token: request.token)
+                }
+            }
+        }
+
+        deinit { if let findObserver { NotificationCenter.default.removeObserver(findObserver) } }
 
         func load(original: URL, translated: URL, token: Int, index: LayoutRenderIndex?) {
             self.index = index

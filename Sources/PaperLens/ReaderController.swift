@@ -30,6 +30,10 @@ final class ReaderController: NSObject, ObservableObject {
         handler.owner = self
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
+        NotificationCenter.default.addObserver(forName: .paperLensFind, object: nil, queue: .main) { [weak self] note in
+            guard let request = note.userInfo?["request"] as? FindRequest, request.target == .reader else { return }
+            MainActor.assumeIsolated { Finder.find(request, in: self?.webView) }
+        }
     }
 
     func loadPage(readerDirectory: URL, readAccess: URL) {
