@@ -71,6 +71,8 @@ final class AppStore: ObservableObject {
     @Published var pdfJump: PDFJump?
     @Published var health: [String: ProviderHealth] = [:]
     @Published var checkingHealth = false
+    /// First-run setup sheet (engine, vault and folder names). PAPERLENS_SETUP=1 forces it.
+    @Published var showSetup = false
     @Published var codexCatalog: ModelCatalog.CodexCatalog?
     @Published var claudeModels: [ModelOption] = ModelCatalog.claude()
     /// Render index of each layout paper's translated PDF (sentence rectangles on both sides).
@@ -120,6 +122,10 @@ final class AppStore: ObservableObject {
         papersDirectory = rootDirectory.appendingPathComponent("papers", isDirectory: true)
         settings = AppSettings.load()
         providerHolder.set(settings.makeProvider())
+        showSetup = !settings.setupDone || ProcessInfo.processInfo.environment["PAPERLENS_SETUP"] == "1"
+        if ProcessInfo.processInfo.environment["PAPERLENS_SETUP_PROBE"] != nil {
+            NSLog("PLSETUP init showSetup=%d vault=%@ model=%@ font=%d", showSetup ? 1 : 0, settings.vaultPath, settings.claudeModel, settings.fontSize)
+        }
         refreshModelCatalog()
         try? FileManager.default.createDirectory(at: papersDirectory, withIntermediateDirectories: true)
         loadLibrary()

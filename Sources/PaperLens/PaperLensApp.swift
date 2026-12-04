@@ -45,6 +45,7 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("업데이트 확인...") { UpdateChecker.check(userInitiated: true) }
+            Button("처음 설정 다시 열기...") { store.showSetup = true }
         }
         CommandGroup(replacing: .newItem) {
             Button("논문 추가...") { store.showAddSheet = true }

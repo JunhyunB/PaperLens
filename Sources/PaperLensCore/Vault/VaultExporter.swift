@@ -92,7 +92,10 @@ public enum VaultExporter {
             noteURL = inboxDir.appendingPathComponent("\(slug) \(n).md")
             n += 1
         }
-        let template = (try? String(contentsOf: config.vaultRoot.appendingPathComponent(config.templatePath), encoding: .utf8)) ?? defaultTemplate
+        let templateURL: URL? = config.templatePath.isEmpty ? nil
+            : config.templatePath.hasPrefix("/") ? URL(fileURLWithPath: config.templatePath)
+            : config.vaultRoot.appendingPathComponent(config.templatePath)
+        let template = templateURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? defaultTemplate
         let note = InboxNoteBuilder.build(document: document, template: template, translationLink: translationLink, pdfLink: pdfLink,
                                           translatedPDFLink: translatedPDFLink, today: today)
         try note.write(to: noteURL, atomically: true, encoding: .utf8)

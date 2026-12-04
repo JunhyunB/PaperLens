@@ -3,6 +3,14 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-12-04
+
+### Implemented Updates
+- 처음 실행 설정 창(`SetupView.swift`): 번역 엔진과 상태, 번역본을 둘 곳(Obsidian vault 또는 "Obsidian 안 씀"), vault 안 폴더 이름(새 논문 노트, 번역본, 읽은 논문 노트)과 노트 템플릿. Obsidian의 `obsidian.json`에서 vault 목록을 읽어 고를 수 있다. 메뉴 PaperLens > "처음 설정 다시 열기...".
+- 폴더 이름과 템플릿 경로가 설정(`AppSettings`)으로 옮겨져 `VaultConfig`에 들어간다. 템플릿을 비우면 기본 템플릿, 절대 경로도 허용.
+- 설정 불러오기를 "저장된 값을 기본값 위에 덮기"로 바꿨다. 예전에는 새 항목이 생기면 디코딩이 실패해 모든 설정이 기본값으로 돌아갈 수 있었다. 이전 버전 설정이 있으면 처음 설정 창을 띄우지 않는다.
+- 시험용: `PAPERLENS_DEFAULTS_SUITE`(설정 분리), `PAPERLENS_SETUP=1`(창 강제), `PAPERLENS_SETUP_PROBE`.
+
 ## 2026-12-03
 
 ### Implemented Updates

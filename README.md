@@ -48,9 +48,12 @@ scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
 
 ### 처음 실행
 
-1. 설정(⌘,)에서 엔진(Claude / Codex)과 모델을 고른다. "상태 확인" 버튼으로 설치·로그인 여부를 볼 수 있다.
-2. Obsidian을 쓰지 않으면 vault 경로를 비워 둔다. 비어 있으면 vault 내보내기는 하지 않는다.
-3. ⌘N으로 arXiv 링크·id, 웹 페이지 링크, PDF 링크나 파일을 넣는다.
+처음 열면 "PaperLens 시작하기" 창이 뜬다.
+
+1. 번역 엔진(Claude / Codex)을 고른다. 설치·로그인 여부가 바로 표시된다.
+2. 번역본을 둘 곳을 고른다. "Obsidian vault에 노트로 정리"는 vault 폴더(Obsidian이 아는 vault는 목록에 나온다)와 새 논문 노트 폴더, 번역본 폴더, 읽은 논문 노트 폴더, 노트 템플릿을 정한다. "Obsidian 안 씀"이면 앱 안에서만 읽는다.
+3. 이 창은 PaperLens 메뉴 > "처음 설정 다시 열기..."로 다시 열 수 있고, 같은 항목은 설정(⌘,)에도 있다.
+4. ⌘N으로 arXiv 링크·id, 웹 페이지 링크, PDF 링크나 파일을 넣는다.
 
 ## 사용
 
@@ -64,7 +67,7 @@ scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
 
 ### Obsidian vault 연동 (선택)
 
-설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보낸다. vault에는 `11_Translations/<논문 제목>/` (translation.json, 번역.md, figures/, paper.pdf, 레이아웃 모드면 translated.pdf와 색인)과 `10_INBOX/<논문 제목>.md` (`번역:`·`PDF:` 링크 포함)가 생긴다. 같은 arXiv id의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더한다. 폴더 이름은 만든 사람의 vault 구조를 따른 것이다.
+설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보낸다. vault에는 `11_Translations/<논문 제목>/` (translation.json, 번역.md, figures/, paper.pdf, 레이아웃 모드면 translated.pdf와 색인)과 `10_INBOX/<논문 제목>.md` (`번역:`·`PDF:` 링크 포함)가 생긴다. 같은 arXiv id의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더한다. 폴더 이름(위 이름은 기본값)과 노트 템플릿은 처음 설정이나 설정(⌘,)에서 바꾼다. 없는 폴더는 처음 내보낼 때 만든다.
 
 ### 웹 페이지
 

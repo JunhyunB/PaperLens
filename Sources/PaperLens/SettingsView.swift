@@ -46,7 +46,12 @@ struct SettingsView: View {
                     TextField("vault 루트", text: $store.settings.vaultPath)
                     Button("선택...") { chooseVault() }
                 }
-                Toggle("번역이 끝나면 자동으로 내보내기 (10_INBOX 노트 + 11_Translations)", isOn: $store.settings.autoExport)
+                TextField("새 논문 노트 폴더", text: $store.settings.inboxFolder, prompt: Text("10_INBOX"))
+                TextField("번역본 폴더", text: $store.settings.translationsFolder, prompt: Text("11_Translations"))
+                TextField("읽은 논문 노트 폴더", text: $store.settings.papersFolder, prompt: Text("15_Papers"))
+                TextField("노트 템플릿 (vault 기준 경로, 비우면 기본)", text: $store.settings.templatePath)
+                Toggle("번역이 끝나면 자동으로 내보내기 (논문 노트 + 번역본 폴더)", isOn: $store.settings.autoExport)
+                Text("vault를 비우면 내보내지 않고 앱 안에서만 읽습니다.").font(.caption).foregroundStyle(.secondary)
             }
 
             Section("가져오기") {

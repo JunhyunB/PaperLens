@@ -15,6 +15,7 @@ struct ContentView: View {
         .toolbar { toolbarContent }
         .overlay(alignment: .topTrailing) { if store.findVisible { FindBar() } }
         .sheet(isPresented: $store.showAddSheet) { AddPaperSheet() }
+        .background { Color.clear.sheet(isPresented: $store.showSetup) { SetupView().environmentObject(store) } }
         .navigationTitle(store.selectedEntry?.title ?? "PaperLens")
     }
 
