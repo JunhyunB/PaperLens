@@ -9,6 +9,7 @@
 - 배포: `scripts/make_dmg.sh`(DMG), `scripts/release.sh <버전> "<바뀐 점>"`(버전 올림, DMG, 커밋·푸시, GitHub 릴리스). README 맨 위 링크는 `releases/latest/download/PaperLens.dmg`.
 - 업데이트 알림(`UpdateChecker.swift`): 실행 시(12시간에 한 번) GitHub 최신 릴리스의 태그와 앱 버전을 비교해 새 버전이면 팝업(내려받기 / 나중에 / 이 버전 건너뛰기). 메뉴 PaperLens > 업데이트 확인. 비공개 저장소라 `gh auth token`으로 인증한다.
 - 예전 웹 버전의 실행 스크립트 삭제, vault 미설정 시 자동 내보내기 생략.
+- DMG 창 꾸미기: 종이 느낌 배경(`scripts/dmg_background.py` → `macos/dmg/`, 1x·2x), 아이콘 128pt 배치, 도구 막대 숨김, 디스크 아이콘. 배치는 빌드 때 Finder 스크립트로 저장한다(처음 한 번 Finder 제어 허용 필요, `DMG_PLAIN=1`이면 생략). Finder 단계가 `.VolumeIcon.icns`를 지우므로 디스크 아이콘은 그 뒤에 넣는다.
 
 ### Open Notes
 - 앱은 ad-hoc 서명이다. 다른 Mac에서는 첫 실행 때 "그래도 열기"가 필요하다.
