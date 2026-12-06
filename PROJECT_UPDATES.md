@@ -3,6 +3,17 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-12-06
+
+### Implemented Updates
+- 앱 안 업데이트(`UpdateChecker.swift`): 알림의 "지금 업데이트"가 릴리스의 `PaperLens.dmg`를 받아(GitHub API asset, gh 토큰) 임시 폴더에 마운트하고, 안의 앱을 꺼내 bundle id·버전·서명을 확인한 뒤, 앱 종료를 기다리는 셸 스크립트가 실행 중인 앱 묶음을 새것으로 바꾸고 다시 연다. 교체가 실패하면 이전 앱을 되돌린다. 실패 시 DMG 직접 받기로 안내.
+- 시트가 열려 있으면 `NSApp.terminate`가 막혀서, 3초 뒤 `exit(0)`으로 끝낸다.
+- 시험용: `PAPERLENS_UPDATE_AUTO=1`(묻지 않고 설치), `PAPERLENS_UPDATE_NO_RELAUNCH=1`(다시 열지 않음). 앱 사본을 임시 폴더에 두고 `PAPERLENS_VERSION=2.0.0`으로 띄워 확인한다.
+
+### Open Notes
+- 변경분만 받는 방식은 아니다. 앱 전체(약 6MB)를 받아 바꾼다.
+- Applications가 아닌 곳(받은 DMG 안, 다운로드 폴더에서 바로 실행)에서는 macOS가 앱을 임시 위치로 옮겨 실행하므로 업데이트를 거절하고 옮기라고 안내한다.
+
 ## 2026-12-04
 
 ### Implemented Updates
