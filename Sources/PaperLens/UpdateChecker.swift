@@ -25,6 +25,12 @@ enum UpdateChecker {
         return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
+    /// "2.0.2 (빌드 3)" for the menu and the settings window.
+    static var versionLabel: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return (currentVersion ?? "개발 빌드") + (build.map { " (빌드 \($0))" } ?? "")
+    }
+
     /// "v2.1.0" > "2.0.9": compares the numeric parts.
     static func isNewer(_ candidate: String, than current: String) -> Bool {
         func parts(_ s: String) -> [Int] { s.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
@@ -63,7 +69,7 @@ enum UpdateChecker {
             let newer = isNewer(release.version, than: current)
             NSLog("PaperLens update check: current %@, latest %@, newer %@", current, release.version, newer ? "yes" : "no")
             guard newer else {
-                if userInitiated { inform("최신 버전입니다", "PaperLens \(current)") }
+                if userInitiated { inform("최신 버전입니다", "설치된 버전: PaperLens \(versionLabel)\nGitHub 최신 버전: \(release.version)") }
                 return
             }
             if !userInitiated, UserDefaults.standard.string(forKey: skippedKey) == release.version { return }

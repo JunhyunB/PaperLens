@@ -71,6 +71,14 @@ struct SettingsView: View {
                     Text("시스템").tag("auto"); Text("라이트").tag("light"); Text("다크").tag("dark")
                 }
             }
+
+            Section("버전") {
+                HStack {
+                    Text("PaperLens \(UpdateChecker.versionLabel)")
+                    Spacer()
+                    Button("업데이트 확인...") { UpdateChecker.check(userInitiated: true) }
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 600)
