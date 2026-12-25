@@ -1,0 +1,219 @@
+import Foundation
+
+/// The sentences a memo or a question is attached to. The source text is stored next to the ids because
+/// ids shift when a page is read again (see `PaperNotes.reanchor`).
+public struct NoteAnchor: Codable, Hashable, Sendable {
+    public var paragraphID: String
+    /// Source sentence ids ("p9-s3"). Empty = the whole paragraph.
+    public var sentenceIDs: [String]
+    /// What the reader selected, as shown on screen.
+    public var quote: String
+    /// Source text of those sentences.
+    public var source: String
+    /// True when the text was not found any more after the page changed.
+    public var missing: Bool?
+
+    public init(paragraphID: String, sentenceIDs: [String], quote: String, source: String, missing: Bool? = nil) {
+        self.paragraphID = paragraphID; self.sentenceIDs = sentenceIDs
+        self.quote = quote; self.source = source; self.missing = missing
+    }
+
+    /// Builds an anchor from what a view reported; nil when the paragraph does not exist.
+    public init?(paper: Paper, paragraphID: String, sentenceIDs: [String], quote: String) {
+        guard let p = paper.paragraph(id: paragraphID) else { return nil }
+        let wanted = Set(sentenceIDs)
+        let picked = p.sentences.filter { wanted.contains($0.id) }
+        self.init(paragraphID: paragraphID, sentenceIDs: picked.map(\.id),
+                  quote: TextNormalizer.collapseWhitespace(quote),
+                  source: (picked.isEmpty ? p.sentences : picked).map(\.text).joined(separator: " "))
+    }
+}
+
+public struct Memo: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var anchor: NoteAnchor?
+    public var text: String
+    /// Set when the memo is a saved answer: who answered, the question, and the chat message it came from.
+    public var agent: String?
+    public var question: String?
+    public var messageID: String?
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(id: String = UUID().uuidString, anchor: NoteAnchor?, text: String, agent: String? = nil,
+                question: String? = nil, messageID: String? = nil, createdAt: Date = Date()) {
+        self.id = id; self.anchor = anchor; self.text = text; self.agent = agent
+        self.question = question; self.messageID = messageID
+        self.createdAt = createdAt; self.updatedAt = createdAt
+    }
+}
+
+public struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
+    public enum Role: String, Codable, Sendable { case user, assistant }
+    public var id: String
+    public var role: Role
+    public var text: String
+    /// Which agent was asked / answered (`AskAgent.rawValue`).
+    public var agent: String
+    public var date: Date
+    /// Why there is no answer (the message text is then what arrived before it stopped).
+    public var error: String?
+
+    public init(id: String = UUID().uuidString, role: Role, text: String, agent: String, date: Date = Date(), error: String? = nil) {
+        self.id = id; self.role = role; self.text = text; self.agent = agent; self.date = date; self.error = error
+    }
+}
+
+public struct Conversation: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    /// nil = a question about the whole paper.
+    public var anchor: NoteAnchor?
+    public var messages: [ChatMessage]
+    /// The CLI session that already knows this conversation, and which agent it belongs to.
+    public var sessionAgent: String?
+    public var sessionID: String?
+    public var createdAt: Date
+
+    public init(id: String = UUID().uuidString, anchor: NoteAnchor?, messages: [ChatMessage] = [], createdAt: Date = Date()) {
+        self.id = id; self.anchor = anchor; self.messages = messages; self.createdAt = createdAt
+    }
+}
+
+/// Memos and questions of one paper: `notes.json` in the paper's directory.
+public struct PaperNotes: Codable, Hashable, Sendable {
+    public static let fileName = "notes.json"
+    public var version = 1
+    public var memos: [Memo] = []
+    public var conversations: [Conversation] = []
+
+    public init() {}
+
+    public var isEmpty: Bool { memos.isEmpty && conversations.isEmpty }
+
+    public static func load(from directory: URL) -> PaperNotes {
+        let url = directory.appendingPathComponent(fileName)
+        guard let data = try? Data(contentsOf: url) else { return PaperNotes() }
+        if let notes = try? JSONCoding.decoder.decode(PaperNotes.self, from: data) { return notes }
+        JSONCoding.setAside(url)
+        return PaperNotes()
+    }
+
+    public func save(to directory: URL) throws {
+        let url = directory.appendingPathComponent(Self.fileName)
+        if isEmpty, !FileManager.default.fileExists(atPath: url.path) { return }
+        try JSONCoding.encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    // MARK: Anchors
+
+    /// Finds every anchor again by its source text after the paper's paragraphs changed. Returns how many
+    /// anchors could not be found (they keep their text and are marked `missing`).
+    @discardableResult
+    public mutating func reanchor(in paper: Paper) -> Int {
+        let paragraphs = paper.translatableParagraphs()
+        let byID = Dictionary(paragraphs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var lost = 0
+        func fix(_ anchor: NoteAnchor) -> NoteAnchor {
+            var a = anchor
+            let want = Self.key(a.source)
+            // The old place first, so repeated text stays where it was.
+            let candidates = (byID[a.paragraphID].map { [$0] } ?? []) + paragraphs
+            for p in candidates {
+                if a.sentenceIDs.isEmpty {
+                    if Self.key(p.sentences.map(\.text).joined(separator: " ")) == want { a.paragraphID = p.id; a.missing = nil; return a }
+                    continue
+                }
+                let n = a.sentenceIDs.count
+                guard n <= p.sentences.count else { continue }
+                for start in 0...(p.sentences.count - n) {
+                    let run = p.sentences[start..<(start + n)]
+                    if Self.key(run.map(\.text).joined(separator: " ")) == want {
+                        a.paragraphID = p.id; a.sentenceIDs = run.map(\.id); a.missing = nil
+                        return a
+                    }
+                }
+            }
+            a.missing = true
+            lost += 1
+            return a
+        }
+        for i in memos.indices { if let a = memos[i].anchor { memos[i].anchor = fix(a) } }
+        for i in conversations.indices { if let a = conversations[i].anchor { conversations[i].anchor = fix(a) } }
+        return lost
+    }
+
+    private static func key(_ text: String) -> String {
+        TextNormalizer.collapseWhitespace(text.replacingOccurrences(of: "⟦[^⟧]*⟧", with: " ", options: .regularExpression))
+    }
+
+    /// Memos in reading order; memos without a place come last, oldest first.
+    public func memosInOrder(of paper: Paper?) -> [Memo] {
+        let order = Self.order(of: paper)
+        return memos.sorted { Self.rank($0.anchor, order, $0.createdAt) < Self.rank($1.anchor, order, $1.createdAt) }
+    }
+
+    private static func order(of paper: Paper?) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for (i, p) in (paper?.translatableParagraphs() ?? []).enumerated() where out[p.id] == nil { out[p.id] = i }
+        return out
+    }
+
+    private static func rank(_ a: NoteAnchor?, _ order: [String: Int], _ date: Date) -> (Int, Int, Date) {
+        guard let a, a.missing != true, let i = order[a.paragraphID] else { return (Int.max, 0, date) }
+        let s = a.sentenceIDs.first.flatMap { $0.split(separator: "s").last.flatMap { Int($0) } } ?? 0
+        return (i, s, date)
+    }
+
+    // MARK: Marks
+
+    /// A highlighted place for the page scripts and the PDF view.
+    public struct Mark: Codable, Hashable, Sendable {
+        public enum Kind: String, Codable, Sendable { case memo, ask }
+        public var id: String
+        public var kind: Kind
+        public var paragraphID: String
+        public var sentenceIDs: [String]
+        /// 0-based positions of those sentences in the paragraph (the web page script counts this way).
+        public var indexes: [Int]
+    }
+
+    public func marks(in paper: Paper) -> [Mark] {
+        let paragraphs = Dictionary(paper.translatableParagraphs().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func mark(_ id: String, _ kind: Mark.Kind, _ anchor: NoteAnchor?) -> Mark? {
+            guard let a = anchor, a.missing != true, let p = paragraphs[a.paragraphID] else { return nil }
+            let wanted = Set(a.sentenceIDs)
+            return Mark(id: id, kind: kind, paragraphID: a.paragraphID, sentenceIDs: a.sentenceIDs,
+                        indexes: p.sentences.enumerated().filter { wanted.contains($0.element.id) }.map(\.offset))
+        }
+        // Memos last: where both exist, the memo colour wins.
+        return conversations.compactMap { mark($0.id, .ask, $0.anchor) } + memos.compactMap { mark($0.id, .memo, $0.anchor) }
+    }
+
+    public static func marksJSON(_ marks: [Mark]) -> String {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? e.encode(marks)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+}
+
+public enum PaperText {
+    /// Stored text for people: math placeholders become readable symbols, formatting placeholders vanish.
+    public static func plain(_ text: String, inlineMath: [String: String]) -> String {
+        replace(text) { inlineMath[$0].map(LaTeXPlainText.render) ?? "" }
+    }
+
+    /// Stored text for an agent: math stays LaTeX.
+    public static func latex(_ text: String, inlineMath: [String: String]) -> String {
+        replace(text) { inlineMath[$0].map { "$\($0)$" } ?? "" }
+    }
+
+    private static func replace(_ text: String, _ value: (String) -> String) -> String {
+        var out = "", rest = Substring(text)
+        while let open = rest.firstIndex(of: "⟦"), let close = rest[open...].firstIndex(of: "⟧") {
+            out += rest[..<open]
+            out += value(String(rest[rest.index(after: open)..<close]))
+            rest = rest[rest.index(after: close)...]
+        }
+        return TextNormalizer.collapseWhitespace(out + rest)
+    }
+}

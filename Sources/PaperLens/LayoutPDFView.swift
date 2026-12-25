@@ -9,11 +9,13 @@ struct LayoutPDFView: NSViewRepresentable {
     let translatedURL: URL
     let index: LayoutRenderIndex?
     let reloadToken: Int
+    var marks: [PaperNotes.Mark] = []
+    var jump: LayoutJump?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSSplitView {
-        let split = NSSplitView()
+        let split = EqualSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
         let c = context.coordinator
@@ -22,19 +24,25 @@ struct LayoutPDFView: NSViewRepresentable {
             view.displayMode = .singlePageContinuous
             view.displayDirection = .vertical
             view.displayBox = .mediaBox
-            view.backgroundColor = .windowBackgroundColor
+            view.backgroundColor = PL.sheetNS
             split.addArrangedSubview(view)
         }
         c.translated.onClick = { [weak c] page, point in c?.clicked(side: .translated, page: page, point: point) }
         c.original.onClick = { [weak c] page, point in c?.clicked(side: .original, page: page, point: point) }
         c.translated.onHover = { [weak c] page, point in c?.hovered(side: .translated, page: page, point: point) }
         c.original.onHover = { [weak c] page, point in c?.hovered(side: .original, page: page, point: point) }
+        c.translated.onSelection = { [weak c] selection, point in c?.selected(side: .translated, selection: selection, at: point) }
+        c.original.onSelection = { [weak c] selection, point in c?.selected(side: .original, selection: selection, at: point) }
         c.load(original: originalURL, translated: translatedURL, token: reloadToken, index: index)
+        c.setMarks(marks)
+        c.jump(jump)
         return split
     }
 
     func updateNSView(_ view: NSSplitView, context: Context) {
         context.coordinator.load(original: originalURL, translated: translatedURL, token: reloadToken, index: index)
+        context.coordinator.setMarks(marks)
+        context.coordinator.jump(jump)
     }
 
     enum Side { case translated, original }
@@ -50,6 +58,12 @@ struct LayoutPDFView: NSViewRepresentable {
         private var clickHighlights: [(PDFPage, PDFAnnotation)] = []
         private var hoverHighlights: [(PDFPage, PDFAnnotation)] = []
         private var hoverKey: String?
+        private var markHighlights: [(PDFPage, PDFAnnotation)] = []
+        private var marks: [PaperNotes.Mark] = []
+        private var marksPainted = false
+        private var jumpToken = 0
+        /// The place jumped to, while it is still the marked one: marked again when the PDF is written anew.
+        private var shown: LayoutJump?
         private let findStates = (translated: PDFFindState(), original: PDFFindState())
         private var findObserver: NSObjectProtocol?
 
@@ -68,15 +82,20 @@ struct LayoutPDFView: NSViewRepresentable {
         deinit { if let findObserver { NotificationCenter.default.removeObserver(findObserver) } }
 
         func load(original: URL, translated: URL, token: Int, index: LayoutRenderIndex?) {
+            if self.index != index { marksPainted = false }
             self.index = index
             if originalURL != original {
                 originalURL = original
+                shown = nil
                 self.original.document = PDFDocument(url: original)
+                marksPainted = false
             }
             if translatedURL != translated || self.token != token {
                 translatedURL = translated
                 self.token = token
                 clear(&clickHighlights); clear(&hoverHighlights); hoverKey = nil
+                marksPainted = false
+                self.translated.hideBar()
                 // Keep the reading position across re-renders.
                 let destination = self.translated.currentDestination
                 let pageIndex = destination.flatMap { d in d.page.flatMap { self.translated.document?.index(for: $0) } }
@@ -84,12 +103,83 @@ struct LayoutPDFView: NSViewRepresentable {
                 if let destination, let pageIndex, let page = self.translated.document?.page(at: pageIndex) {
                     self.translated.go(to: PDFDestination(page: page, at: destination.point))
                 }
+                if let shown { mark(shown) }
             }
         }
 
         private func clear(_ list: inout [(PDFPage, PDFAnnotation)]) {
             for (page, a) in list { page.removeAnnotation(a) }
             list = []
+        }
+
+        // MARK: Memos and questions
+
+        /// Colours the sentences a memo (yellow) or a question (blue) is attached to, on both PDFs.
+        func setMarks(_ new: [PaperNotes.Mark]) {
+            guard new != marks || !marksPainted else { return }
+            marks = new
+            marksPainted = true
+            clear(&markHighlights)
+            // One coat per sentence however many memos it has; a memo's yellow wins over a question's blue.
+            var painted = Set<String>()
+            for m in marks.sorted(by: { $0.kind == .memo && $1.kind != .memo }) {
+                let ids = sentenceIDs(of: m).filter { painted.insert(m.paragraphID + "/" + $0).inserted }
+                guard !ids.isEmpty else { continue }
+                let r = rects(for: Hit(sourceIDs: ids, paragraphID: m.paragraphID))
+                let color = m.kind == .memo ? NSColor.systemYellow.withAlphaComponent(0.38) : NSColor.systemBlue.withAlphaComponent(0.2)
+                paint(r.source, in: original, color: color, into: &markHighlights)
+                paint(r.target, in: translated, color: color, into: &markHighlights)
+            }
+        }
+
+        private func sentenceIDs(of mark: PaperNotes.Mark) -> [String] {
+            if !mark.sentenceIDs.isEmpty { return mark.sentenceIDs }
+            return index?.sources.filter { $0.paragraphID == mark.paragraphID }.map(\.id) ?? []
+        }
+
+        /// Scrolls both PDFs to a memo's sentence and marks it for a moment.
+        func jump(_ jump: LayoutJump?) {
+            guard let jump, jump.token != jumpToken else { return }
+            jumpToken = jump.token
+            shown = jump
+            let r = mark(jump)
+            scroll(original, to: r.source.first)
+            scroll(translated, to: r.target.first)
+        }
+
+        @discardableResult
+        private func mark(_ jump: LayoutJump) -> (source: [PageRect], target: [PageRect]) {
+            var ids = jump.sentenceIDs
+            if ids.isEmpty { ids = index?.sources.filter { $0.paragraphID == jump.paragraphID }.map(\.id) ?? [] }
+            let r = rects(for: Hit(sourceIDs: ids, paragraphID: jump.paragraphID))
+            clear(&clickHighlights)
+            paint(r.source, in: original, color: NSColor.systemYellow.withAlphaComponent(0.55), into: &clickHighlights)
+            paint(r.target, in: translated, color: NSColor.systemYellow.withAlphaComponent(0.55), into: &clickHighlights)
+            return r
+        }
+
+        /// Text was selected by dragging: find its sentences and offer "memo / question" next to the pointer.
+        func selected(side: Side, selection: PDFSelection, at point: NSPoint) {
+            let view = side == .translated ? translated : original
+            var paragraphID: String?
+            var ids: [String] = []
+            for line in selection.selectionsByLine() {
+                for page in line.pages {
+                    let b = line.bounds(for: page)
+                    for x in [b.minX + 2, b.midX, b.maxX - 2] {
+                        guard let h = hit(side: side, page: page, point: CGPoint(x: x, y: b.midY)) else { continue }
+                        if paragraphID == nil { paragraphID = h.paragraphID }
+                        guard h.paragraphID == paragraphID else { continue }
+                        for id in h.sourceIDs where !ids.contains(id) { ids.append(id) }
+                    }
+                }
+            }
+            guard let paragraphID, !ids.isEmpty else { return }
+            let ordered = index?.sources.filter { $0.paragraphID == paragraphID && ids.contains($0.id) }.map(\.id) ?? ids
+            let quote = (selection.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            view.showBar(at: point) { action in
+                AppStore.shared.annotate(action: action, paragraphID: paragraphID, sentenceIDs: ordered.isEmpty ? ids : ordered, quote: quote)
+            }
         }
 
         // MARK: Hit testing
@@ -146,8 +236,12 @@ struct LayoutPDFView: NSViewRepresentable {
         }
 
         func clicked(side: Side, page: PDFPage, point: CGPoint) {
+            shown = nil
             clear(&clickHighlights)
             guard let h = hit(side: side, page: page, point: point) else { return }
+            let wanted = Set(h.sourceIDs)
+            let opened = marks.filter { $0.paragraphID == h.paragraphID && ($0.sentenceIDs.isEmpty || !wanted.isDisjoint(with: $0.sentenceIDs)) }
+            if !opened.isEmpty { AppStore.shared.openMarks(opened.map { $0.kind.rawValue + ":" + $0.id }) }
             let r = rects(for: h)
             paint(r.source, in: original, color: NSColor.systemYellow.withAlphaComponent(0.55), into: &clickHighlights)
             paint(r.target, in: translated, color: NSColor.systemYellow.withAlphaComponent(0.55), into: &clickHighlights)
@@ -181,11 +275,25 @@ struct LayoutPDFView: NSViewRepresentable {
     }
 }
 
+/// Two panes that always share the width half and half.
+final class EqualSplitView: NSSplitView {
+    override func layout() {
+        super.layout()
+        guard arrangedSubviews.count == 2, bounds.width > 0 else { return }
+        let half = ((bounds.width - dividerThickness) / 2).rounded()
+        if abs(arrangedSubviews[0].frame.width - half) > 0.5 { setPosition(half, ofDividerAt: 0) }
+    }
+}
+
 /// PDFView that reports clicks and hovers in page coordinates.
 final class SentencePDFView: PDFView {
     var onClick: ((PDFPage, CGPoint) -> Void)?
     var onHover: ((PDFPage, CGPoint) -> Void)?
+    /// A drag ended with text selected: the selection and the pointer position in this view.
+    var onSelection: ((PDFSelection, NSPoint) -> Void)?
     private var tracking: NSTrackingArea?
+    private var bar: SelectionBar?
+    private var downAt = NSPoint.zero
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -196,8 +304,50 @@ final class SentencePDFView: PDFView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        hideBar()
+        downAt = convert(event.locationInWindow, from: nil)
         super.mouseDown(with: event)
         report(event, handler: onClick)
+        // PDFView may track the whole drag inside mouseDown, in which case mouseUp never arrives here.
+        selectionEnded(at: window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? downAt)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        selectionEnded(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        hideBar()
+        super.scrollWheel(with: event)
+    }
+
+    private func selectionEnded(at point: NSPoint) {
+        guard bar == nil, hypot(point.x - downAt.x, point.y - downAt.y) > 4,
+              let selection = currentSelection, !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        onSelection?(selection, point)
+    }
+
+    /// The small "memo / question" bar next to a selection.
+    func showBar(at point: NSPoint, action: @escaping (String) -> Void) {
+        hideBar()
+        let bar = SelectionBar { [weak self] name in
+            self?.hideBar()
+            self?.clearSelection()
+            action(name)
+        }
+        let size = bar.fittingSize
+        var origin = NSPoint(x: point.x - size.width / 2, y: isFlipped ? point.y + 10 : point.y - size.height - 10)
+        origin.x = min(max(8, origin.x), max(8, bounds.width - size.width - 8))
+        origin.y = min(max(8, origin.y), max(8, bounds.height - size.height - 8))
+        bar.frame = NSRect(origin: origin, size: size)
+        addSubview(bar)
+        self.bar = bar
+    }
+
+    func hideBar() {
+        bar?.removeFromSuperview()
+        bar = nil
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -211,4 +361,61 @@ final class SentencePDFView: PDFView {
         guard let page = page(for: local, nearest: false) else { return }
         handler(page, convert(local, to: page))
     }
+}
+
+/// Where the compare PDFs should scroll to (a memo was clicked in the panel).
+struct LayoutJump: Equatable {
+    var paragraphID: String
+    var sentenceIDs: [String]
+    var token: Int
+}
+
+/// "메모 / 질문" next to selected text in a PDF, the same choice the reader pages offer.
+final class SelectionBar: NSView {
+    private let action: (String) -> Void
+
+    init(action: @escaping (String) -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        wantsLayer = true
+        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = PL.cardNS.cgColor
+            layer?.borderColor = PL.lineNS.cgColor
+        }
+        layer?.cornerRadius = 9
+        layer?.borderWidth = 1
+        shadow = NSShadow()
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.2
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -3)
+        let stack = NSStackView(views: [button("메모", "memo", .systemYellow), button("질문", "ask", .systemBlue)])
+        stack.orientation = .horizontal
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func button(_ title: String, _ name: String, _ color: NSColor) -> NSButton {
+        let dot = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
+            return true
+        }
+        let b = NSButton(title: title, image: dot, target: self, action: #selector(pressed(_:)))
+        b.identifier = NSUserInterfaceItemIdentifier(name)
+        b.isBordered = false
+        b.imagePosition = .imageLeading
+        b.font = .systemFont(ofSize: 13)
+        return b
+    }
+
+    @objc private func pressed(_ sender: NSButton) { action(sender.identifier?.rawValue ?? "memo") }
 }

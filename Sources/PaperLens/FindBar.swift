@@ -71,29 +71,31 @@ struct FindBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("찾기", text: $store.findQuery)
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(PL.subtle).padding(.trailing, 3)
+            TextField("", text: $store.findQuery, prompt: Text("찾기").foregroundStyle(PL.subtle))
                 .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(PL.text)
                 .frame(width: 200)
                 .focused($focused)
                 .onSubmit { store.find(backwards: NSEvent.modifierFlags.contains(.shift)) }
             if let status = store.findStatus {
-                Text(status).font(.callout).foregroundStyle(.secondary)
+                Text(status).font(.system(size: 12)).foregroundStyle(PL.muted)
             }
-            Button { store.find(backwards: true) } label: { Image(systemName: "chevron.up") }
+            Button { store.find(backwards: true) } label: { Label("이전", systemImage: "chevron.up") }
                 .help("이전 (⇧⌘G)")
-            Button { store.find(backwards: false) } label: { Image(systemName: "chevron.down") }
+            Button { store.find(backwards: false) } label: { Label("다음", systemImage: "chevron.down") }
                 .help("다음 (⌘G)")
-            Button { store.closeFind() } label: { Image(systemName: "xmark") }
+            Button { store.closeFind() } label: { Label("닫기", systemImage: "xmark") }
                 .help("닫기 (esc)")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        .buttonStyle(IconStyle(size: 26))
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 38)
+        .card(radius: 12)
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
         .padding(12)
         .onExitCommand { store.closeFind() }
         .onAppear { focused = true }

@@ -33,12 +33,15 @@ public struct TranslatedParagraph: Codable, Hashable, Sendable {
     public var provider: String
     public var model: String?
     public var promptVersion: String
+    /// A short code: "TIMEOUT", "CLI_ERROR", ...
     public var error: String?
+    /// What went wrong, in a sentence with the tool's own words. Missing in files from before 2026-12-25.
+    public var errorDetail: String?
     public var updatedAt: Date
 
     public init(paragraphId: String, sourceHash: String, status: TranslationStatus, alignment: AlignmentLevel,
                 sentences: [TranslatedSentence], provider: String, model: String?, promptVersion: String,
-                error: String? = nil, updatedAt: Date = Date()) {
+                error: String? = nil, errorDetail: String? = nil, updatedAt: Date = Date()) {
         self.paragraphId = paragraphId
         self.sourceHash = sourceHash
         self.status = status
@@ -48,6 +51,7 @@ public struct TranslatedParagraph: Codable, Hashable, Sendable {
         self.model = model
         self.promptVersion = promptVersion
         self.error = error
+        self.errorDetail = errorDetail
         self.updatedAt = updatedAt
     }
 

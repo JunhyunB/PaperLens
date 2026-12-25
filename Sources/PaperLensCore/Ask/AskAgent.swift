@@ -1,0 +1,242 @@
+import Foundation
+
+/// The agents a reader can ask. Each is a CLI the user is already signed in to; none of them may touch files.
+public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
+    case claude, codex, antigravity
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
+    public var command: String {
+        switch self {
+        case .claude: return "claude"
+        case .codex: return "codex"
+        case .antigravity: return "agy"
+        }
+    }
+
+    /// Rules for this run only; the user's own Antigravity settings are not changed. Without them it may
+    /// write files, and its `plan` mode answers a question with an implementation_plan.md.
+    static let antigravitySettings = """
+    {"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}
+    """
+
+    struct Invocation: Equatable {
+        var arguments: [String]
+        var stdin: String
+    }
+
+    /// One question. `session` continues an earlier conversation of the same agent.
+    func invocation(system: String, prompt: String, session: String?, model: String?, effort: String?) -> Invocation {
+        let model = model.flatMap { $0.isEmpty ? nil : $0 }
+        switch self {
+        case .claude:
+            // No user settings, hooks, MCP servers or tools: the paper text comes from the web.
+            var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                        "--tools", "", "--setting-sources", "project", "--strict-mcp-config", "--system-prompt", system]
+            if let model { args += ["--model", model] }
+            if let session { args += ["--resume", session] }
+            return Invocation(arguments: args, stdin: prompt)
+        case .codex:
+            var args = ["exec"]
+            if session != nil { args.append("resume") }
+            args += ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-c", "sandbox_mode=\"read-only\""]
+            if let model { args += ["-m", model] }
+            if let effort, !effort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
+            if let session { args.append(session) }
+            args.append("-")
+            return Invocation(arguments: args, stdin: session == nil ? system + "\n\n" + prompt : prompt)
+        case .antigravity:
+            var args = ["--settings", Self.antigravitySettings, "--sandbox",
+                        "--input-format", "stream-json", "--output-format", "stream-json"]
+            if let model { args += ["--model", model] }
+            if let session { args += ["--conversation", session] }
+            let text = session == nil ? system + "\n\n" + prompt : prompt
+            let line = try? JSONSerialization.data(withJSONObject: ["event": "user", "message": ["content": text]], options: [.withoutEscapingSlashes])
+            return Invocation(arguments: args, stdin: String(decoding: line ?? Data(), as: UTF8.self) + "\n")
+        }
+    }
+}
+
+/// Reads the line-by-line JSON each CLI prints while it answers.
+struct AskStreamParser {
+    enum Event: Equatable {
+        case delta(String)
+        /// The whole answer so far (replaces what the deltas added up to).
+        case text(String)
+    }
+
+    let agent: AskAgent
+    private(set) var sessionID: String?
+    private(set) var answer = ""
+    private(set) var failure: String?
+    private(set) var finished = false
+
+    init(agent: AskAgent) { self.agent = agent }
+
+    mutating func consume(_ line: String) -> Event? {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return nil }
+        switch agent {
+        case .claude: return claude(o)
+        case .codex: return codex(o)
+        case .antigravity: return antigravity(o)
+        }
+    }
+
+    private mutating func add(_ text: String) -> Event? {
+        guard !text.isEmpty else { return nil }
+        answer += text
+        return .delta(text)
+    }
+
+    private mutating func replace(_ text: String) -> Event? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t != answer else { return nil }
+        answer = t
+        return .text(t)
+    }
+
+    private mutating func claude(_ o: [String: Any]) -> Event? {
+        if let id = o["session_id"] as? String { sessionID = id }
+        switch o["type"] as? String {
+        case "stream_event":
+            guard let e = o["event"] as? [String: Any], e["type"] as? String == "content_block_delta",
+                  let d = e["delta"] as? [String: Any], d["type"] as? String == "text_delta" else { return nil }
+            return add(d["text"] as? String ?? "")
+        case "result":
+            finished = true
+            let text = o["result"] as? String ?? ""
+            if o["is_error"] as? Bool == true {
+                failure = text.isEmpty ? (o["errors"] as? [String])?.joined(separator: " ") ?? "알 수 없는 오류" : text
+                return nil
+            }
+            return replace(text)
+        default: return nil
+        }
+    }
+
+    private mutating func codex(_ o: [String: Any]) -> Event? {
+        switch o["type"] as? String {
+        case "thread.started": sessionID = o["thread_id"] as? String; return nil
+        case "item.completed":
+            // Config warnings arrive as items of type "error"; only agent messages matter here.
+            guard let item = o["item"] as? [String: Any], item["type"] as? String == "agent_message" else { return nil }
+            return replace(item["text"] as? String ?? "")
+        case "turn.completed": finished = true; return nil
+        case "turn.failed": failure = (o["error"] as? [String: Any])?["message"] as? String ?? "알 수 없는 오류"; return nil
+        case "error": failure = o["message"] as? String ?? "알 수 없는 오류"; return nil
+        default: return nil
+        }
+    }
+
+    private mutating func antigravity(_ o: [String: Any]) -> Event? {
+        if let id = o["conversation_id"] as? String, !id.isEmpty { sessionID = id }
+        switch o["event"] as? String {
+        case "step_update":
+            guard let s = o["step_update"] as? [String: Any], s["step_type"] as? String == "agent_response" else { return nil }
+            return add(s["text_delta"] as? String ?? "")
+        case "result":
+            finished = true
+            guard let r = o["result"] as? [String: Any] else { return nil }
+            if r["status"] as? String != "SUCCESS" { failure = r["error"] as? String ?? "알 수 없는 오류"; return nil }
+            return replace(r["response"] as? String ?? "")
+        default: return nil
+        }
+    }
+}
+
+public enum AskError: LocalizedError, Equatable {
+    case notInstalled(AskAgent)
+    case signIn(AskAgent)
+    case failed(AskAgent, String)
+    case noAnswer(AskAgent)
+    case timeout(TimeInterval)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notInstalled(let a): return "\(a.displayName)를 찾을 수 없습니다. 터미널에서 \(a.command) 명령이 되는지 확인하세요."
+        case .signIn(let a): return "\(a.displayName) 로그인이 필요합니다."
+        case .failed(let a, let m): return "\(a.displayName) 오류: \(m)"
+        case .noAnswer(let a): return "\(a.displayName)가 빈 답을 보냈습니다. 다시 물어보세요."
+        case .timeout(let t): return "\(Int(t))초 안에 답이 끝나지 않았습니다."
+        }
+    }
+}
+
+public struct AskOptions: Sendable {
+    public var model: String?
+    public var effort: String?
+    public var executable: String?
+    public var timeout: TimeInterval
+
+    public init(model: String? = nil, effort: String? = nil, executable: String? = nil, timeout: TimeInterval = 300) {
+        self.model = model; self.effort = effort; self.executable = executable; self.timeout = timeout
+    }
+}
+
+public struct AskAnswer: Sendable {
+    public var text: String
+    public var sessionID: String?
+}
+
+public enum AskRunner {
+    /// Asks one question and streams the answer; `onText` gets the whole answer so far.
+    /// `workDirectory` must stay the same between questions: Claude looks sessions up by directory.
+    public static func ask(_ agent: AskAgent, conversation: Conversation, question: String, document: PaperDocument,
+                           options: AskOptions = AskOptions(), workDirectory: URL,
+                           onText: @escaping @Sendable (String) -> Void) async throws -> AskAnswer {
+        let session = conversation.sessionAgent == agent.rawValue ? conversation.sessionID : nil
+        if let session {
+            do {
+                return try await run(agent, prompt: question, session: session, options: options, workDirectory: workDirectory, onText: onText)
+            } catch AskError.failed {
+                // The CLI no longer has that session: start over with the conversation written out.
+                try Task.checkCancellation()
+            }
+        }
+        let prompt = AskPrompt.first(document: document, conversation: conversation, question: question)
+        return try await run(agent, prompt: prompt, session: nil, options: options, workDirectory: workDirectory, onText: onText)
+    }
+
+    private final class Stream: @unchecked Sendable {
+        private let lock = NSLock()
+        private var parser: AskStreamParser
+        init(_ agent: AskAgent) { parser = AskStreamParser(agent: agent) }
+        func consume(_ line: String) -> String? {
+            lock.lock(); defer { lock.unlock() }
+            return parser.consume(line) == nil ? nil : parser.answer
+        }
+        var state: AskStreamParser { lock.lock(); defer { lock.unlock() }; return parser }
+    }
+
+    private static func run(_ agent: AskAgent, prompt: String, session: String?, options: AskOptions, workDirectory: URL,
+                            onText: @escaping @Sendable (String) -> Void) async throws -> AskAnswer {
+        guard let exe = CLILocator.find(agent.command, override: options.executable) else { throw AskError.notInstalled(agent) }
+        try FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
+        let call = agent.invocation(system: AskPrompt.system, prompt: prompt, session: session, model: options.model, effort: options.effort)
+        let stream = Stream(agent)
+        let result: CLIResult
+        do {
+            result = try await CLIRunner.run(executable: exe, arguments: call.arguments, stdin: call.stdin,
+                                             workingDirectory: workDirectory, timeout: options.timeout,
+                                             onStdoutLine: { line in if let text = stream.consume(line) { onText(text) } })
+        } catch TranslationError.cancelled { throw CancellationError() }
+        if result.timedOut { throw AskError.timeout(options.timeout) }
+        let state = stream.state
+        let detail = state.failure ?? (result.exitCode == 0 ? nil : result.stderr)
+        if let detail, state.failure != nil || state.answer.isEmpty {
+            if CLIAccount.looksSignedOut(detail + result.stderr) { throw AskError.signIn(agent) }
+            throw AskError.failed(agent, String(detail.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)))
+        }
+        let text = state.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw AskError.noAnswer(agent) }
+        return AskAnswer(text: text, sessionID: state.sessionID)
+    }
+}

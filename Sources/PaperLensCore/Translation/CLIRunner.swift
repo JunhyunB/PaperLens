@@ -17,15 +17,55 @@ public enum CLIRunner {
         var continuation: CheckedContinuation<Void, Never>?
     }
 
+    /// Pipe I/O blocks for as long as the tool runs, so each pipe gets a thread of its own. Not Swift's small
+    /// cooperative pool, and not GCD either: that stops at 64 threads, and with many papers at once the
+    /// readers used them all up. The text then reached the tool too late, and the Claude CLI gives up when
+    /// nothing arrives within 3 seconds (thousands of failed paragraphs on 2026-12-25).
+    private static func onOwnThread(_ work: @escaping @Sendable () -> Void) {
+        let thread = Thread(block: work)
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
     private static func readToEnd(_ handle: FileHandle) async -> Data {
         await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: handle.readDataToEndOfFile()) }
+            onOwnThread { c.resume(returning: handle.readDataToEndOfFile()) }
         }
     }
 
+    /// Same, but hands every complete output line over as soon as it arrives.
+    private static func readLines(_ handle: FileHandle, onLine: @escaping @Sendable (String) -> Void) async -> Data {
+        await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
+            onOwnThread {
+                var all = Data(), pending = Data()
+                while case let chunk = handle.availableData, !chunk.isEmpty {
+                    all.append(chunk)
+                    pending.append(chunk)
+                    while let end = pending.firstIndex(of: 0x0A) {
+                        onLine(String(decoding: pending[pending.startIndex..<end], as: UTF8.self))
+                        pending = Data(pending[pending.index(after: end)...])
+                    }
+                }
+                if !pending.isEmpty { onLine(String(decoding: pending, as: UTF8.self)) }
+                c.resume(returning: all)
+            }
+        }
+    }
+
+    /// Ends the tool and whatever it started: asks first, and forces it when it is still there after 3 seconds.
+    private static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        // Foundation makes a child the leader of its own process group; if that ever changes, signal only the child.
+        let target = getpgid(pid) == pid ? -pid : pid
+        kill(target, SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if process.isRunning { kill(target, SIGKILL) } }
+    }
+
+    /// `onStdoutLine` is called on a background thread for each line while the tool is still running.
     public static func run(executable: URL, arguments: [String], stdin: String? = nil,
                            environment: [String: String] = [:], workingDirectory: URL? = nil,
-                           timeout: TimeInterval) async throws -> CLIResult {
+                           timeout: TimeInterval, onStdoutLine: (@Sendable (String) -> Void)? = nil) async throws -> CLIResult {
         // A child that exits before reading its stdin would otherwise kill this process with SIGPIPE
         // (no crash report). With the signal ignored the write just fails and the call reports an error.
         signal(SIGPIPE, SIG_IGN)
@@ -61,17 +101,17 @@ public enum CLIRunner {
         let start = Date()
         try process.run()
 
-        // Pipe I/O blocks, so it runs on GCD threads, never on Swift's small cooperative pool: with
-        // several CLI calls at once the blocked readers used to starve the stdin writer, and the Claude
-        // CLI gives up when no stdin arrives within 3 seconds.
         if let stdin {
             let handle = stdinPipe.fileHandleForWriting
-            DispatchQueue.global(qos: .userInitiated).async {
+            onOwnThread {
                 try? handle.write(contentsOf: Data(stdin.utf8))
                 try? handle.close()
             }
         }
-        let outTask = Task { await Self.readToEnd(stdoutPipe.fileHandleForReading) }
+        let outTask = Task {
+            if let onStdoutLine { return await Self.readLines(stdoutPipe.fileHandleForReading, onLine: onStdoutLine) }
+            return await Self.readToEnd(stdoutPipe.fileHandleForReading)
+        }
         let errTask = Task { await Self.readToEnd(stderrPipe.fileHandleForReading) }
 
         let timer = DispatchWorkItem {
@@ -79,12 +119,7 @@ public enum CLIRunner {
             let running = !state.finished
             if running { state.timedOut = true }
             state.lock.unlock()
-            if running {
-                process.terminate()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
-                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                }
-            }
+            if running { Self.stop(process) }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
 
@@ -100,7 +135,7 @@ public enum CLIRunner {
                 }
             }
         } onCancel: {
-            if process.isRunning { process.terminate() }
+            Self.stop(process)
         }
         timer.cancel()
 

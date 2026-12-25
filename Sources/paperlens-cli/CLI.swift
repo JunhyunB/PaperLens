@@ -16,7 +16,7 @@ struct CLI {
             case "sentences": try runSentences(args)
             case "translate": try await runTranslate(args)
             case "health": await runHealth(args)
-            case "models": runModels()
+            case "models": await runModels()
             case "restore-math": try await runRestoreMath(args)
             case "extract-figures": try runExtractFigures(args)
             case "repair-headings": try runRepairHeadings(args)
@@ -30,6 +30,8 @@ struct CLI {
             case "web-import": try await runWebImport(args)
             case "web-shot": try await runWebShot(args)
             case "web-pair": try await runWebPair(args)
+            case "ask": try await runAsk(args)
+            case "search": await runSearch(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -60,7 +62,35 @@ struct CLI {
           layout-debug <dir> [--page N] [-o <png>]                         블록 추출 결과를 PNG로 (역할별 색)
           render-pdf <dir> [--debug]                                       번역 PDF(translated.pdf) + layout-index.json 생성
           pdf-png <file.pdf> --page N [-o <png>] [--scale S]               PDF 한 페이지를 PNG로
+          ask <dir> "질문" ["이어서 질문"...] [--agent claude|codex|antigravity] [--sentence p9-s3] [--model M]
+                                                                           앱의 질문 패널과 같은 경로로 물어보기
+          search <library-root> "검색어"... [--limit N]                    앱의 논문 검색과 같은 결과 (임시 라이브러리로)
         """)
+    }
+
+    /// The library search of the app, with the time each query took.
+    static func runSearch(_ args: [String]) async {
+        let opts = Opts(args)
+        guard let root = opts.positional.first.map({ URL(fileURLWithPath: $0, isDirectory: true) }), opts.positional.count > 1 else { usage(); exit(2) }
+        let folders = LibraryFolders.load(from: root)
+        let papers = LibraryEntry.loadAll(from: root).map { e in
+            let dir = root.appendingPathComponent("papers/\(e.directoryName)", isDirectory: true)
+            return SearchPaper(id: e.id, title: e.title, folder: folders.folder(containing: e.id)?.name,
+                               document: try? PaperDocument.load(from: dir), notes: PaperNotes.load(from: dir))
+        }
+        let search = PaperSearch(), limit = opts.values["limit"].flatMap(Int.init) ?? 6
+        for text in opts.positional.dropFirst() {
+            guard let query = SearchQuery(text) else { print("## \(text): 찾을 것이 없음"); continue }
+            let start = Date()
+            let (content, names) = await search.find(query, in: papers)
+            print("## \(text): 내용 \(content.papers.count)편, 제목 \(names.papers.count)편 (\(Int(Date().timeIntervalSince(start) * 1000))ms)")
+            func show(_ parts: [SearchPart]) -> String { parts.map { $0.marked ? "[\($0.text)]" : $0.text }.joined() }
+            for m in content.papers.prefix(limit) {
+                print("  내용 \(m.title.prefix(60)) | \(m.folder ?? "-") | \(m.hits.count)곳")
+                if let h = m.hits.first { print("       \(h.id) \(h.sentenceIDs): \(show(content.parts(h.text, lead: 24)).prefix(150))") }
+            }
+            for m in names.papers.prefix(limit) { print("  제목 \(show(names.parts(m.title)))" + (m.reason.map { " | " + show(names.parts($0, lead: 24)).prefix(120) } ?? "")) }
+        }
     }
 
     // MARK: Options
@@ -69,7 +99,7 @@ struct CLI {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale", "y", "batch", "width", "height"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale", "y", "batch", "width", "height", "agent", "sentence"]
 
         init(_ args: [String]) {
             var i = 0
@@ -198,7 +228,12 @@ struct CLI {
         if let b = Int(opts.values["batch"] ?? "") { options.maxParagraphsPerBatch = b }
 
         print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
-        let runner = TranslationRunner(document: doc, directory: dir, provider: provider)
+        let queue = CallQueue(limit: 64)
+        let waiting = Task {
+            for await pause in queue.pauses { print(pause.map { "기다림: \($0.until.formatted(date: .abbreviated, time: .standard))까지 (\($0.detail))" } ?? "다시 시작") }
+        }
+        defer { waiting.cancel() }
+        let runner = TranslationRunner(document: doc, directory: dir, provider: provider, queue: queue)
         let started = Date()
         _ = try await runner.run(options: options) { event in
             switch event {
@@ -207,7 +242,7 @@ struct CLI {
             case .batchFinished(let ids, let s): print("배치 완료: \(ids.count)개, \(String(format: "%.1f", s))s")
             case .batchFailed(let ids, let error): print("배치 실패 (\(ids.count)개): \(error)")
             case .paragraphUpdated(let t):
-                if t.status == .failed { print("  \(t.paragraphId): 실패 \(t.error ?? "")") }
+                if t.status == .failed { print("  \(t.paragraphId): 실패 \(t.errorDetail ?? t.error ?? "")") }
                 else if t.alignment == .paragraph { print("  \(t.paragraphId): 문단 단위 degrade") }
             case .log(let s): print("  \(s)")
             case .finished(let p): print("끝: \(p.done)/\(p.total) done, \(p.failed) failed")
@@ -314,23 +349,15 @@ struct CLI {
         print("소요: \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
     }
 
-    static func runModels() {
-        let codex = ModelCatalog.codex()
-        print("codex-cli  (출처: \(codex.sourcePath)\(codex.fetchedAt.map { ", 갱신 \($0)" } ?? ""))")
-        print("  CLI 기본: model=\(codex.defaultModel ?? "-") effort=\(codex.defaultEffort ?? "-")")
-        if let e = codex.error { print("  \(e)") }
-        for m in codex.models where m.group == "codex" {
-            print("  \(m.id)  [\(m.displayName)]  efforts=\(m.efforts.joined(separator: "/"))  default=\(m.defaultEffort ?? "-")")
-            if let d = m.description { print("      \(d)") }
-        }
-        let others = codex.models.filter { $0.group != "codex" }
-        if !others.isEmpty {
-            let groups = Dictionary(grouping: others, by: \.group)
-            for g in groups.keys.sorted() { print("  (\(g)/ \(groups[g]!.count)개: \(groups[g]!.prefix(5).map(\.id).joined(separator: ", ")) ...)") }
-        }
-        print("claude-cli  (내장 목록; CLI에 목록 명령 없음, 임의 id 직접 입력 가능)")
-        for m in ModelCatalog.claude() {
-            print("  \(m.id)" + (m.displayName == m.id ? "" : "  [\(m.displayName)]") + (m.description.map { "  \($0)" } ?? ""))
+    static func runModels() async {
+        for a in CLIAccount.allCases {
+            do {
+                let list = try await ModelCatalog.read(a)
+                print("\(a.toolName) \(list.toolVersion ?? "?")  기본: \(list.defaultModel ?? "-")\(list.defaultEffort.map { " (\($0))" } ?? "")")
+                for m in list.models {
+                    print("  \(m.id)  [\(m.current.map { "지금 \($0)" } ?? m.displayName)]" + (m.efforts.isEmpty ? "" : "  efforts=\(m.efforts.joined(separator: "/"))"))
+                }
+            } catch { print("\(a.toolName): \(error.localizedDescription)") }
         }
     }
 
@@ -346,6 +373,11 @@ struct CLI {
             let h = await p.healthCheck()
             print("\(p.id): installed=\(h.installed) path=\(h.executablePath ?? "-") version=\(h.version ?? "-") auth=\(h.authenticated.map { "\($0)" } ?? "unknown")")
             if let m = h.message, !m.isEmpty { print("  \(m)") }
+        }
+        guard opts.values["provider"] == nil else { return }
+        for a in CLIAccount.allCases {
+            let s = await a.status()
+            print("\(a.displayName) (\(a.command)): installed=\(s.installed) signedIn=\(s.signedIn.map { "\($0)" } ?? "unknown")" + (s.expiresAt.map { " until \($0.formatted(.iso8601))" } ?? ""))
         }
     }
 
@@ -424,6 +456,35 @@ struct CLI {
         print("태그: " + tags.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
         if opts.flags.contains("list") {
             for u in index.units { print("\(u.id) [\(u.tag)\(u.hidden == true ? ",hidden" : "")] \(u.key.prefix(110))") }
+        }
+    }
+
+    /// Same path as the app's question panel: first question with the paper, then follow-ups in that session.
+    static func runAsk(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard opts.positional.count >= 2, let agent = AskAgent(rawValue: opts.values["agent"] ?? "claude") else { usage(); exit(2) }
+        let doc = try PaperDocument.load(from: URL(fileURLWithPath: opts.positional[0]))
+        var anchor: NoteAnchor?
+        if let sid = opts.values["sentence"], let pid = sid.split(separator: "-").first.map(String.init) {
+            let quote = doc.translation.paragraphs[pid]?.sentences.filter { $0.src.contains(sid) }.map(\.ko).joined(separator: " ") ?? ""
+            anchor = NoteAnchor(paper: doc.paper, paragraphID: pid, sentenceIDs: [sid], quote: PaperText.plain(quote, inlineMath: doc.paper.inlineMath))
+        }
+        var conversation = Conversation(anchor: anchor)
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-ask", isDirectory: true)
+        for question in opts.positional.dropFirst() {
+            let started = Date()
+            final class First: @unchecked Sendable { var at: Date?; var updates = 0 }
+            let first = First()
+            let answer = try await AskRunner.ask(agent, conversation: conversation, question: question, document: doc,
+                                                 options: AskOptions(model: opts.values["model"], effort: opts.values["effort"]), workDirectory: work) { _ in
+                if first.at == nil { first.at = Date() }
+                first.updates += 1
+            }
+            conversation.messages += [ChatMessage(role: .user, text: question, agent: agent.rawValue),
+                                      ChatMessage(role: .assistant, text: answer.text, agent: agent.rawValue)]
+            conversation.sessionAgent = agent.rawValue
+            conversation.sessionID = answer.sessionID
+            print("질문: \(question)\n답 (\(agent.displayName), 첫 글자 \(String(format: "%.1f", (first.at ?? Date()).timeIntervalSince(started)))초, 전체 \(String(format: "%.1f", Date().timeIntervalSince(started)))초, 갱신 \(first.updates)번): \(answer.text)\n")
         }
     }
 

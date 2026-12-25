@@ -48,12 +48,12 @@ public struct ClaudeCLIProvider: TranslationProvider {
                                              workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
-        let combined = result.stdout + "\n" + result.stderr
-        if Self.looksLikeAuthProblem(combined) {
-            throw TranslationError.authExpired(Self.firstLine(result.stderr.isEmpty ? result.stdout : result.stderr))
-        }
         guard result.exitCode == 0 else {
-            throw TranslationError.cliFailed(code: result.exitCode, detail: Self.firstLine(result.stderr.isEmpty ? result.stdout : result.stderr))
+            // The error itself is in the JSON result, when there is one.
+            if let answer = ProviderOutputParser.firstJSONObject(in: result.stdout) as? [String: Any], answer["result"] is String {
+                throw Self.failure(answer, exitCode: result.exitCode)
+            }
+            throw CallTrouble.error(Self.firstLine(result.stderr.isEmpty ? result.stdout : result.stderr), exitCode: result.exitCode)
         }
         return try Self.parseObject(stdout: result.stdout)
     }
@@ -64,9 +64,7 @@ public struct ClaudeCLIProvider: TranslationProvider {
         }
         guard let dict = top as? [String: Any] else { return top }
         if let isError = dict["is_error"] as? Bool, isError {
-            let msg = (dict["result"] as? String) ?? "is_error"
-            if looksLikeAuthProblem(msg) { throw TranslationError.authExpired(firstLine(msg)) }
-            throw TranslationError.cliFailed(code: 1, detail: firstLine(msg))
+            throw failure(dict)
         }
         if let structured = dict["structured_output"] as? [String: Any] { return structured }
         if dict["type"] as? String == "result" {
@@ -76,11 +74,9 @@ public struct ClaudeCLIProvider: TranslationProvider {
         return dict
     }
 
-    static func looksLikeAuthProblem(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return lower.contains("not logged in") || lower.contains("please run /login") || lower.contains("invalid api key")
-            || lower.contains("authentication_error") || (lower.contains("oauth token") && lower.contains("expired"))
-            || lower.contains("please log in")
+    static func failure(_ answer: [String: Any], exitCode: Int32 = 1) -> TranslationError {
+        CallTrouble.error(firstLine((answer["result"] as? String) ?? "is_error"),
+                          status: answer["api_error_status"] as? Int, kind: answer["api_error"] as? String, exitCode: exitCode)
     }
 
     static func firstLine(_ s: String) -> String {

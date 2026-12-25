@@ -14,7 +14,7 @@ struct PDFPanel: NSViewRepresentable {
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
-        view.backgroundColor = .windowBackgroundColor
+        view.backgroundColor = PL.sheetNS
         context.coordinator.load(url, into: view)
         return view
     }

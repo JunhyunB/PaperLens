@@ -3,6 +3,67 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2026-12-25
+
+### Implemented Updates
+- 모든 논문에서 찾기(왼쪽 목록 맨 위, ⇧⌘F. `PaperSearch`, `LibrarySearch.swift`). "내용"(번역문·원문·메모·질문, 기본)과 "제목"(제목·저자·arXiv 번호)을 탭으로 고른다. 처음에는 한 목록에 섞었는데 무엇이 왜 나왔는지 알기 어려워 나눴다. 칸을 떠나면 다시 "내용"이 된다. 결과를 누르면 그 문장으로 가서 표시한다. 34편을 준비하는 데 0.13초, 그 뒤로는 한 번에 5ms 정도.
+- 쓰는 중인 한글도 찾는다: 쓴 그대로 나오는 곳이 없으면 마지막 낱말을 자모 순서로 견준다("언런" → "언러닝"). 세 글자 이하 영어는 낱말 첫머리에서만 찾는다("Cho"가 "psychological"에 걸리지 않게).
+- 수정: 다른 논문으로 옮긴 뒤 예전 메모의 이동이 다시 실행되거나, 같은 이동 번호가 되풀이되어 무시되던 문제(`AppStore.nextJump`).
+- 수정: arXiv 논문에서 메모나 검색 결과로 갈 때, 위쪽 그림이 늦게 뜨면서 그 문장이 화면 밖으로 밀리던 문제. 그림이 다 뜰 때까지(길어도 6초, 직접 스크롤하면 바로 그만) 자리를 지킨다(`reader.js`의 `aimAt`).
+- 수정: PDF 대조에서 번역 PDF가 다시 만들어질 때 찾아간 문장의 표시가 사라지던 문제.
+- 시험용: `PAPERLENS_UI_SEARCH=1`(+ `PAPERLENS_UI_PROBE`, 누를 곳은 `PAPERLENS_UI_CLICKS="x,y;x,y"`), `paperlens-cli search <라이브러리> "낱말"`.
+- 모델 목록을 코드에서 없애고 설치된 CLI에 직접 묻는다(`ModelCatalog.read`). 예전에는 Claude 목록이 코드에 적혀 있어 새 모델(Fable 5.2, Opus 5.6)이 나와도 보이지 않았고, Codex는 저장된 파일만 읽었고, Antigravity는 빈칸에 직접 적어야 했다. 묻는 방법: Claude `initialize` 제어 요청, `codex debug models`, `agy models`. 셋 다 모델을 부르지 않는다.
+- 묻는 때(`ModelLists.swift`): 앱을 켤 때, 설정을 열 때, 앱 안에서 로그인한 뒤, 앱으로 돌아왔는데 CLI 파일이 바뀌었거나 30분이 지났을 때. 마지막 답은 설정에 보관해 CLI가 답하지 못해도 메뉴가 비지 않는다.
+- 메뉴는 "항상 최신"(`opus · 지금 Opus 5.5`)과 "버전 고정"으로 나뉜다. 목록에 없는 이름을 쓰고 있으면 "직접 입력"으로 남고 그대로 요청한다. 설정에는 어느 CLI 버전이 준 목록인지 나온다. 질문용 모델 세 칸도 같은 메뉴다.
+- 고른 모델에 없는 reasoning 단계는 보내지 않고 그 모델의 기본 단계를 쓴다(`ModelList.effort`).
+- 번역 호출을 앱 전체에서 한 줄로 세운다(`CallQueue`): 모두 합쳐 9개까지, 먼저 시작한 논문부터, 문단 하나 다시 시도는 맨 앞. 예전에는 논문마다 따로 불러 26편을 넣으면 78개가 한꺼번에 돌았다.
+- 사용 한도를 다 쓰면 CLI가 알려 준 시각(+1분)까지, 시각을 모르면 15분마다 확인하며 기다린다. 서버 혼잡이나 연결 문제는 30초에서 10분까지 늘려 가며 일곱 번 기다린다. 기다린 뒤에는 하나만 먼저 불러 보고 되면 나머지를 부른다. 거절된 호출은 다시 줄을 서므로 문단이 실패로 남지 않는다. 위 막대에 이어지는 시각과 "지금 시도"가 나오고, 엔진이나 모델을 바꾸면 바로 다시 부른다.
+- 실패 이유를 문단에 저장한다(`TranslatedParagraph.errorDetail`). 번역 뷰의 "실패" 옆과 위 막대의 "실패 이유"에 나온다. 모든 실패와 기다림은 라이브러리 폴더의 `failures.log`에 남는다(512KB를 넘으면 오래된 절반을 지운다).
+- 알 수 없는 이유로 실패하면 한 번 더 해 보고, 묶음 5개가 연달아 실패하면 그 논문을 멈춘다. 나머지는 번역 전으로 남고, 다음에는 손대지 않은 문단부터 한다.
+- 수정: 호출이 많을 때 원문이 CLI에 늦게 들어가 대량 실패하던 문제. 파이프를 읽는 일이 GCD 스레드 64개를 다 차지해, 3초 안에 글이 오지 않으면 포기하는 Claude CLI가 바로 실패했다. 이제 파이프마다 전용 스레드를 쓴다. 같은 조건(26편, 논문당 3호출)의 재현에서 예전 방식은 5,200문단 중 540개가 실패했고 지금은 0개다.
+- 수정: Codex의 로그인 없음 판별이 논문 글에 속을 수 있던 문제(stderr 전체 대신 마지막 `ERROR:` 줄만 본다). 번역 중인 논문을 삭제할 때 앱이 죽을 수 있던 강제 언래핑.
+- 수정: 첫 글자만 큰 대문자 제목(ICLR 양식)의 PDF에서 제목 글자가 빠지던 문제("G RAPH"의 17pt와 14pt 중 한 크기만 모아 "RAPH EPRESENTATIONS IN PACE"가 됨). 두 크기가 섞인 줄을 찾아 합치고 작은 대문자를 소문자로 되돌린다(`PDFImporter.smallCapsTitle`). 레이아웃 모드에서는 이제 제목 블록이 제목이 되어 두 번 번역되지 않는다. Mac에 있는 PDF 525개로 전후를 비교해 이 양식 8개만 바뀌었고, 따로 받은 ICLR 논문 10편 중 9편이 정확했다(ReAct는 PDF 글자에 빈칸이 있어 "ReAc t").
+- 시험용: `PAPERLENS_UI_WAITS=<가짜 claude>`(+ `PAPERLENS_UI_PROBE`)는 줄 서기, 한도, 혼잡, 연속 실패를 차례로 만들며 그림과 `waits.txt`를 남긴다.
+- 시험용: `PAPERLENS_UI_MODELS=<claude 경로|real>`(+ `PAPERLENS_UI_PROBE`)은 메뉴 내용을 `models.txt`에 적고 설정 화면 그림을 남긴다. 옆에 `<경로>.next`가 있으면 앱을 켜 둔 채 CLI가 업데이트된 상황을 만든다.
+
+### Open Notes
+- 검색은 번역 단위가 되는 글만 본다. arXiv 논문의 표 안, 참고문헌, 코드, 그림 글자는 찾지 않는다.
+- 웹 글은 번역한 뒤 사이트가 문장을 고치면 그 문단만 영어로 나온다(위 막대는 그대로 "번역 완료"). 11월 30일에 번역한 "Returning to the Neuron Basis..., Part 2"가 그렇다. "웹 페이지 다시 읽기"(⇧⌘R)를 하면 바뀐 문단만 다시 번역한다. 앱이 스스로 알려 주지는 않는다.
+- 한도와 혼잡 문구는 실제 CLI(Claude 2.1.353, Codex 0.179.0)를 이 Mac 안의 가짜 서버에 붙여 받은 것이다. 진짜 한도에 걸려 기다렸다 이어지는 것은 아직 겪어 보지 않았다.
+- 12월 25일 01:49-01:52의 대량 실패는 이유가 저장되지 않아 위의 스레드 문제였다고 단정할 수는 없다(짧은 시간에 몰린 점, 재현 결과와 맞음).
+- 기다리는 중에 앱을 끄면 이어지지 않는다. 다시 켜서 "이어서 번역"을 누른다.
+- 목록은 설치된 CLI가 아는 만큼만 나온다. Opus 5.6과 Sonnet 5.6은 Claude CLI 2.1.354부터 나온다(2.1.353과 2.1.358의 답을 비교해 확인).
+
+## 2026-12-24
+
+### Implemented Updates
+- 사이드바 폴더(`SidebarOutline.swift`, `LibraryFolders`): 한 단계 폴더, 접기·펴기, 끌어서 순서 바꾸기와 폴더로 옮기기, 오른쪽 클릭 메뉴(폴더로 옮기기, 이름 바꾸기, 폴더만 없애기). 논문 제목은 세 줄까지, 아래에 "메모 N · 질문 N".
+- 메모와 질문 패널(`NotesPanel.swift`, `NotesController.swift`, `PaperNotes`): 본문에서 문장을 끌어 고르면 "메모 / 질문" 막대가 뜬다. 메모 문장은 노랑, 질문 문장은 파랑으로 남고, 누르면 패널이 그 항목을 연다. 패널의 메모를 누르면 본문이 그 문장으로 간다. 답은 "메모로 저장"할 수 있다. 세 화면 모두 지원: 번역 뷰(`reader.js`), 웹 페이지(`webpage.js`), PDF 대조(`LayoutPDFView`).
+- 질문 에이전트(`AskAgent`): Claude, Codex, Antigravity(`agy`) CLI. 설정 > "질문"에서 에이전트와 모델, 패널 입력 칸에서도 바꿀 수 있다. 대화는 논문 폴더의 `notes.json`에 남는다.
+- 웹 페이지 스타일을 `<style>` 대신 constructed stylesheet(`adoptedStyleSheets`)로 넣는다. CSP가 엄격한 사이트(goodfire.com 등)는 끼워 넣은 `<style>`을 버려서 표시 색과 선택 메뉴 모양이 적용되지 않았다. 같은 이유로 문장 hover 강조도 그 사이트들에서는 안 보였을 것이다.
+- 웹 페이지를 다시 읽으면 메모·질문 위치를 원문 글로 다시 찾는다(`reanchor`). 찾기 막대는 본문 영역 안으로 옮겼다. 대조·PDF 대조에서 창이 1500pt보다 좁으면 패널을 열 때 사이드바를 접고 닫으면 되돌린다.
+- 메모 카드 어디를 눌러도 그 문장이 번역과 원문 양쪽에서 강조된다(다른 곳을 누를 때까지 유지). 대조는 세 화면 모두 1:1 폭, 읽기 화면의 나란히 보기는 760px부터.
+- 터미널 명령 `paperlens`(`Sources/paperlens-command`, 앱 안 `Contents/Helpers/paperlens`): `add <arXiv·링크·PDF>... [--folder|--new-folder]`, `list`. 명령은 `<라이브러리>/requests`에 요청 파일을 두고(`RequestBox`), 켜져 있는 앱이 받아(`CommandInbox`) 화면을 바꾸지 않고 추가한 뒤 결과 파일로 답한다. 앱이 꺼져 있으면 `--background`로 뒤에서 켠다. `scripts/install_command.sh`가 `~/.local/bin/paperlens`와 에이전트 스킬(`agent/paperlens`)을 연결한다.
+- 가져오기: "브라우저 확인 중" 화면(OpenReview, Cloudflare)과 HTTP 404·410 페이지는 논문으로 추가하지 않고 실패로 알린다. 가져오기에 실패했던 논문을 다시 추가하면 다시 시도한다(예전에는 "이미 있습니다").
+- 수정: 앱을 다시 켜면 폴더 구성이 사라지던 문제. 시작할 때 논문 목록을 먼저 읽으면서 빈 폴더 구성을 `folders.json`에 덮어썼다(`foldersLoaded`).
+- 화면 새로 그리기 "종이와 탭"(`Theme.swift`, `WindowChrome.swift`, `ContentView.swift`): 회색 바탕 위에 문서가 흰 종이로 놓이고, 보기 모드(번역 / 대조 / PDF 대조 또는 원문)는 종이에 붙은 탭에 있다. 시스템 도구 막대와 `NavigationSplitView`, `.inspector`는 쓰지 않는다(`.hiddenTitleBar`, 창 버튼 위치는 `WindowSetup`이 맞춘다). 색은 `Theme.swift`의 `PL`에 있고 `reader.css`의 `--pl-*`와 짝을 이룬다. 참고한 모양은 obsidianui.dev, 고른 초안은 `build/ui-drafts/1-paper-tab-*`.
+- 위 막대: 진행 상태와 "번역 시작 / 이어서 번역 / 번역 취소", 엔진, 글자 크기와 화면 색(`ViewMenu`), 원본 PDF, 내보내기, 패널. 목록 접기 단추와 ⌃⌘S를 새로 넣었다. 목록을 접으면 막대에 논문 제목과 추가 단추가 나온다. 양쪽 칸의 폭은 끌어서 바꾸고 기억한다.
+- 화면 색 설정(시스템 / 라이트 / 다크)은 이제 읽기 화면만이 아니라 앱 전체에 적용된다(`AppStore.applyTheme`, `NSApp.appearance`). 연 메모는 카드에 노란 테두리가 남는다(`PanelModel.activeMemoID`). 읽기 화면 제목 위에 "폴더 / 종류"가 나온다(`setCrumb`).
+- 제목 막대가 본문보다 3pt 왼쪽에서 시작하던 단차는 막대를 직접 그리면서 없어졌다.
+- 앱 안 로그인(`Accounts.swift`, `CLIAccount`): Claude(`claude auth login`), GPT(`codex login`), Gemini(`agy login`) 단추. 설정 > "계정", 처음 설정 창, 엔진 메뉴와 앱 메뉴의 "계정 로그인..."에 있다. 로그인은 CLI가 브라우저에서 직접 하고 앱은 끝나기를 기다렸다가 상태만 묻는다(비밀번호·토큰을 다루지 않는다). 기다리는 동안 "다시 열기 / 취소", 제한 시간 10분. Claude는 만료 시각을 보여 주고 3일 전부터 주황색으로 표시한다.
+- 로그인이 없어서 번역이 멈추면 위 막대에 "Claude 로그인이 필요합니다"와 "로그인" 단추가 나온다. 이때 남은 문단을 실패로 적지 않고 번역 전으로 둔다(`TranslationRunner`가 `authExpired`에서 멈춤). 질문 패널의 실패한 답에도 같은 단추가 나오고 질문은 입력 칸에 되돌린다.
+- `codex login`은 시작하는 순간 기존 로그인 파일을 지운다(격리 환경에서 확인). 그래서 살아 있는 GPT·Gemini 로그인을 다시 하려 하면 먼저 묻는다. Claude는 도중에 취소해도 기존 로그인이 남는다.
+- 수정: 로그인 없음 판별을 실패한 호출의 문구에만 적용한다. 예전에는 번역문에 "not logged in" 같은 말이 있으면 로그인 오류로 잘못 볼 수 있었다. Antigravity의 로그아웃 문구("authentication failed or timed out")도 알아본다. 취소한 CLI가 신호를 무시하면 3초 뒤 강제로 끝낸다(하위 프로세스 포함).
+- 시험용: `PAPERLENS_UI_PROBE=<폴더>`(+ `PAPERLENS_ROOT`)로 앱이 스스로 메모·질문을 만들고 창과 본문 그림을 저장한 뒤 끝난다. `PAPERLENS_UI_PICK`, `PAPERLENS_UI_ASK`, `PAPERLENS_UI_WEBSELECT`, `PAPERLENS_UI_LAYOUT`, `PAPERLENS_UI_WIDTH`, `PAPERLENS_UI_MODE`, `PAPERLENS_UI_DIAG`, `PAPERLENS_UI_FRAMES`. `PAPERLENS_UI_TOUR=1`은 주요 화면을 라이트·다크로 돌며 실제 창 그림을 저장하고 막대·폴더·폭 조절을 마우스 이벤트로 눌러 본다(`PAPERLENS_UI_STEPS`, `PAPERLENS_UI_THEME`). `PAPERLENS_UI_ACCOUNTS=<가짜 CLI 폴더>`는 로그인 흐름을 가짜 CLI로 돌며 그림과 `accounts.txt`를 남긴다. `APP_OUT=<경로>.app scripts/build_app.sh`는 쓰고 있는 앱을 건드리지 않고 다른 곳에 만든다.
+
+### Open Notes
+- 앱 단추로 실제 계정에 로그인하는 것은 확인하지 않았다(가짜 CLI로 흐름을, 격리 환경에서 실제 CLI의 로그인 시작·취소를 확인). `agy login`을 도중에 그만두면 기존 로그인이 남는지는 모른다.
+- 새 화면에서 전체 화면 모드는 확인하지 않았다(창 버튼이 숨으면 막대 간격을 줄이게 해 두었다).
+- 사이드바 끌어 옮기기는 사람 손으로 확인하지 않았다(폴더 모델은 테스트로 확인).
+- 앱에서 실제 질문을 보낸 것은 Claude뿐이다. Codex와 Antigravity는 CLI 명령(`paperlens-cli ask`)으로만 확인했다.
+- `paperlens`로는 이미 있는 논문을 옮기거나 지울 수 없다. `.pdf`로 끝나지 않는 PDF 링크는 실패로 알린다(내려받아 파일로 추가).
+- 다음 범위로 미룬 것: 폴더 전체에 묻기, 자동 분류, 메모를 vault 노트로 내보내기.
+
 ## 2026-12-06
 
 ### Implemented Updates

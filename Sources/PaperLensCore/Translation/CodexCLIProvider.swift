@@ -58,12 +58,13 @@ public struct CodexCLIProvider: TranslationProvider {
 
         let prompt = instructions + "\n\n" + input
         let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: prompt, workingDirectory: work, timeout: timeout)
-        if result.timedOut { throw TranslationError.timeout(timeout) }
-
-        let combined = result.stdout + "\n" + result.stderr
-        if Self.looksLikeAuthProblem(combined) {
-            throw TranslationError.authExpired(String(combined.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)))
+        let reason = Self.reason(stderr: result.stderr)
+        if result.timedOut {
+            // Without a connection Codex keeps trying and never ends by itself.
+            if let reason, reason.lowercased().contains("reconnecting") { throw TranslationError.busy(reason) }
+            throw TranslationError.timeout(timeout)
         }
+
         if let data = try? Data(contentsOf: outURL), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return obj
         }
@@ -71,14 +72,14 @@ public struct CodexCLIProvider: TranslationProvider {
             return obj
         }
         guard result.exitCode == 0 else {
-            throw TranslationError.cliFailed(code: result.exitCode, detail: String((result.stderr.isEmpty ? result.stdout : result.stderr).suffix(300)))
+            throw CallTrouble.error(reason ?? CLIAccount.reason(stdout: result.stdout, stderr: result.stderr), exitCode: result.exitCode)
         }
         throw TranslationError.invalidOutput(String(result.stdout.suffix(300)))
     }
 
-    static func looksLikeAuthProblem(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return lower.contains("not logged in") || lower.contains("codex login") || lower.contains("401 unauthorized")
-            || (lower.contains("authentication") && lower.contains("fail"))
+    /// Codex prints the whole prompt, paper text included, before its last "ERROR: ..." lines.
+    static func reason(stderr: String) -> String? {
+        stderr.split(whereSeparator: \.isNewline).last { $0.hasPrefix("ERROR:") }
+            .map { String($0.dropFirst(6).trimmingCharacters(in: .whitespaces).prefix(300)) }
     }
 }

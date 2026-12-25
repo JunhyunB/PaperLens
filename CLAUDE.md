@@ -29,13 +29,25 @@ Sources/PaperLensCore/   라이브러리 (UI 없음)
                 TranslatedPDFRenderer (translated.pdf + 문장 좌표 색인), LaTeXPlainText (⟦m⟧ → 유니코드 수식 텍스트)
   Text/         SentenceSplitter (NLTokenizer + 약어 보정), TextNormalizer, MathPlaceholder (⟦m12⟧)
   Translation/  TranslationProvider, ClaudeCLIProvider, CodexCLIProvider, CLIRunner/CLILocator,
-                TranslationPrompt (version!), AlignmentValidator, Batcher, TranslationRunner (actor, 재개 가능)
+                TranslationPrompt (version!), AlignmentValidator, Batcher, TranslationRunner (actor, 재개 가능),
+                ModelCatalog (설치된 CLI에 모델 목록을 물어봄)
+  Library/      LibraryEntry (library.json, 앱만 쓴다), LibraryFolders (folders.json: 사이드바의 폴더와 논문 순서, 한 단계),
+                RequestBox (requests/: `paperlens` 명령과 앱이 주고받는 요청·결과 파일),
+                PaperSearch (모든 논문에서 찾기: 내용과 제목을 따로 답한다. 글을 소문자 바이트로 펴 두고 memmem으로 찾는다)
+  Notes/        PaperNotes (논문 폴더의 notes.json: 메모, 질문 대화, 문장 위치 NoteAnchor, 다시 읽은 뒤 reanchor, 표시 Mark)
+  Accounts/     CLIAccount (Claude·GPT·Gemini 로그인: 각 CLI의 login 명령 실행과 상태 확인, 로그인 없음 판별 looksSignedOut)
+  Ask/          AskAgent (claude / codex / agy CLI 호출과 출력 해석), AskRunner, AskPrompt
   Vault/        VaultExporter (11_Translations/<slug>/, 번역.md, inbox 노트), MarkdownRenderer
   Util/         Hashing, ReaderBundle (reader 설치·preview.html)
   Reader/       reader.html / reader.css / reader.js / katex/   <- 리소스. Swift 파일을 두면 안 됨
 Sources/paperlens-cli/   검증용 CLI
-Sources/PaperLens/       SwiftUI 앱: AppStore(상태·흐름), ReaderController(WKWebView 브리지), ContentView, LibrarySidebar,
-                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView, AppSettings
+Sources/paperlens-command/  사용자·에이전트용 터미널 명령 `paperlens` (add, list). 앱 안 Contents/Helpers/paperlens로 들어간다
+agent/paperlens/SKILL.md 에이전트가 읽는 `paperlens` 사용법 (scripts/install_command.sh가 ~/.claude, ~/.codex에 연결)
+Sources/PaperLens/       SwiftUI 앱: AppStore(상태·흐름), ReaderController(WKWebView 브리지), ContentView (창 배치·위 막대), LibrarySidebar,
+                         Theme (색 `PL`·버튼·탭·카드. 색을 바꾸면 reader.css의 --pl-*도 같이), WindowChrome (종이와 탭 도형, 창 버튼 위치, 폭 조절),
+                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView, AppSettings,
+                         SidebarOutline (폴더 접기·끌어 옮기기, NSOutlineView), LibrarySearch (왼쪽 위 검색 칸과 결과 목록), NotesController (메모·질문 흐름, AppStore 확장),
+                         NotesPanel (오른쪽 패널), ModelLists (모델 목록 갱신 시점·보관, 모델 고르는 메뉴), Waiting (한도·혼잡으로 기다리는 표시, "실패 이유"), CommandInbox (`paperlens` 명령의 요청 처리), DebugHooks (PAPERLENS_UI_PROBE: 사람 없이 화면 확인)
 Tests/PaperLensCoreTests/  Fixtures/ 에 arXiv·ar5iv HTML 샘플
 fixtures/                reader 미리보기용 샘플 데이터 (preview.html)
 macos/                   Info.plist, 아이콘
@@ -52,6 +64,12 @@ macos/                   Info.plist, 아이콘
 - `translation.json` 하나가 정본. reader.js와 Swift가 같은 JSON을 읽는다. 필드를 추가할 때는 옵션으로, 둘 다 고친다.
 - Claude CLI는 `--bare`를 쓰지 않는다 (keychain 인증을 건너뛰어 실패). 대신 `--system-prompt` + `--tools ""` + 빈 작업 디렉토리.
 - 앱은 App Sandbox 없음 (CLI 자식 프로세스 + `~/.claude`, `~/.codex` 인증 필요). App Store 배포 없음.
+- 번역 호출은 전부 `CallQueue` 하나를 거친다(앱의 `AppStore.calls`, 모두 합쳐 `callLimit`개). 실패의 뜻은 `CallTrouble.error`가 정한다: 한도(`limitReached`)와 혼잡·연결 문제(`busy`)는 줄 전체가 기다렸다가 같은 호출을 다시 하므로 문단이 실패로 남지 않는다. 다른 이유는 한 번 더 해 보고 `errorDetail`에 적으며, 묶음 5개가 연달아 실패하면 그 논문을 멈추고 나머지는 번역 전으로 둔다.
+- `CallTrouble`에는 CLI의 오류 문구만 넘긴다. Codex는 실패할 때 프롬프트(논문 글)까지 stderr에 찍으므로 마지막 `ERROR:` 줄만 읽는다.
+- 막히는 파이프 입출력은 전용 스레드(`CLIRunner.onOwnThread`)에서 한다. GCD 스레드는 64개까지라 호출이 많으면 원문이 늦게 들어가고, Claude CLI는 3초 안에 글이 오지 않으면 바로 실패한다.
+- 모델 이름과 reasoning 단계를 코드에 목록으로 적지 않는다. `ModelCatalog.read`가 CLI에 묻는다: Claude는 `initialize` 제어 요청(stream-json, 메시지를 보내지 않아 사용량 없음), Codex는 `codex debug models`(안 되면 `models_cache.json`), Antigravity는 `agy models`. 목록에 없는 이름도 고르면 그대로 보낸다.
+- 검색 칸은 SwiftUI `TextField`가 아니라 `LiveField`(NSTextField)다. SwiftUI와 `controlTextDidChange`는 조합 중인 한글을 알려 주지 않으므로 편집기의 `NSTextStorage` 알림을 듣는다. `textDidEndEditing`은 커서가 남아 있어도 온다(빈 칸의 안내 문구를 바꿀 때, `selectText`를 부를 때). 그래서 `currentEditor()`가 없을 때만 끝난 것으로 본다.
+- 본문으로 가는 번호(`webJump`, `layoutJump`, `pdfJump`)는 `AppStore.nextJump()`에서만 받는다. 되풀이되면 화면이 새 이동을 무시한다. 논문을 바꾸면 셋 다 비운다.
 - GUI 앱은 셸 PATH를 못 받는다. CLI 경로는 `CLILocator`로 탐지한다.
 
 ## 작업 규칙
@@ -63,5 +81,6 @@ macos/                   Info.plist, 아이콘
 - 웹 나란히 대조: 원문 쪽 페이지에도 같은 스크립트로 "원문 문장"을 채워 넣는다(`sourcesJSON`). 두 페이지는 `data-pl-id`(문단 id)와 `sids`(원문 문장 번호)로 문장을 맞추고, 스크립트가 `webkit.messageHandlers.paperlens`로 보낸 메시지를 `WebPaneLink`가 반대쪽 `receive()`로 넘긴다. 점검은 `web-pair <dir>`, 앱 안 경로는 `PAPERLENS_ROOT` + `PAPERLENS_MODE=compare` + `PAPERLENS_PROBE=1`로 띄워 stderr의 probe 줄을 본다. 앱을 시험할 때는 반드시 `PAPERLENS_ROOT`로 임시 라이브러리를 쓴다. 설정을 바꾸는 시험은 `PAPERLENS_DEFAULTS_SUITE=<이름>`으로 실제 설정과 분리한다. 처음 설정 창은 `PAPERLENS_SETUP_PROBE=vault|none`으로 띄운 뒤 자동으로 "시작"을 누르고 stderr의 PLSETUP 줄로 확인한다.
 - 웹 페이지 모드를 고치면 `web-import <url> --list`로 단위 목록을, `web-shot <dir> --check --y Y1,Y2`로 번역을 입힌 화면(PNG)·원문 복원(DOM 비교)·hover를 확인한다. 페이지가 스스로 바꾸는 영역(애니메이션 캔버스 등)은 비교에서 다르게 나오는 것이 정상이다.
 - 레이아웃 추출을 바꾸면 `layout-debug <dir> --page N -o page.png`로 블록 상자(역할별 색)를, `render-pdf --debug` + `pdf-png`로 번역 PDF 페이지를 눈으로 확인한다. 추출 규칙은 2단 ACL 리뷰 원고(여백 줄번호)·ICML 2단·NeurIPS 1단에서 확인했다.
+- 검색을 고치면 `paperlens-cli search <라이브러리> "낱말"`로 결과와 시간을 보고, `PAPERLENS_UI_SEARCH=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, 라이브러리 사본은 `PAPERLENS_ROOT`, 설정은 `PAPERLENS_DEFAULTS_SUITE`)로 앱을 띄워 `search.txt`와 그림을 본다. 한글 조합, 화살표, 탭, 문장 위치를 차례로 해 본다.
 - 사용자 vault는 테스트에 쓰지 않는다. `export-vault`는 임시 vault 디렉토리에 먼저.
 - 의미 있는 변경은 `PROJECT_UPDATES.md` 맨 위에 날짜별로 기록.

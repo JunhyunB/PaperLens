@@ -88,6 +88,11 @@ public enum WebPageScript {
     public static func setTranslations(_ json: String) -> String { "window.__paperlens ? window.__paperlens.setTranslations(\(json)) : -1" }
     public static func setMode(_ mode: String) -> String { "window.__paperlens && window.__paperlens.setMode('\(mode)')" }
     public static func setLinked(_ linked: Bool) -> String { "window.__paperlens && window.__paperlens.setOptions({linked: \(linked)})" }
+    public static func setMarks(_ json: String) -> String { "window.__paperlens && window.__paperlens.setMarks(\(json))" }
+    public static func scrollToMark(paragraphID: String, indexes: [Int]) -> String {
+        let id = (try? JSONSerialization.data(withJSONObject: [paragraphID])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\"]"
+        return "window.__paperlens && window.__paperlens.scrollToMark(\(id)[0], [\(indexes.map(String.init).joined(separator: ","))])"
+    }
     /// Hands a message from the other pane (hover / leave / click / scroll) to this page.
     public static func receive(_ messageJSON: String) -> String { "window.__paperlens && window.__paperlens.receive(\(messageJSON))" }
 }
@@ -96,13 +101,15 @@ public enum WebPageError: LocalizedError {
     case loadFailed(String)
     case timeout
     case noText
+    case blocked
     case script(String)
 
     public var errorDescription: String? {
         switch self {
         case .loadFailed(let m): return "페이지를 열 수 없습니다: \(m)"
         case .timeout: return "페이지 로딩이 제한 시간 안에 끝나지 않았습니다."
-        case .noText: return "번역할 본문을 찾지 못했습니다."
+        case .noText: return "번역할 본문을 찾지 못했습니다. PDF로 열리는 링크라면 PDF를 내려받아 파일로 추가하세요."
+        case .blocked: return "사이트가 자동 접근을 막아 확인 화면만 열렸습니다. 브라우저에서 PDF를 내려받아 파일로 추가하세요."
         case .script(let m): return "페이지 스크립트 오류: \(m)"
         }
     }
@@ -141,6 +148,16 @@ public final class WebPageSession: NSObject, WKNavigationDelegate {
         guard let c = continuation else { return }
         continuation = nil
         c.resume(with: result)
+    }
+
+    /// A page that does not exist is not a paper. (403 and 503 are let through: some sites answer with them
+    /// first and show the content after a check.)
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if navigationResponse.isForMainFrame, let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status == 404 || status == 410 {
+            finish(.failure(WebPageError.loadFailed("없는 페이지입니다 (HTTP \(status))")))
+            return .cancel
+        }
+        return .allow
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(.success(())) }
@@ -205,9 +222,16 @@ public enum WebPageImporter {
         var units: [Unit]
     }
 
+    /// The "checking your browser" page some sites (OpenReview, Cloudflare) answer with instead of the content.
+    static func isBotCheck(title: String, unitCount: Int) -> Bool {
+        let signs = ["verifying your browser", "checking your browser", "just a moment", "attention required", "verify you are human", "are you a robot", "access denied"]
+        return unitCount <= 25 && signs.contains { title.lowercased().contains($0) }
+    }
+
     public static func build(extractJSON: String, url: URL, directory: URL) throws -> (PaperDocument, WebPageIndex) {
         let extract = try JSONDecoder().decode(Extract.self, from: Data(extractJSON.utf8))
         guard !extract.units.isEmpty else { throw WebPageError.noText }
+        if isBotCheck(title: extract.title, unitCount: extract.units.count) { throw WebPageError.blocked }
         let splitter = SentenceSplitter()
         var paragraphs: [Paragraph] = []
         var units: [WebPageIndex.Unit] = []

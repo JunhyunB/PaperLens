@@ -143,6 +143,8 @@ public struct RestorationOptions: Sendable {
     public var maxCharactersPerBatch = 6000
     public var limit: Int? = nil
     public var includeRestored = false
+    /// See `TranslationOptions.place`.
+    public var place = 1
     public init() {}
 }
 
@@ -157,12 +159,15 @@ public enum RestorationEvent: Sendable {
 /// Runs math restoration over candidate paragraphs, saving after every batch.
 public actor MathRestorationRunner {
     private let providerFactory: @Sendable () -> any TranslationProvider
+    private let queue: CallQueue
     private let directory: URL
     private var document: PaperDocument
 
-    public init(document: PaperDocument, directory: URL, providerFactory: @escaping @Sendable () -> any TranslationProvider) {
+    public init(document: PaperDocument, directory: URL, queue: CallQueue = CallQueue(limit: 64),
+                providerFactory: @escaping @Sendable () -> any TranslationProvider) {
         self.document = document
         self.directory = directory
+        self.queue = queue
         self.providerFactory = providerFactory
     }
 
@@ -178,6 +183,8 @@ public actor MathRestorationRunner {
         }
         let title = document.paper.title.text
         let providerFactory = self.providerFactory
+        let queue = self.queue
+        let place = options.place
         var appliedCount = 0
 
         try await withThrowingTaskGroup(of: [String: String]?.self) { group in
@@ -189,25 +196,29 @@ public actor MathRestorationRunner {
                 group.addTask {
                     try Task.checkCancellation()
                     let ids = batch.map(\.id)
-                    onEvent(.batchStarted(ids: ids))
                     let started = Date()
-                    let provider = providerFactory()
                     let input = Self.inputJSON(batch)
                     do {
-                        let object = try await provider.completeJSON(instructions: MathRestorer.instructions(paperTitle: title),
-                                                                     input: "INPUT\n" + input,
-                                                                     schema: MathRestorer.outputSchemaJSON)
-                        guard let dict = object as? [String: Any], let list = dict["paragraphs"] as? [[String: Any]] else {
+                        let answer: [String: String]? = try await queue.run(place: place) {
+                            onEvent(.batchStarted(ids: ids))
+                            let object = try await providerFactory().completeJSON(instructions: MathRestorer.instructions(paperTitle: title),
+                                                                                  input: "INPUT\n" + input,
+                                                                                  schema: MathRestorer.outputSchemaJSON)
+                            guard let dict = object as? [String: Any], let list = dict["paragraphs"] as? [[String: Any]] else { return nil }
+                            var out: [String: String] = [:]
+                            for item in list {
+                                if let id = item["id"] as? String, let text = item["text"] as? String { out[id] = text }
+                            }
+                            return out
+                        }
+                        guard var out = answer else {
                             onEvent(.batchFailed(ids: ids, error: "출력에 paragraphs 없음"))
                             return nil
-                        }
-                        var out: [String: String] = [:]
-                        for item in list {
-                            if let id = item["id"] as? String, let text = item["text"] as? String { out[id] = text }
                         }
                         out["__seconds"] = String(Date().timeIntervalSince(started))
                         return out
                     } catch {
+                        if TranslationRunner.endsTheRun(error) { throw error }
                         onEvent(.batchFailed(ids: ids, error: error.localizedDescription))
                         return nil
                     }

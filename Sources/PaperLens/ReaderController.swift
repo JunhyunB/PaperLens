@@ -10,6 +10,10 @@ protocol ReaderControllerDelegate: AnyObject {
     func readerDidRequestRetry(_ paragraphID: String)
     func readerTopParagraphChanged(_ paragraphID: String)
     func readerDidOpenImage(_ url: URL)
+    /// The reader chose "메모" or "질문" for a selection.
+    func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String)
+    /// A click on a highlighted sentence; `marks` are "memo:<id>" / "ask:<id>".
+    func readerDidClickMarks(_ marks: [String])
 }
 
 /// Owns the WKWebView that hosts reader.html and talks to window.PaperLens.
@@ -19,6 +23,7 @@ final class ReaderController: NSObject, ObservableObject {
     weak var delegate: ReaderControllerDelegate?
     private var pageLoaded = false
     private var pendingLoad: String?
+    private var marksJSON = "[]"
     private let handler = MessageProxy()
 
     override init() {
@@ -43,13 +48,14 @@ final class ReaderController: NSObject, ObservableObject {
 
     // MARK: JS API
 
-    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String) {
+    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String, crumb: [String] = [], marks: String = "[]") {
+        marksJSON = marks
         guard let data = try? JSONCoding.encoder.encode(document) else { return }
         let json = String(decoding: data, as: UTF8.self)
         var base = basePath.absoluteString
         if !base.hasSuffix("/") { base += "/" }
-        let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)) }"
-        let js = "window.PaperLens.load(\(json), \(options));"
+        let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)), crumb: \(jsArray(crumb)) }"
+        let js = "window.PaperLens.load(\(json), \(options)); window.PaperLens.setMarks(\(marksJSON));"
         if pageLoaded { run(js) } else { pendingLoad = js }
     }
 
@@ -63,6 +69,11 @@ final class ReaderController: NSObject, ObservableObject {
     func setMode(_ mode: String) { run("window.PaperLens.setMode(\(jsString(mode)));") }
     func setFontSize(_ px: Int) { run("window.PaperLens.setFontSize(\(px));") }
     func setTheme(_ theme: String) { run("window.PaperLens.setTheme(\(jsString(theme)));") }
+    func setMarks(_ json: String) { marksJSON = json; run("window.PaperLens.setMarks(\(json));") }
+    func setCrumb(_ parts: [String]) { run("window.PaperLens.setCrumb(\(jsArray(parts)));") }
+    func scrollToSentence(_ paragraphID: String, _ sentenceIDs: [String]) {
+        run("window.PaperLens.scrollToSentence(\(jsString(paragraphID)), \(jsArray(sentenceIDs)));")
+    }
     func scrollToParagraph(_ id: String) { run("window.PaperLens.scrollToParagraph(\(jsString(id)));") }
 
     private func run(_ js: String) {
@@ -70,6 +81,10 @@ final class ReaderController: NSObject, ObservableObject {
         webView.evaluateJavaScript(js) { _, error in
             if let error { NSLog("reader js error: \(error.localizedDescription)") }
         }
+    }
+
+    private func jsArray(_ items: [String]) -> String {
+        (try? JSONSerialization.data(withJSONObject: items)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
     }
 
     private func jsString(_ s: String) -> String {
@@ -90,6 +105,12 @@ final class ReaderController: NSObject, ObservableObject {
             }
         case "retry": if let id = dict["id"] as? String { delegate?.readerDidRequestRetry(id) }
         case "topParagraph": if let id = dict["id"] as? String { delegate?.readerTopParagraphChanged(id) }
+        case "annotate":
+            if let id = dict["id"] as? String, let action = dict["action"] as? String {
+                delegate?.readerDidAnnotate(action: action, paragraphID: id, sentenceIDs: dict["sids"] as? [String] ?? [],
+                                            quote: dict["quote"] as? String ?? "")
+            }
+        case "markClick": delegate?.readerDidClickMarks(dict["marks"] as? [String] ?? [])
         case "openImage":
             if let s = dict["url"] as? String, let url = URL(string: s) { delegate?.readerDidOpenImage(url) }
         default: break

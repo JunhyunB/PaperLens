@@ -21,6 +21,10 @@ public enum TranslationError: Error, LocalizedError, Sendable {
     case cliNotFound(String)
     case timeout(TimeInterval)
     case authExpired(String)
+    /// The usage limit of the plan is used up. `until`: when it is filled again, when the tool says so.
+    case limitReached(until: Date?, detail: String)
+    /// The servers are busy or out of reach: the same call may well succeed later.
+    case busy(String)
     case cliFailed(code: Int32, detail: String)
     case invalidOutput(String)
     case cancelled
@@ -30,6 +34,8 @@ public enum TranslationError: Error, LocalizedError, Sendable {
         case .cliNotFound: return "CLI_NOT_FOUND"
         case .timeout: return "TIMEOUT"
         case .authExpired: return "AUTH_EXPIRED"
+        case .limitReached: return "USAGE_LIMIT"
+        case .busy: return "BUSY"
         case .cliFailed: return "CLI_ERROR"
         case .invalidOutput: return "INVALID_OUTPUT"
         case .cancelled: return "CANCELLED"
@@ -40,7 +46,9 @@ public enum TranslationError: Error, LocalizedError, Sendable {
         switch self {
         case .cliNotFound(let name): return "\(name) 실행 파일을 찾을 수 없습니다. 설정에서 경로를 지정하세요."
         case .timeout(let t): return "번역 호출이 \(Int(t))초 안에 끝나지 않았습니다."
-        case .authExpired(let s): return "CLI 인증이 필요합니다: \(s)"
+        case .authExpired(let s): return "로그인이 필요합니다: \(s)"
+        case .limitReached(_, let s): return "\(CallTrouble.limitName(s))를 다 썼습니다: \(s)"
+        case .busy(let s): return "서버가 붐비거나 연결이 되지 않습니다: \(s)"
         case .cliFailed(let code, let detail): return "CLI 실패 (exit \(code)): \(detail)"
         case .invalidOutput(let s): return "CLI 출력을 해석할 수 없습니다: \(s)"
         case .cancelled: return "취소됨"

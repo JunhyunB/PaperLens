@@ -19,6 +19,10 @@ struct WebPageView: NSViewRepresentable {
     /// Side-by-side: both panes share one link and report hover/scroll through it.
     var link: WebPaneLink? = nil
     var linked = false
+    /// Highlighted memo and question sentences (PaperNotes.marksJSON).
+    var marks = "[]"
+    /// A place to scroll to (from the panel); handled once per token.
+    var jump: WebJump? = nil
 
     enum Role { case translated, source }
 
@@ -44,6 +48,8 @@ struct WebPageView: NSViewRepresentable {
         c.original = original
         c.role = role
         c.linked = linked
+        c.marks = marks
+        c.jump = jump
         if c.link !== link {
             c.link?.detach(c)
             c.link = link
@@ -72,6 +78,10 @@ struct WebPageView: NSViewRepresentable {
         var linked = false
         var reloadToken = 0
         weak var link: WebPaneLink?
+        var marks = "[]"
+        var jump: WebJump?
+        private var appliedMarks = "[]"
+        private var handledJump = 0
         private var appliedLinked = false
         private var sentSources = false
         private var ready = false
@@ -94,6 +104,7 @@ struct WebPageView: NSViewRepresentable {
             ready = false
             sent = [:]
             sentSources = false
+            appliedMarks = "[]"
             appliedLinked = false
             appliedOriginal = false
             generation += 1
@@ -105,6 +116,16 @@ struct WebPageView: NSViewRepresentable {
             if appliedLinked != linked {
                 appliedLinked = linked
                 webView.evaluateJavaScript(WebPageScript.setLinked(linked))
+            }
+            defer {
+                if appliedMarks != marks {
+                    appliedMarks = marks
+                    webView.evaluateJavaScript(WebPageScript.setMarks(marks))
+                }
+                if let jump, jump.token != handledJump {
+                    handledJump = jump.token
+                    webView.evaluateJavaScript(WebPageScript.scrollToMark(paragraphID: jump.paragraphID, indexes: jump.indexes))
+                }
             }
             if role == .source {
                 // The original pane gets every unit once, as its own source sentences.
@@ -144,6 +165,16 @@ struct WebPageView: NSViewRepresentable {
 
         /// hover / leave / click / scroll from the page script: pass it to the other pane.
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            // The site's own scripts can reach this handler too: these only open the panel, nothing is sent anywhere.
+            if let body = message.body as? [String: Any], let type = body["type"] as? String, type == "annotate" || type == "markClick" {
+                if type == "markClick" {
+                    AppStore.shared.openMarks(body["marks"] as? [String] ?? [])
+                } else if let id = body["id"] as? String, let action = body["action"] as? String, id == String(id.prefix(64)) {
+                    AppStore.shared.annotateWeb(action: action, paragraphID: id, indexes: (body["idx"] as? [NSNumber])?.map(\.intValue) ?? [],
+                                                quote: String((body["quote"] as? String ?? "").prefix(2000)))
+                }
+                return
+            }
             guard linked, JSONSerialization.isValidJSONObject(message.body),
                   let data = try? JSONSerialization.data(withJSONObject: message.body) else { return }
             link?.forward(from: self, json: String(decoding: data, as: UTF8.self))
@@ -181,6 +212,12 @@ struct WebPageView: NSViewRepresentable {
     }
 }
 
+
+struct WebJump: Equatable {
+    var paragraphID: String
+    var indexes: [Int]
+    var token: Int
+}
 
 /// Connects the two panes of the side-by-side web view: whatever one page reports goes to the other.
 @MainActor
@@ -248,16 +285,17 @@ struct WebPaperView: View {
 
     var body: some View {
         let compare = store.readerMode == .compare
-        HSplitView {
+        HStack(spacing: 0) {
             WebPageView(entryID: entryID, url: url, document: store.document(for: entryID), index: index,
                         original: store.readerMode == .original, revision: store.webRevision, reloadToken: store.webReloadToken,
-                        role: .translated, link: link, linked: compare)
-                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                        role: .translated, link: link, linked: compare, marks: store.marksJSON(for: entryID), jump: store.webJump)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             if compare {
+                Divider()
                 WebPageView(entryID: entryID, url: url, document: store.document(for: entryID), index: index,
                             original: false, revision: store.webRevision, reloadToken: store.webReloadToken,
-                            role: .source, link: link, linked: true)
-                    .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                            role: .source, link: link, linked: true, marks: store.marksJSON(for: entryID), jump: store.webJump)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.move(edge: .trailing))
             }
         }

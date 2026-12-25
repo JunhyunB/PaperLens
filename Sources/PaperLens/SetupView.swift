@@ -26,7 +26,7 @@ struct SetupView: View {
                         Text("Claude CLI").tag("claude-cli")
                         Text("Codex CLI").tag("codex-cli")
                     }
-                    engineStatus
+                    AccountRow(accounts: store.accounts, account: CLIAccount(providerID: draft.providerID))
                 }
 
                 Section("번역본을 둘 곳") {
@@ -86,7 +86,7 @@ struct SetupView: View {
             draft = store.settings
             if draft.vaultPath.isEmpty { draft.vaultPath = AppSettings.defaultVaultPath() }
             useVault = !draft.vaultPath.isEmpty || store.settings.setupDone == false
-            store.checkHealth()
+            store.accounts.refresh()
             // PAPERLENS_SETUP_PROBE=vault|none: log what the sheet shows, then press 시작 with that choice (tests).
             if let probe = ProcessInfo.processInfo.environment["PAPERLENS_SETUP_PROBE"] {
                 NSLog("PLSETUP shown vault=%@ inbox=%@ tr=%@ known=%d", draft.vaultPath, draft.inboxFolder, draft.translationsFolder, AppSettings.knownObsidianVaults().count)
@@ -96,28 +96,6 @@ struct SetupView: View {
                     NSLog("PLSETUP finished vault=%@ inbox=%@ tr=%@ export=%d", store.settings.vaultPath, store.settings.inboxFolder, store.settings.translationsFolder, store.settings.vaultConfig == nil ? 0 : 1)
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private var engineStatus: some View {
-        let key = draft.providerID == "codex-cli" ? "codex" : "claude"
-        let h = store.health.first { $0.key.lowercased().contains(key) }?.value
-        HStack(spacing: 6) {
-            if store.checkingHealth && h == nil {
-                ProgressView().controlSize(.small)
-                Text("확인 중...").font(.caption).foregroundStyle(.secondary)
-            } else if let h {
-                if !h.installed {
-                    Text("\(key) 명령을 찾지 못했습니다. 설치한 뒤 설정에서 경로를 지정하세요.").font(.caption).foregroundStyle(.red)
-                } else if h.authenticated == false {
-                    Text("설치됨 \(h.version ?? ""), 로그인이 필요합니다 (터미널에서 \(key) 실행).").font(.caption).foregroundStyle(.orange)
-                } else {
-                    Text("설치됨 \(h.version ?? "")").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            Button("다시 확인") { store.checkHealth() }.controlSize(.small).disabled(store.checkingHealth)
         }
     }
 

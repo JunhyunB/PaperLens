@@ -516,10 +516,15 @@ public enum LayoutExtractor {
                                         sourceId: blocks.first.map { "page:\($0.page)" }))
         }
         let titleText = PDFImporter.titleGuess(document: document) ?? sourceURL.deletingPathExtension().lastPathComponent
-        let titleNorm = NormalizedText.normalizeQuery(titleText)
+        // Spaces aside: a block keeps the break of a word split in capitals ("DETEC- TION").
+        func letters(_ text: String) -> String { NormalizedText.normalizeQuery(text).filter { $0 != " " } }
+        let titleLetters = letters(titleText)
         var title: Paragraph
-        if let i = paragraphs.firstIndex(where: { NormalizedText.normalizeQuery($0.text) == titleNorm }) {
+        if let i = paragraphs.firstIndex(where: { letters($0.text) == titleLetters }) {
             title = paragraphs.remove(at: i)
+            if !title.text.contains(where: \.isLowercase) {   // small caps: the guess has the real case
+                title.sentences = splitter.split(titleText).enumerated().map { Sentence(id: "\(title.id)-s\($0.offset + 1)", text: $0.element) }
+            }
         } else {
             title = Paragraph(id: "p0", sentences: [Sentence(id: "p0-s1", text: titleText)])
         }

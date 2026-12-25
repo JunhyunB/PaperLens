@@ -8,6 +8,8 @@ let package = Package(
         .library(name: "PaperLensCore", targets: ["PaperLensCore"]),
         .executable(name: "paperlens-cli", targets: ["paperlens-cli"]),
         .executable(name: "PaperLens", targets: ["PaperLens"]),
+        // Installed as `paperlens`. The product needs another name: PaperLens and paperlens are one file on macOS.
+        .executable(name: "paperlens-command", targets: ["paperlens-command"]),
     ],
     dependencies: [
         .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
@@ -24,6 +26,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "PaperLens",
+            dependencies: ["PaperLensCore"]
+        ),
+        .executableTarget(
+            name: "paperlens-command",
             dependencies: ["PaperLensCore"]
         ),
         .testTarget(

@@ -4,132 +4,127 @@ import PaperLensCore
 
 struct LibrarySidebar: View {
     @EnvironmentObject var store: AppStore
-    @State private var dropTargeted = false
+    @ObservedObject var search: LibrarySearch
 
     var body: some View {
-        List(selection: $store.selectedID) {
-            ForEach(store.library) { entry in
-                LibraryRow(entry: entry, active: store.activeTaskIDs.contains(entry.id))
-                    .tag(entry.id)
-                    .contextMenu {
-                        Button("번역 시작/재개") { store.translate(entry.id) }
-                            .disabled(store.activeTaskIDs.contains(entry.id))
-                        Button("번역 취소") { store.cancel(entry.id) }
-                            .disabled(!store.activeTaskIDs.contains(entry.id))
-                        Button("Vault로 내보내기") { store.exportToVault(entry.id) }
-                        Divider()
-                        Button("Finder에서 보기") { store.selectedID = entry.id; store.revealSelected() }
-                        if let note = entry.vaultNotePath {
-                            Button("Obsidian 노트 열기") { NSWorkspace.shared.open(URL(fileURLWithPath: note)) }
-                        }
-                        Divider()
-                        Button("라이브러리에서 삭제", role: .destructive) { store.remove(entry.id) }
+        // The results take the place of the list, which stays as it was underneath.
+        let searching = search.results != nil
+        VStack(spacing: 0) {
+            SearchField(search: search)
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+            SidebarOutline()
+                .opacity(searching ? 0 : 1)
+                .allowsHitTesting(!searching)
+                .accessibilityHidden(searching)
+                .overlay { if searching { SearchList(search: search) } }
+                .overlay {
+                    if store.library.isEmpty {
+                        Text("아직 논문이 없습니다.\n아래 버튼으로 넣거나\n여기로 끌어다 놓으세요.")
+                            .font(.system(size: 12.5)).lineSpacing(3)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(PL.muted)
                     }
-            }
-        }
-        .listStyle(.sidebar)
-        .overlay {
-            if store.library.isEmpty {
-                Text("논문이 없습니다\n⌘N 으로 추가")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).padding(4)
-            }
-        }
-        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $dropTargeted) { providers in
-            handleDrop(providers)
-        }
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                Text(summary).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button { store.showAddSheet = true } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.bar)
-        }
-    }
-
-    private var summary: String {
-        let n = store.library.count
-        let translating = store.activeTaskIDs.count
-        return translating > 0 ? "\(n)편 · 작업 중 \(translating)" : "\(n)편"
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
-                    guard let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                    Task { @MainActor in store.addPaper(url.path) }
                 }
-                return true
-            }
-            if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                provider.loadItem(forTypeIdentifier: UTType.url.identifier) { item, _ in
-                    guard let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                    Task { @MainActor in store.addPaper(url.absoluteString) }
+                // Rows fade out under the field and the buttons instead of being cut.
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 6)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                    }
                 }
-                return true
-            }
-            if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) { item, _ in
-                    let text = (item as? String) ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
-                    guard let text else { return }
-                    Task { @MainActor in store.addPaper(text) }
+            HStack(spacing: 8) {
+                Button { store.showAddSheet = true } label: {
+                    Label("논문 추가", systemImage: "plus").frame(maxWidth: .infinity)
                 }
-                return true
+                .buttonStyle(GlossyStyle())
+                .help("논문 추가 (⌘N)")
+                Button { store.newFolder() } label: { Label("새 폴더", systemImage: "folder.badge.plus") }
+                    .buttonStyle(IconStyle(size: 34, on: true))
+                    .help("새 폴더")
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 14)
         }
-        return false
+        .onChange(of: store.library.map(\.id)) { search.refresh() }
+        .onChange(of: store.folders) { search.refresh() }
+        .onChange(of: store.notesRevision) { search.refresh() }
     }
 }
 
 struct LibraryRow: View {
     let entry: LibraryEntry
     let active: Bool
+    var selected = false
+    var notes: NoteCount? = nil
+    /// Takes the place of the progress ("차례 기다리는 중", "멈춤 30/300").
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(entry.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? PL.text : PL.text2)
                 .lineLimit(2)
-                .font(.body)
-            HStack(spacing: 6) {
-                if active { ProgressView().controlSize(.mini) }
-                if entry.layout == true {
-                    Text("레이아웃")
-                        .font(.caption2)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
-                }
-                Text(entry.arxivId ?? "")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Text(entry.progressText)
-                    .font(.caption)
-                    .foregroundStyle(statusColor)
-                    .lineLimit(1)
-            }
-            if entry.total > 0 {
-                ProgressView(value: Double(entry.done), total: Double(entry.total))
-                    .controlSize(.small)
-                    .tint(entry.failed > 0 ? .orange : .accentColor)
+                .lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(detail)
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(statusColor)
+                .lineLimit(1)
+            if active, entry.total > 0 {
+                Bar(value: Double(entry.done) / Double(entry.total), color: entry.failed > 0 ? PL.warn : PL.accent)
+                    .padding(.top, 5)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(entry.title)
+    }
+
+    private var detail: String {
+        [note ?? entry.progressText, notes.map { $0.memos } ?? 0 > 0 ? "메모 \(notes!.memos)" : nil,
+         notes.map { $0.questions } ?? 0 > 0 ? "질문 \(notes!.questions)" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private var statusColor: Color {
         switch entry.status {
-        case .failed: return .red
-        case .translating, .importing: return .accentColor
-        case .ready: return .secondary
+        case .failed: return PL.bad
+        case .translating, .importing: return PL.accent
+        case .ready: return entry.failed > 0 || note != nil ? PL.warn : PL.subtle
         }
+    }
+}
+
+struct FolderRow: View {
+    let name: String
+    let count: Int
+    let open: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(PL.subtle)
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .animation(.easeOut(duration: 0.18), value: open)
+                .frame(width: 12)
+            Image(systemName: "folder").font(.system(size: 13)).foregroundStyle(PL.muted)
+            Text(name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(PL.text2).lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(PL.subtle)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 10)
+        .frame(height: 30)
+        .contentShape(Rectangle())
     }
 }

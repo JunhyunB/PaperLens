@@ -66,4 +66,11 @@ final class WebPageTests: XCTestCase {
         XCTAssertNil(doc.translation.paragraphs["p1"])
         XCTAssertEqual(doc.progress.done, 1)
     }
+
+    func testBotCheckPageIsNotAPaper() {
+        XCTAssertTrue(WebPageImporter.isBotCheck(title: "Verifying your browser | OpenReview", unitCount: 5))
+        XCTAssertTrue(WebPageImporter.isBotCheck(title: "Just a moment...", unitCount: 3))
+        XCTAssertFalse(WebPageImporter.isBotCheck(title: "Just a moment: attention in transformers", unitCount: 240))
+        XCTAssertFalse(WebPageImporter.isBotCheck(title: "Neurons as an Interpretable Basis", unitCount: 12))
+    }
 }

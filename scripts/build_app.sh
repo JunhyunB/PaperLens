@@ -1,16 +1,20 @@
 #!/bin/bash
 # Builds build/PaperLens.app from the SwiftPM package (release) and ad-hoc signs it.
 # Usage: scripts/build_app.sh [--install]   (--install copies the app to /Applications)
+# APP_OUT=<path>.app builds somewhere else, leaving build/PaperLens.app (which may be running) alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift build -c release --product PaperLens
+swift build -c release --product paperlens-command
 
-APP="build/PaperLens.app"
+APP="${APP_OUT:-build/PaperLens.app}"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 
 cp ".build/release/PaperLens" "$APP/Contents/MacOS/PaperLens"
+# The terminal command. Not in MacOS/: PaperLens and paperlens are the same name on a macOS disk.
+cp ".build/release/paperlens-command" "$APP/Contents/Helpers/paperlens"
 cp -R ".build/release/PaperLens_PaperLensCore.bundle" "$APP/Contents/Resources/"
 cp "macos/Info.plist" "$APP/Contents/Info.plist"
 cp "macos/PaperLens.icns" "$APP/Contents/Resources/PaperLens.icns"

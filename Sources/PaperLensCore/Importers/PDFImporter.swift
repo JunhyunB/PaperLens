@@ -276,22 +276,71 @@ public enum PDFImporter {
 
     /// Largest-font text on the first page.
     static func titleGuess(document: PDFDocument) -> String? {
-        guard let page = document.page(at: 0), let attributed = page.attributedString else { return nil }
-        var best: (size: CGFloat, text: String)? = nil
-        var runs: [(CGFloat, String)] = []
+        guard let attributed = document.page(at: 0)?.attributedString else { return nil }
+        var runs: [FontRun] = []
         attributed.enumerateAttribute(.font, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
             guard let font = value as? NSFont else { return }
-            let text = (attributed.string as NSString).substring(with: range)
-            runs.append((font.pointSize, text))
+            runs.append(FontRun(size: font.pointSize, text: (attributed.string as NSString).substring(with: range)))
         }
+        return titleGuess(runs: runs)
+    }
+
+    /// A stretch of page text in one font size.
+    struct FontRun {
+        var size: CGFloat
+        var text: String
+    }
+
+    static func titleGuess(runs: [FontRun]) -> String? {
         // Try font sizes from largest down; skip the vertical arXiv stamp and junk.
-        let sizes = Array(Set(runs.map(\.0))).sorted(by: >)
-        for size in sizes.prefix(4) {
-            let text = runs.filter { abs($0.0 - size) < 0.5 }.map(\.1).joined()
+        for size in Set(runs.map(\.size)).sorted(by: >).prefix(4) {
+            if let title = smallCapsTitle(runs: runs, capital: size) { return title }
+            let text = runs.filter { abs($0.size - size) < 0.5 }.map(\.text).joined()
             let cleaned = TextNormalizer.collapseWhitespace(text)
             if cleaned.lowercased().contains("arxiv:") { continue }
-            if cleaned.count >= 8, cleaned.count <= 250, cleaned.contains(" ") { best = (size, cleaned); break }
+            if isTitleLength(cleaned) { return cleaned }
         }
-        return best?.text
+        return nil
+    }
+
+    private static func isTitleLength(_ text: String) -> Bool { text.count >= 8 && text.count <= 250 && text.contains(" ") }
+
+    /// A title set in small caps (ICLR style): the text layer holds capitals in two sizes, "G" at 17pt
+    /// and "RAPH" at 14pt, so one size alone gives only some of the letters. Reads the lines that mix
+    /// both sizes and puts the smaller capitals back in lowercase. `capital` is the size of the initials.
+    static func smallCapsTitle(runs: [FontRun], capital: CGFloat) -> String? {
+        // Font expansion makes the size drift a little from line to line.
+        func isCapital(_ size: CGFloat) -> Bool { abs(size / capital - 1) <= 0.04 }
+        func isSmall(_ size: CGFloat) -> Bool { (0.7...0.88).contains(size / capital) }
+
+        struct Line {
+            var text = "", capitals = 0, smalls = 0, lowercase = 0, foreign = 0
+            var fits: Bool { foreign == 0 && capitals + smalls > 0 && lowercase * 2 <= capitals + smalls }
+        }
+        var lines = [Line()]
+        for run in runs {
+            let capital = isCapital(run.size), small = isSmall(run.size)
+            for (i, piece) in run.text.components(separatedBy: .newlines).enumerated() {
+                if i > 0 { lines.append(Line()) }
+                let upper = piece.filter(\.isUppercase).count, lower = piece.filter(\.isLowercase).count
+                lines[lines.count - 1].lowercase += lower
+                if capital {
+                    lines[lines.count - 1].capitals += upper
+                    lines[lines.count - 1].text += piece
+                } else if small {
+                    lines[lines.count - 1].smalls += upper
+                    lines[lines.count - 1].text += piece.lowercased()
+                } else if upper + lower > 0 {
+                    lines[lines.count - 1].foreign += upper + lower
+                }   // else: a footnote mark or a margin line number, not part of the title
+            }
+        }
+        guard let mixed = lines.firstIndex(where: { $0.fits && $0.capitals > 0 && $0.smalls >= 2 }) else { return nil }
+        // The neighbours may hold one size only ("RESENTATIONS" after "REP-").
+        var first = mixed, last = mixed
+        while first > 0, lines[first - 1].fits { first -= 1 }
+        while last + 1 < lines.count, lines[last + 1].fits { last += 1 }
+        let title = joinLines(lines[first...last].map { TextNormalizer.collapseWhitespace($0.text) })
+        return isTitleLength(title) ? title : nil
     }
 }

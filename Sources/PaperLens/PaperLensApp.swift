@@ -12,6 +12,7 @@ struct PaperLensApp: App {
             ContentView()
                 .environmentObject(store)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 900)
         .commands { AppCommands(store: store) }
 
@@ -26,8 +27,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (swift run) rather than from a .app bundle.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.checkAtLaunch() }
+        AppStore.shared.applyTheme()
+        // Started by the `paperlens` command: stay behind what the person is doing, and ask nothing.
+        if !CommandInbox.launchedByCommand {
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.checkAtLaunch() }
+        }
+        CommandInbox.shared.start()
+        DebugHooks.start()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { AppStore.shared.refreshModels() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        CommandInbox.shared.stop()
+        AppStore.shared.accounts.cancelAll()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -45,6 +59,7 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("업데이트 확인... (지금 \(UpdateChecker.versionLabel))") { UpdateChecker.check(userInitiated: true) }
+            Button("계정 로그인...") { store.openAccounts() }
             Button("처음 설정 다시 열기...") { store.showSetup = true }
         }
         CommandGroup(replacing: .newItem) {
@@ -62,8 +77,14 @@ struct AppCommands: Commands {
             Button("이전 찾기") { store.find(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(store.findQuery.isEmpty)
+            Button("모든 논문에서 찾기...") { store.openSearch() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
         }
         CommandMenu("읽기") {
+            Button(store.sidebarVisible ? "목록 접기" : "목록 펼치기") { store.sidebarVisible.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+            Button("메모와 질문 패널") { store.togglePanel() }
+                .keyboardShortcut("0", modifiers: [.command, .option])
             Button(store.readerMode == .compare ? "번역만 보기" : "원문 대조") { store.toggleMode() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             Button(store.pdfPanelVisible ? "PDF 패널 닫기" : "PDF 패널") { store.pdfPanelVisible.toggle() }

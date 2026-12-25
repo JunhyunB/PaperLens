@@ -1,0 +1,115 @@
+import XCTest
+@testable import PaperLensCore
+
+final class AskTests: XCTestCase {
+    private func parse(_ agent: AskAgent, _ lines: [String]) -> AskStreamParser {
+        var p = AskStreamParser(agent: agent)
+        lines.forEach { _ = p.consume($0) }
+        return p
+    }
+
+    // Lines below are shortened from real runs (claude 2.1.353, codex 0.179.0, agy 1.6.3).
+
+    func testClaudeStream() {
+        let p = parse(.claude, [
+            #"{"type":"system","subtype":"init","session_id":"S1"}"#,
+            #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"x"}},"session_id":"S1"}"#,
+            #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"SVD는 "}},"session_id":"S1"}"#,
+            #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"분해다."}},"session_id":"S1"}"#,
+            #"{"type":"result","subtype":"success","is_error":false,"result":"SVD는 분해다.","session_id":"S1"}"#,
+        ])
+        XCTAssertEqual(p.answer, "SVD는 분해다.")
+        XCTAssertEqual(p.sessionID, "S1")
+        XCTAssertTrue(p.finished)
+        XCTAssertNil(p.failure)
+        XCTAssertEqual(parse(.claude, [#"{"type":"result","is_error":true,"result":"Not logged in"}"#]).failure, "Not logged in")
+    }
+
+    func testCodexStreamIgnoresConfigWarnings() {
+        let p = parse(.codex, [
+            #"{"type":"thread.started","thread_id":"T1"}"#,
+            #"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"failed to parse hooks config","severity":"warning"}}"#,
+            #"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"SVD다.","phase":"final_answer"}}"#,
+            #"{"type":"turn.completed","usage":{}}"#,
+        ])
+        XCTAssertEqual(p.answer, "SVD다.")
+        XCTAssertEqual(p.sessionID, "T1")
+        XCTAssertNil(p.failure)
+        XCTAssertEqual(parse(.codex, [#"{"type":"turn.failed","error":{"message":"limit"}}"#]).failure, "limit")
+    }
+
+    func testAntigravityStream() {
+        let p = parse(.antigravity, [
+            #"{"event":"init","conversation_id":"C1","init":{}}"#,
+            #"{"event":"step_update","step_update":{"step_type":"tool","tool_name":"write_file","state":"ERROR"}}"#,
+            #"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"SV"}}"#,
+            #"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"D\n"}}"#,
+            #"{"event":"result","result":{"status":"SUCCESS","response":"SVD\n"}}"#,
+        ])
+        XCTAssertEqual(p.answer, "SVD")
+        XCTAssertEqual(p.sessionID, "C1")
+        XCTAssertEqual(parse(.antigravity, [#"{"event":"result","result":{"status":"ERROR","error":"boom"}}"#]).failure, "boom")
+    }
+
+    func testCallsAreReadOnlyAndContinueSessions() throws {
+        let c = AskAgent.claude.invocation(system: "S", prompt: "P", session: "id", model: "sonnet", effort: nil)
+        XCTAssertEqual(c.arguments[c.arguments.firstIndex(of: "--tools")! + 1], "")
+        XCTAssertEqual(Array(c.arguments.suffix(2)), ["--resume", "id"])
+        XCTAssertEqual(c.stdin, "P")
+        let x = AskAgent.codex.invocation(system: "S", prompt: "P", session: "id", model: "", effort: "low")
+        XCTAssertEqual(Array(x.arguments.prefix(2)), ["exec", "resume"])
+        XCTAssertTrue(x.arguments.contains("sandbox_mode=\"read-only\""))
+        XCTAssertFalse(x.arguments.contains("-m"))
+        XCTAssertEqual(Array(x.arguments.suffix(2)), ["id", "-"])
+        let a = AskAgent.antigravity.invocation(system: "S", prompt: "줄\n\"둘\"", session: nil, model: nil, effort: nil)
+        XCTAssertFalse(a.arguments.contains("plan"), "plan mode writes a plan file instead of answering")
+        let rules = try JSONSerialization.jsonObject(with: Data(a.arguments[1].utf8)) as! [String: [String: [String]]]
+        XCTAssertTrue(Set(rules["permissions"]!["deny"]!).isSuperset(of: ["write_file(*)", "command(*)", "mcp(*)"]))
+        XCTAssertEqual(a.stdin.filter { $0 == "\n" }.count, 1, "one JSON object per line")
+        let event = try JSONSerialization.jsonObject(with: Data(a.stdin.utf8)) as! [String: Any]
+        XCTAssertEqual((event["message"] as! [String: String])["content"], "S\n\n줄\n\"둘\"")
+    }
+
+    private func document(sentences: Int) -> PaperDocument {
+        let blocks = (1...sentences).map { i in
+            Block.paragraph(Paragraph(id: "p\(i)", sentences: [Sentence(id: "p\(i)-s1", text: "Sentence number \(i) with ⟦m1⟧.")]))
+        }
+        let paper = Paper(id: "t", source: .pdf, arxivId: nil, title: Paragraph(id: "p0", sentences: [Sentence(id: "p0-s1", text: "Title")]),
+                          authors: [], abstract: nil, sections: [Section(id: "s", level: 1, blocks: blocks)], inlineMath: ["m1": "x"],
+                          meta: PaperMeta(extractorVersion: "t"))
+        return PaperDocument(paper: paper)
+    }
+
+    func testFirstPromptCarriesPaperSelectionAndEarlierTurns() {
+        var doc = document(sentences: 3)
+        doc.translation.paragraphs["p2"] = TranslatedParagraph(paragraphId: "p2", sourceHash: "", status: .done, alignment: .sentence,
+            sentences: [TranslatedSentence(src: ["p2-s1"], ko: "둘째 문장")], provider: "t", model: nil, promptVersion: "t")
+        var c = Conversation(anchor: NoteAnchor(paper: doc.paper, paragraphID: "p2", sentenceIDs: ["p2-s1"], quote: "둘째"))
+        c.messages = [ChatMessage(role: .user, text: "Q1", agent: "claude"), ChatMessage(role: .assistant, text: "A1", agent: "claude"),
+                      ChatMessage(role: .assistant, text: "", agent: "claude", error: "x")]
+        let p = AskPrompt.first(document: doc, conversation: c, question: "Q2")
+        for part in ["Sentence number 3 with $x$.", "고른 부분: 둘째", "원문: Sentence number 2 with $x$.", "번역: 둘째 문장", "독자: Q1", "답: A1"] {
+            XCTAssertTrue(p.contains(part), part)
+        }
+        XCTAssertTrue(p.hasSuffix("질문: Q2"))
+    }
+
+    func testLongPaperKeepsBeginningAndSelection() {
+        let doc = document(sentences: 400)
+        let t = AskPrompt.paperText(doc.paper, around: "p300", limit: 3000)
+        XCTAssertLessThan(t.count, 3100)
+        XCTAssertTrue(t.contains("number 1 "))
+        XCTAssertTrue(t.contains("number 300 "))
+        XCTAssertFalse(t.contains("number 100 "))
+        XCTAssertTrue(t.contains("중간 생략"))
+    }
+
+    func testStreamingRunHandsLinesOverOneByOne() async throws {
+        final class Box: @unchecked Sendable { let lock = NSLock(); var lines: [String] = [] }
+        let box = Box()
+        let r = try await CLIRunner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "printf '가나\\n둘'; sleep 0.1; printf '째\\n끝'"],
+                                        timeout: 10, onStdoutLine: { l in box.lock.lock(); box.lines.append(l); box.lock.unlock() })
+        XCTAssertEqual(box.lines, ["가나", "둘째", "끝"])
+        XCTAssertEqual(r.stdout, "가나\n둘째\n끝")
+    }
+}

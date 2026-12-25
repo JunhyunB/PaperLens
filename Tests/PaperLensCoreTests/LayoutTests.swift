@@ -81,6 +81,73 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(paper.translatableParagraphs().count, layout.units.count)
     }
 
+    // MARK: Titles in small caps (ICLR style): capitals in two font sizes
+
+    private func runs(_ pairs: [(CGFloat, String)]) -> [PDFImporter.FontRun] { pairs.map { .init(size: $0.0, text: $0.1) } }
+
+    /// Sizes and texts as PDFKit reports them for real papers.
+    func testSmallCapsTitles() {
+        XCTAssertEqual(PDFImporter.titleGuess(runs: runs([
+            (7.97, "000\n001\n"), (9.96, "Under review as a conference paper at ICLR 2027\n"),
+            (17.22, "G"), (13.77, "RAPH "), (17.22, "R"), (13.77, "EPRESENTATIONS IN "), (17.22, "J-S"), (13.77, "PACE\n"),
+            (9.96, "Anonymous authors\n"), (11.96, "A"), (9.56, "BSTRACT\n"),
+        ])), "Graph Representations in J-Space")
+        // Three lines: sizes drift between lines, a word is split, and the last line has no large letter.
+        XCTAssertEqual(PDFImporter.titleGuess(runs: runs([
+            (17.39, "A"), (13.91, "TTENTION "), (17.39, "H"), (13.91, "EAD A "), (17.39, "C"), (13.91, "OMPUTATIONAL\n"),
+            (17.04, "U"), (13.63, "NIT"), (17.04, "? S"), (13.63, "HARED "), (17.04, "R"), (13.63, "EP"), (17.04, "-\n"),
+            (13.77, "RESENTATIONS\n"), (9.96, "Anonymous authors\n"),
+        ])), "Attention Head a Computational Unit? Shared Representations")
+        // The arXiv stamp is larger than the title; acronyms stay in capitals; a footnote mark is left out.
+        XCTAssertEqual(PDFImporter.titleGuess(runs: runs([
+            (20, "arXiv:2612.00001v1 [cs.LG] 18 Dec 2026\n"), (17.22, "S"), (13.77, "TEERING "), (17.22, "LLM"), (13.77, "S WITH "),
+            (17.22, "SAE"), (13.77, "S"), (9.96, "∗\n"), (9.96, "Some Author\n"),
+        ])), "Steering LLMs with SAEs")
+    }
+
+    func testOrdinaryTitlesAreLeftAlone() {
+        XCTAssertEqual(PDFImporter.titleGuess(runs: runs([
+            (14.35, "Forget What Matters: Unlearning\nin LLMs\n"), (11.96, "FIRST AUTHOR\n"), (9.96, "A UNIVERSITY\n"),
+        ])), "Forget What Matters: Unlearning in LLMs")
+        // One size of capitals has nothing to restore.
+        XCTAssertEqual(PDFImporter.titleGuess(runs: runs([(17.2, "ATTENTION IS ALL YOU NEED\n"), (10, "Some Author\n")])), "ATTENTION IS ALL YOU NEED")
+    }
+
+    /// Both PDF import modes on a real page: the title keeps every letter and is not translated twice.
+    func testSmallCapsTitleFromPDF() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smallcaps-\(UUID().uuidString).pdf")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("smallcaps-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: dir) }
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGDataConsumer(url: url as CFURL).flatMap { CGContext(consumer: $0, mediaBox: &box, nil) })
+        ctx.beginPDFPage(nil)
+        func line(_ parts: [(CGFloat, String)], y: CGFloat) {
+            let text = NSMutableAttributedString()
+            for (size, part) in parts {
+                text.append(NSAttributedString(string: part, attributes: [kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("TimesNewRomanPSMT" as CFString, size, nil)]))
+            }
+            ctx.textPosition = CGPoint(x: 108, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+        }
+        line([(17.2, "R"), (13.8, "OUTING "), (17.2, "B"), (13.8, "ETWEEN "), (17.2, "H"), (13.8, "ARM "), (17.2, "D"), (13.8, "ETEC"), (17.2, "-")], y: 700)
+        line([(13.8, "TION AND "), (17.2, "R"), (13.8, "EFUSAL")], y: 680)
+        let words = Self.paragraphs[0].split(separator: " ")
+        for (i, start) in stride(from: 0, to: words.count, by: 12).enumerated() {
+            line([(10, words[start..<min(start + 12, words.count)].joined(separator: " "))], y: 600 - CGFloat(i) * 12)
+        }
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let title = "Routing Between Harm Detection and Refusal"
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(try PDFImporter.parse(document: pdf, id: "t", sourceURL: url).title.text, title)
+
+        let (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        XCTAssertEqual(doc.paper.title.text, title)
+        XCTAssertTrue(layout.units.contains { $0.paragraphID == doc.paper.title.id }, "the title is the title block of the page, not a copy of it")
+        XCTAssertEqual(doc.paper.translatableParagraphs().count, layout.units.count)
+    }
+
     func testRenderTranslatedPDFAndIndex() throws {
         let url = try Self.makePDF()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("layout-render-\(UUID().uuidString)")

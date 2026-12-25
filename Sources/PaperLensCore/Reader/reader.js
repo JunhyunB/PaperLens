@@ -21,6 +21,8 @@
     mathCache: new Map(),
     hlGroup: null,
     hlEls: [],
+    crumb: [],
+    crumbEl: null,
     topId: null,
     readySent: false,
     listenersBound: false,
@@ -216,6 +218,10 @@
 
     if (st === 'done') {
       appendSentences(koText, tp.sentences, function (_, k) { return groups.ko[k]; }, false);
+      Array.prototype.forEach.call(koText.children, function (span, k) {
+        const src = tp.sentences[k] && Array.isArray(tp.sentences[k].src) ? tp.sentences[k].src : [];
+        if (src.length) span.dataset.src = src.join(' ');
+      });
       entry.ko.appendChild(koText);
     } else {
       koText.classList.add('pl-fallback');
@@ -230,8 +236,12 @@
         const btn = el('button', 'pl-retry', { type: 'button' });
         btn.dataset.retry = para.id;
         btn.textContent = '다시 시도';
-        if (tp && tp.error) btn.title = String(tp.error);
         status.appendChild(btn);
+        if (tp && (tp.errorDetail || tp.error)) {
+          const why = el('span', 'pl-reason');
+          why.textContent = String(tp.errorDetail || tp.error);
+          status.appendChild(why);
+        }
       }
       entry.ko.appendChild(status);
     }
@@ -240,6 +250,106 @@
     row.classList.add('pl-st-' + st);
     if (st === 'done' && tp.alignment === 'paragraph') row.classList.add('pl-align-paragraph');
     row.classList.toggle('pl-open', state.open.has(para.id));
+    paintMarks(entry);
+  }
+
+  /* ---------- memos and questions: marks and the selection menu ---------- */
+
+  function spanSids(span) {
+    if (span.dataset.sid) return [span.dataset.sid];
+    return span.dataset.src ? span.dataset.src.split(' ') : [];
+  }
+
+  // Colours the sentences of one row that a memo (yellow) or a question (blue) is attached to.
+  function paintMarks(entry) {
+    const spans = entry.row.querySelectorAll('.pl-s');
+    spans.forEach(function (n) { n.classList.remove('pl-mark-memo', 'pl-mark-ask'); delete n.dataset.marks; });
+    (state.marks || []).forEach(function (m) {
+      if (m.paragraphID !== entry.para.id) return;
+      const want = m.sentenceIDs || [];
+      spans.forEach(function (n) {
+        const ids = spanSids(n);
+        const hit = want.length === 0 || ids.some(function (id) { return want.indexOf(id) >= 0; });
+        if (!hit) return;
+        n.classList.add('pl-mark-' + m.kind);
+        if (m.kind === 'memo') n.classList.remove('pl-mark-ask');
+        n.dataset.marks = (n.dataset.marks ? n.dataset.marks + ' ' : '') + m.kind + ':' + m.id;
+      });
+    });
+  }
+
+  function paintAllMarks() { state.rows.forEach(paintMarks); }
+
+  function clearActive() {
+    document.querySelectorAll('.pl-mark-active').forEach(function (n) { n.classList.remove('pl-mark-active'); });
+  }
+
+  let menuEl = null;
+  let menuPick = null;
+
+  function hideMenu() { if (menuEl) menuEl.style.display = 'none'; menuPick = null; }
+
+  // The selected text as a reader sees it: KaTeX renders every formula twice (MathML + HTML).
+  function selectionText(range) {
+    const box = document.createElement('div');
+    box.appendChild(range.cloneContents());
+    box.querySelectorAll('.katex').forEach(function (k) {
+      const a = k.querySelector('annotation');
+      k.replaceWith(document.createTextNode(a ? a.textContent : k.textContent));
+    });
+    box.querySelectorAll('.katex-html, .katex-mathml, .pl-status, .pl-prefix').forEach(function (n) { n.remove(); });
+    return box.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function onSelectionEnd() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { hideMenu(); return; }
+    const range = sel.getRangeAt(0);
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const row = startEl && startEl.closest ? startEl.closest('.pl-row[data-pid]') : null;
+    const text = selectionText(range);
+    if (!row || !text) { hideMenu(); return; }
+    const sids = [];
+    row.querySelectorAll('.pl-s').forEach(function (n) {
+      if (!range.intersectsNode(n)) return;
+      spanSids(n).forEach(function (id) { if (sids.indexOf(id) < 0) sids.push(id); });
+    });
+    if (!sids.length) {
+      // A paragraph that is not translated yet: its fallback spans stand for the source sentences in order.
+      const entry = state.rows.get(row.dataset.pid);
+      const cell = startEl.closest('.pl-cell');
+      if (entry && cell) {
+        Array.prototype.forEach.call(cell.querySelectorAll('.pl-s'), function (n, i) {
+          const s = (entry.para.sentences || [])[i];
+          if (s && range.intersectsNode(n) && sids.indexOf(s.id) < 0) sids.push(s.id);
+        });
+      }
+    }
+    if (!menuEl) {
+      menuEl = el('div', 'pl-menu');
+      [['memo', '메모'], ['ask', '질문']].forEach(function (item) {
+        const b = el('button', 'pl-menu-btn pl-menu-' + item[0], { type: 'button' });
+        b.textContent = item[1];
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (menuPick) post('annotate', { action: item[0], id: menuPick.pid, sids: menuPick.sids, quote: menuPick.quote });
+          hideMenu();
+          const s = window.getSelection();
+          if (s) s.removeAllRanges();
+        });
+        menuEl.appendChild(b);
+      });
+      document.body.appendChild(menuEl);
+    }
+    menuPick = { pid: row.dataset.pid, sids: sids, quote: text.slice(0, 2000) };
+    const rects = range.getClientRects();
+    const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+    menuEl.style.display = 'flex';
+    const w = menuEl.offsetWidth || 110;
+    const x = Math.min(Math.max(8, last.right - w / 2), document.documentElement.clientWidth - w - 8);
+    menuEl.style.left = (x + window.scrollX) + 'px';
+    menuEl.style.top = (last.bottom + window.scrollY + 8) + 'px';
   }
 
   // Non-paragraph label row (e.g. "Abstract" / "초록"); both cells, no paragraph id.
@@ -382,6 +492,12 @@
     return m ? m[1] : null;
   }
 
+  function paintCrumb() {
+    if (!state.crumbEl) return;
+    state.crumbEl.textContent = state.crumb.join('  /  ');
+    state.crumbEl.hidden = !state.crumb.length;
+  }
+
   function build() {
     const root = state.root;
     const paper = state.doc.paper || {};
@@ -390,9 +506,13 @@
     state.hlEls = [];
     root.textContent = '';
 
-    root.appendChild(labelRow('pl-colhead', 'Original', '번역'));
+    root.appendChild(labelRow('pl-colhead', '원문', '번역'));
 
     const header = el('header', 'pl-header');
+    // Where the paper is filed (app only): "folder / kind".
+    state.crumbEl = el('p', 'pl-crumb');
+    header.appendChild(state.crumbEl);
+    paintCrumb();
     if (paper.title) header.appendChild(paraRow(paper.title, 'title', null));
     const metaRow = el('div', 'pl-row pl-span pl-meta');
     if (Array.isArray(paper.authors) && paper.authors.length) {
@@ -490,6 +610,8 @@
     // Ignore clicks that end a drag-selection (copying text); a double-click's word selection is fine.
     if (dragState.moved) return;
     const id = row.dataset.pid;
+    const marked = t.closest('.pl-s[data-marks]');
+    if (marked) { post('markClick', { marks: marked.dataset.marks.split(' ') }); return; }
     const groupEl = t.closest('[data-group]');
     post('paragraphClick', { id: id, group: groupEl ? groupEl.dataset.group : null, sid: groupEl && groupEl.dataset.sid ? groupEl.dataset.sid : null });
     if (state.mode === 'translation') api.toggleOriginal(id);
@@ -544,6 +666,36 @@
     }
   }
 
+  // Brings a node to the upper third of the window and keeps it there while the pictures of a paper that was
+  // just opened come in above it. Ends as soon as the reader does anything.
+  let stopAim = function () {};
+
+  function aimAt(node) {
+    stopAim();
+    const place = function (behavior) {
+      const y = node.getBoundingClientRect().top + window.scrollY - Math.max(80, window.innerHeight * 0.3);
+      window.scrollTo({ top: Math.max(0, y), behavior: behavior });
+    };
+    const opened = performance.now() - state.loadedAt < 2000;
+    place(opened ? 'instant' : 'smooth');
+    let height = document.body.scrollHeight;
+    const watch = new ResizeObserver(function () {
+      if (document.body.scrollHeight === height) return;
+      height = document.body.scrollHeight;
+      if (node.isConnected) place('instant'); else stopAim();
+    });
+    watch.observe(document.body);
+    const ends = ['wheel', 'mousedown', 'keydown', 'touchstart'];
+    const timer = setTimeout(function () { stopAim(); }, 6000);
+    stopAim = function () {
+      watch.disconnect();
+      clearTimeout(timer);
+      ends.forEach(function (e) { window.removeEventListener(e, stopAim, true); });
+      stopAim = function () {};
+    };
+    ends.forEach(function (e) { window.addEventListener(e, stopAim, { capture: true, passive: true }); });
+  }
+
   /* ---------- API ---------- */
 
   function applyMode(mode) {
@@ -580,6 +732,11 @@
         if (e.buttons === 1 && (Math.abs(e.clientX - dragState.x) > 4 || Math.abs(e.clientY - dragState.y) > 4)) dragState.moved = true;
       });
       root.addEventListener('click', onClick);
+      document.addEventListener('mouseup', function (e) {
+        if (menuEl && menuEl.contains(e.target)) return;
+        setTimeout(onSelectionEnd, 0);
+      });
+      document.addEventListener('mousedown', function (e) { clearActive(); if (!(menuEl && menuEl.contains(e.target))) hideMenu(); });
       window.addEventListener('scroll', onScroll, { passive: true });
       window.addEventListener('resize', onScroll, { passive: true });
       state.listenersBound = true;
@@ -595,6 +752,8 @@
       if (!doc || !doc.paper) throw new Error('PaperLens.load: document.paper is required');
       const o = options || {};
       ensureRoot();
+      stopAim();
+      state.loadedAt = performance.now();
       state.doc = doc;
       if (!state.doc.translation) state.doc.translation = { targetLanguage: 'ko', paragraphs: {} };
       if (!state.doc.translation.paragraphs) state.doc.translation.paragraphs = {};
@@ -602,6 +761,7 @@
       if (bp && !bp.endsWith('/')) bp += '/';
       state.basePath = bp;
       state.embedded = !!o.embedded;
+      state.crumb = Array.isArray(o.crumb) ? o.crumb : [];
       document.documentElement.classList.toggle('pl-embedded', state.embedded);
       state.mathCache.clear();
       state.open = new Set();
@@ -663,6 +823,31 @@
       state.shiftTimer = setTimeout(function () { html.classList.remove('pl-shift'); }, 650);
     },
 
+    /* marks: [{ id, kind: "memo"|"ask", paragraphID, sentenceIDs }] */
+    setMarks: function (marks) {
+      state.marks = typeof marks === 'string' ? JSON.parse(marks) : (marks || []);
+      paintAllMarks();
+    },
+
+    scrollToSentence: function (pid, sids) {
+      const entry = state.rows.get(pid);
+      if (!entry) return;
+      const want = sids || [];
+      const cell = state.mode === 'compare' || entry.row.classList.contains('pl-open') ? entry.row : entry.ko;
+      const hits = Array.prototype.filter.call(cell.querySelectorAll('.pl-s'), function (n) {
+        return want.length === 0 || spanSids(n).some(function (id) { return want.indexOf(id) >= 0; });
+      });
+      const target = hits[0] || entry.row;
+      aimAt(target);
+      clearActive();
+      hits.forEach(function (n) { n.classList.add('pl-mark-active'); });
+    },
+
+    setCrumb: function (parts) {
+      state.crumb = Array.isArray(parts) ? parts : [];
+      paintCrumb();
+    },
+
     setFontSize: function (px) {
       preserveAnchor(function () { applyFontSize(px); });
     },
@@ -676,6 +861,7 @@
       const entry = state.rows.get(id);
       const target = entry ? entry.row : document.getElementById(id);
       if (!target) return false;
+      stopAim();
       const top = target.getBoundingClientRect().top + window.scrollY - stickyOffset() - (o.flash === false ? TOP_OFFSET : 24);
       window.scrollTo({ top: Math.max(0, top), behavior: o.behavior || 'auto' });
       if (o.flash !== false) {

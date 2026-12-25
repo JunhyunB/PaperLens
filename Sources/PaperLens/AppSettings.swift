@@ -25,6 +25,11 @@ struct AppSettings: Codable, Equatable {
     var papersFolder = "15_Papers"
     var translationsFolder = "11_Translations"
     var templatePath = "00_System/template/inbox 논문 템플릿.md"
+    /// Question panel: the agent picked last, and a model per agent (empty = that CLI's default).
+    var askAgent = "claude"
+    var askClaudeModel = ""
+    var askCodexModel = ""
+    var askAntigravityModel = ""
     /// False until the first-run setup sheet is finished (or skipped).
     var setupDone = false
 
@@ -74,17 +79,29 @@ struct AppSettings: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) { Self.defaults.set(data, forKey: Self.defaultsKey) }
     }
 
-    func makeProvider() -> any TranslationProvider {
+    /// Path typed in the settings for an account's tool; nil = find it.
+    func cliPath(_ account: CLIAccount) -> String? {
+        let path = account == .claude ? claudePath : account == .gpt ? codexPath : ""
+        return path.isEmpty ? nil : path
+    }
+
+    /// The chosen effort, unless the chosen model does not have that level.
+    func codexEffort(models list: ModelList?) -> String? {
+        if let list { return list.effort(codexEffort, model: codexModel) }
+        return codexEffort.isEmpty ? nil : codexEffort
+    }
+
+    func makeProvider(models: [CLIAccount: ModelList]) -> any TranslationProvider {
         let timeout = TimeInterval(max(30, timeoutSeconds))
         switch providerID {
         case "codex-cli":
             return CodexCLIProvider(model: codexModel.isEmpty ? nil : codexModel,
-                                    executableOverride: codexPath.isEmpty ? nil : codexPath,
+                                    executableOverride: cliPath(.gpt),
                                     timeout: timeout,
-                                    reasoningEffort: codexEffort.isEmpty ? nil : codexEffort)
+                                    reasoningEffort: codexEffort(models: models[.gpt]))
         default:
             return ClaudeCLIProvider(model: claudeModel.isEmpty ? nil : claudeModel,
-                                     executableOverride: claudePath.isEmpty ? nil : claudePath,
+                                     executableOverride: cliPath(.claude),
                                      timeout: timeout)
         }
     }
