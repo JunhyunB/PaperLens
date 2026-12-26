@@ -204,7 +204,8 @@ struct SidebarOutline: NSViewRepresentable {
                 return AnyView(FolderRow(name: f?.name ?? "", count: f?.papers.count ?? 0, open: f?.collapsed == false))
             }
             guard let entry = store.entry(n.id) else { return AnyView(EmptyView()) }
-            return AnyView(LibraryRow(entry: entry, active: store.activeTaskIDs.contains(n.id), selected: store.selectedID == n.id, notes: store.noteCounts[n.id], note: store.rowNote(entry)))
+            return AnyView(LibraryRow(entry: entry, active: store.activeTaskIDs.contains(n.id), selected: store.selectedID == n.id, notes: store.noteCounts[n.id], note: store.rowNote(entry),
+                                      bookmark: store.bookmarks[n.id]))
         }
 
         // MARK: Data

@@ -449,8 +449,10 @@ button:focus-visible, .pl-table-scroll:focus-visible {
   color: var(--pl-muted);
   font: inherit;
   font-size: 0.82em;
-  cursor: default;
+  cursor: pointer;
 }
+.pl-img-again { color: var(--pl-accent); font-weight: 500; }
+.pl-img-missing:hover .pl-img-again { text-decoration: underline; text-underline-offset: 3px; }
 .pl-k-caption > .pl-cell {
   font-size: 0.9em;
   color: var(--pl-fg-2);
@@ -553,3 +555,31 @@ button:focus-visible, .pl-table-scroll:focus-visible {
 .pl-menu-btn:hover { background: var(--pl-quiet-bg); }
 .pl-menu-memo::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: rgb(255, 204, 0); }
 .pl-menu-ask::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-accent); }
+
+/* ---------- the bookmark: "여기까지 읽음" ---------- */
+/* Same red as the bar in the list (Theme.swift, PL.read) */
+:root { --pl-read: #d9402f; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --pl-read: #f0604f; } }
+:root[data-theme="dark"] { --pl-read: #f0604f; }
+.pl-row.pl-read { opacity: 0.62; }
+.pl-line, .pl-ghost {
+  display: flex; align-items: center; gap: 8px; height: 22px;
+  font-size: 11.5px; line-height: 22px; white-space: nowrap; font-family: var(--pl-font);
+  color: var(--pl-read); cursor: pointer; user-select: none; -webkit-user-select: none;
+}
+.pl-line { position: relative; margin: -0.45rem 0 0.75rem; font-variant-numeric: tabular-nums; animation: pl-line-in 0.3s ease-out; }
+.pl-section + .pl-line, .pl-abstract + .pl-line, .pl-figure + .pl-line, .pl-tableblock + .pl-line { margin-top: 0; }
+.pl-line b, .pl-ghost b { font-weight: 600; }
+.pl-line span { color: var(--pl-muted); }
+.pl-line::before, .pl-line::after { content: ""; height: 1.5px; background: var(--pl-read); }
+/* from the edge of the sheet to the text, and from the label to the other edge */
+.pl-line::before { position: absolute; right: calc(100% + 10px); width: calc((var(--pl-sheet, 100vw) - 100%) / 2 - 10px); }
+.pl-line::after { flex: 1; margin-right: calc((100% - var(--pl-sheet, 100vw)) / 2); }
+.pl-line:hover { filter: brightness(1.12); }
+@keyframes pl-line-in { from { opacity: 0; transform: scaleX(0.985); } }
+@media (prefers-reduced-motion: reduce) { .pl-line { animation: none; } }
+/* where a click would put it */
+.pl-ghost { position: absolute; display: none; pointer-events: none; opacity: 0.85; }
+.pl-ghost::before { content: ""; order: -1; flex: 1; border-top: 1px dashed var(--pl-read); }
+.pl-ghost b { padding: 0 9px; line-height: 19px; font-size: 11px; font-weight: 500; border-radius: 999px; border: 1px solid var(--pl-read); background: var(--pl-bg); }
+.pl-at-gap, .pl-at-gap .pl-cell { cursor: pointer; }

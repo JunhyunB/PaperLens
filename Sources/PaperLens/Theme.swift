@@ -36,6 +36,9 @@ enum PL {
     static let hover = Color(nsColor: hoverNS)
     static let accent = Color(nsColor: accentNS)
     static let memo = Color(nsColor: ns(0xe9b400, 0xe0a81c))
+    /// "여기까지 읽음": the line in the text and the bar in the list (reader.css and webpage.js repeat it).
+    static let readNS = ns(0xd9402f, 0xf0604f)
+    static let read = Color(nsColor: readNS)
     /// Ground of the words a search found.
     static let found = Color(nsColor: ns(NSColor.systemYellow.withAlphaComponent(0.42), NSColor.systemYellow.withAlphaComponent(0.3)))
     static let good = Color(nsColor: ns(0x22a55a, 0x3ecf79))
@@ -235,15 +238,26 @@ extension View {
 struct Bar: View {
     let value: Double
     var color = PL.accent
+    var height: CGFloat = 4
+    var label = "번역 진행"
 
     var body: some View {
         GeometryReader { g in
             Capsule().fill(PL.track)
                 .overlay(alignment: .leading) { Capsule().fill(color).frame(width: max(4, g.size.width * min(1, max(0, value)))) }
         }
-        .frame(height: 4)
+        .frame(height: height)
         .accessibilityElement()
-        .accessibilityLabel("번역 진행")
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int((value * 100).rounded()))%")
+    }
+}
+
+extension NSColor {
+    /// The light or dark side of a colour, whatever the appearance is.
+    func resolved(dark: Bool) -> NSColor {
+        var out = self
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance { out = self.usingColorSpace(.sRGB) ?? self }
+        return out
     }
 }

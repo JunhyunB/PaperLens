@@ -13,11 +13,11 @@ public enum ReaderBundle {
         return url
     }
 
-    /// A short hash of reader.js + reader.css, used to detect stale installed copies.
+    /// A short hash of the pages, used to detect stale installed copies.
     public static func version() throws -> String {
         let root = try resourceURL()
         var data = Data()
-        for name in ["reader.js", "reader.css", "reader.html"] {
+        for name in ["reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css"] {
             data.append((try? Data(contentsOf: root.appendingPathComponent(name))) ?? Data())
         }
         return String(Hashing.sha256(data).prefix(12))
@@ -60,6 +60,7 @@ public enum ReaderBundle {
         <title>\(title)</title>
         <link rel="stylesheet" href="\(readerHref)/katex/katex.min.css">
         <link rel="stylesheet" href="\(readerHref)/reader.css">
+        <link rel="stylesheet" href="\(readerHref)/drawing.css">
         <script src="\(readerHref)/katex/katex.min.js"></script>
         <script>window.__PAPERLENS_BOOT__ = { document: \(jsonText), options: { basePath: "./", mode: "\(mode)", embedded: false } };</script>
         <script src="\(readerHref)/reader.js"></script>

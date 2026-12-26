@@ -9,8 +9,13 @@ struct LayoutPDFView: NSViewRepresentable {
     let translatedURL: URL
     let index: LayoutRenderIndex?
     let reloadToken: Int
+    /// Blocks of the original, for finding its figures.
+    var model: LayoutModel? = nil
     var marks: [PaperNotes.Mark] = []
     var jump: LayoutJump?
+    /// Paragraph id of the title: no place to stop reading at.
+    var title = ""
+    var bookmark: BookmarkLine?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -33,15 +38,26 @@ struct LayoutPDFView: NSViewRepresentable {
         c.original.onHover = { [weak c] page, point in c?.hovered(side: .original, page: page, point: point) }
         c.translated.onSelection = { [weak c] selection, point in c?.selected(side: .translated, selection: selection, at: point) }
         c.original.onSelection = { [weak c] selection, point in c?.selected(side: .original, selection: selection, at: point) }
+        for view in [c.translated, c.original] {
+            view.onTap = { [weak c] page, point in c?.tapped(page, point) }
+            view.isGap = { [weak c] page, point in c?.gap(page, point) != nil }
+            view.isPicture = { [weak c] page, point in c?.picture(page, point) != nil }
+        }
         c.load(original: originalURL, translated: translatedURL, token: reloadToken, index: index)
+        c.findPictures(model)
+        c.findEnds(model, title: title)
         c.setMarks(marks)
+        c.setBookmark(bookmark, waiting: jump)
         c.jump(jump)
         return split
     }
 
     func updateNSView(_ view: NSSplitView, context: Context) {
         context.coordinator.load(original: originalURL, translated: translatedURL, token: reloadToken, index: index)
+        context.coordinator.findPictures(model)
+        context.coordinator.findEnds(model, title: title)
         context.coordinator.setMarks(marks)
+        context.coordinator.setBookmark(bookmark, waiting: jump)
         context.coordinator.jump(jump)
     }
 
@@ -77,9 +93,16 @@ struct LayoutPDFView: NSViewRepresentable {
                     AppStore.shared.findReported(found: a || b, token: request.token)
                 }
             }
+            bookmarkObserver = NotificationCenter.default.addObserver(forName: .paperLensBookmark, object: nil, queue: .main) { [weak self] note in
+                guard let request = note.userInfo?["request"] as? BookmarkRequest else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.translated.window != nil else { return }
+                    if request == .here { self.bookmarkHere() } else { self.showBookmark() }
+                }
+            }
         }
 
-        deinit { if let findObserver { NotificationCenter.default.removeObserver(findObserver) } }
+        deinit { [findObserver, bookmarkObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
 
         func load(original: URL, translated: URL, token: Int, index: LayoutRenderIndex?) {
             if self.index != index { marksPainted = false }
@@ -89,12 +112,15 @@ struct LayoutPDFView: NSViewRepresentable {
                 shown = nil
                 self.original.document = PDFDocument(url: original)
                 marksPainted = false
+                bookmarkPainted = false
+                opening = true
             }
             if translatedURL != translated || self.token != token {
                 translatedURL = translated
                 self.token = token
                 clear(&clickHighlights); clear(&hoverHighlights); hoverKey = nil
                 marksPainted = false
+                bookmarkPainted = false
                 self.translated.hideBar()
                 // Keep the reading position across re-renders.
                 let destination = self.translated.currentDestination
@@ -110,6 +136,150 @@ struct LayoutPDFView: NSViewRepresentable {
         private func clear(_ list: inout [(PDFPage, PDFAnnotation)]) {
             for (page, a) in list { page.removeAnnotation(a) }
             list = []
+        }
+
+        // MARK: Figures
+
+        private var pictures: LayoutPictures?
+        private var picturesOf: URL?
+
+        /// Looks for the figures in the background: a long paper takes a second or two.
+        func findPictures(_ model: LayoutModel?) {
+            guard let url = originalURL, picturesOf != url, let model else { return }
+            picturesOf = url
+            pictures = nil
+            Task { [weak self] in
+                let found = await Task.detached(priority: .utility) { PDFDocument(url: url).map { LayoutFigures.find(in: model, pdf: $0) } ?? [] }.value
+                guard let self, self.originalURL == url, !found.isEmpty, let folder = try? AppStore.shared.pictureFolder() else { return }
+                self.pictures = LayoutPictures(figures: found, pdf: url, directory: folder)
+            }
+        }
+
+        /// The figure at a place on either PDF: both have it at the same spot. Translated text wins.
+        func picture(_ page: PDFPage, _ point: CGPoint) -> LayoutFigure? {
+            guard gap(page, point) == nil, let pictures, let index = page.document?.index(for: page) else { return nil }
+            let side: Side = page.document === translated.document ? .translated : .original
+            return hit(side: side, page: page, point: point) == nil ? pictures.figure(at: point, page: index) : nil
+        }
+
+        func openPicture(_ page: PDFPage, _ point: CGPoint) {
+            let store = AppStore.shared
+            guard let pictures, let f = picture(page, point), let id = store.selectedID, let doc = store.document(for: id) else { return }
+            let views = [translated, original]
+            views.forEach { $0.resting = true }
+            store.showPictures(doc.pictures(of: pictures.figures), in: pictures.directory, from: pictures, at: FigurePick(figure: f.id, path: f.path)) {
+                views.forEach { $0.resting = false }
+            }
+        }
+
+        // MARK: Bookmark ("여기까지 읽음")
+
+        private var ends: LayoutEnds?
+        private var endsOf: URL?
+        private var bookmark: BookmarkLine?
+        private var bookmarkPainted = false
+        private var bookmarkMarks: [(PDFPage, PDFAnnotation)] = []
+        private var ghost: [(PDFPage, PDFAnnotation)] = []
+        private var ghostID: String?
+        private var ghostTimer: DispatchWorkItem?
+        /// The PDF was just opened: it goes to the bookmark.
+        private var opening = false
+        private var bookmarkObserver: NSObjectProtocol?
+
+        func findEnds(_ model: LayoutModel?, title: String) {
+            guard let url = originalURL, endsOf != url, let model else { return }
+            endsOf = url
+            ends = LayoutEnds(model, title: title)
+            bookmarkPainted = false
+        }
+
+        /// The line, and what was read before it a little fainter, on both PDFs.
+        func setBookmark(_ new: BookmarkLine?, waiting jump: LayoutJump?) {
+            guard new != bookmark || !bookmarkPainted, ends != nil else { return }
+            bookmark = new
+            bookmarkPainted = true
+            clear(&bookmarkMarks)
+            hideGhost()
+            guard let new, let end = ends?.end(of: new.id) else { opening = false; return }
+            for view in [translated, original] {
+                guard let doc = view.document, let page = doc.page(at: end.page) else { continue }
+                for i in 0..<end.page { if let p = doc.page(at: i) { let b = p.bounds(for: .mediaBox); add(ReadVeil([b], page: b), to: p, &bookmarkMarks) } }
+                add(ReadVeil(ends?.readBlocks(of: new.id) ?? [], page: page.bounds(for: .mediaBox)), to: page, &bookmarkMarks)
+                add(ReadingLine(end, when: new.when), to: page, &bookmarkMarks)
+            }
+            guard opening else { return }
+            opening = false
+            guard !new.finished, jump == nil || jump?.token == jumpToken else { return }
+            // The views have no size yet.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in if self?.bookmark == new { self?.showBookmark() } }
+        }
+
+        private func add(_ a: PDFAnnotation, to page: PDFPage, _ list: inout [(PDFPage, PDFAnnotation)]) {
+            page.addAnnotation(a)
+            list.append((page, a))
+        }
+
+        func showBookmark() {
+            guard let end = bookmark.flatMap({ ends?.end(of: $0.id) }) else { return }
+            let place = PageRect(page: end.page, rect: CGRect(x: end.left, y: end.y, width: end.right - end.left, height: 1))
+            scroll(translated, to: place)
+            scroll(original, to: place)
+        }
+
+        /// The space between paragraphs at a point: both PDFs have it at the same spot.
+        func gap(_ page: PDFPage, _ point: CGPoint) -> LayoutEnds.End? {
+            guard let index = page.document?.index(for: page) else { return nil }
+            return ends?.end(at: point, page: index)
+        }
+
+        func tapped(_ page: PDFPage, _ point: CGPoint) {
+            if let end = gap(page, point) { choose(end) } else { openPicture(page, point) }
+        }
+
+        private func choose(_ end: LayoutEnds.End) {
+            hideGhost()
+            AppStore.shared.setBookmark(end.paragraphID == bookmark?.id ? nil : end.paragraphID)
+        }
+
+        /// The paragraph under the pointer; without a pointer on a page, the one at the middle of the window.
+        private func bookmarkHere() {
+            var place: (PDFPage, CGPoint)?
+            for view in [translated, original] {
+                guard let mouse = view.window?.mouseLocationOutsideOfEventStream else { continue }
+                let local = view.convert(mouse, from: nil)
+                if view.bounds.contains(local), let page = view.page(for: local, nearest: false) { place = (page, view.convert(local, to: page)) }
+            }
+            if place == nil {
+                let local = NSPoint(x: translated.bounds.width * 0.3, y: translated.bounds.height * (translated.isFlipped ? 0.45 : 0.55))
+                if let page = translated.page(for: local, nearest: true) { place = (page, translated.convert(local, to: page)) }
+            }
+            guard let (page, point) = place, let index = page.document?.index(for: page) else { return }
+            let side: Side = page.document === translated.document ? .translated : .original
+            let under = hit(side: side, page: page, point: point).flatMap { ends?.end(of: $0.paragraphID) }
+            if let end = under ?? ends?.nearest(to: point, page: index) { choose(end) }
+        }
+
+        private func showGhost(_ end: LayoutEnds.End) {
+            guard ghostID != end.paragraphID else { return }
+            hideGhost()
+            guard end.paragraphID != bookmark?.id else { return }
+            ghostID = end.paragraphID
+            // Not while the pointer only passes.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                for view in [self.translated, self.original] {
+                    if let page = view.document?.page(at: end.page) { self.add(ReadingLine(end, when: nil), to: page, &self.ghost) }
+                }
+            }
+            ghostTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.11, execute: work)
+        }
+
+        private func hideGhost() {
+            ghostTimer?.cancel()
+            ghostTimer = nil
+            ghostID = nil
+            clear(&ghost)
         }
 
         // MARK: Memos and questions
@@ -222,7 +392,9 @@ struct LayoutPDFView: NSViewRepresentable {
         // MARK: Interaction
 
         func hovered(side: Side, page: PDFPage, point: CGPoint) {
-            guard let h = hit(side: side, page: page, point: point) else {
+            let between = gap(page, point)
+            if let between { showGhost(between) } else { hideGhost() }
+            guard between == nil, let h = hit(side: side, page: page, point: point) else {
                 if hoverKey != nil { clear(&hoverHighlights); hoverKey = nil }
                 return
             }
@@ -238,7 +410,7 @@ struct LayoutPDFView: NSViewRepresentable {
         func clicked(side: Side, page: PDFPage, point: CGPoint) {
             shown = nil
             clear(&clickHighlights)
-            guard let h = hit(side: side, page: page, point: point) else { return }
+            guard gap(page, point) == nil, let h = hit(side: side, page: page, point: point) else { return }
             let wanted = Set(h.sourceIDs)
             let opened = marks.filter { $0.paragraphID == h.paragraphID && ($0.sentenceIDs.isEmpty || !wanted.isDisjoint(with: $0.sentenceIDs)) }
             if !opened.isEmpty { AppStore.shared.openMarks(opened.map { $0.kind.rawValue + ":" + $0.id }) }
@@ -291,6 +463,12 @@ final class SentencePDFView: PDFView {
     var onHover: ((PDFPage, CGPoint) -> Void)?
     /// A drag ended with text selected: the selection and the pointer position in this view.
     var onSelection: ((PDFSelection, NSPoint) -> Void)?
+    /// A click (not a drag) that may be on a figure or between two paragraphs.
+    var onTap: ((PDFPage, CGPoint) -> Void)?
+    var isGap: ((PDFPage, CGPoint) -> Bool)?
+    var isPicture: ((PDFPage, CGPoint) -> Bool)?
+    /// Something covers this view: it does not follow the mouse.
+    var resting = false
     private var tracking: NSTrackingArea?
     private var bar: SelectionBar?
     private var downAt = NSPoint.zero
@@ -309,7 +487,10 @@ final class SentencePDFView: PDFView {
         super.mouseDown(with: event)
         report(event, handler: onClick)
         // PDFView may track the whole drag inside mouseDown, in which case mouseUp never arrives here.
-        selectionEnded(at: window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? downAt)
+        let last = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp && $0.window === window ? $0.locationInWindow : nil }
+        let up = (last ?? window?.mouseLocationOutsideOfEventStream).map { convert($0, from: nil) } ?? downAt
+        selectionEnded(at: up)
+        if event.clickCount == 1, hypot(up.x - downAt.x, up.y - downAt.y) < 4 { report(event, handler: onTap) }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -351,8 +532,12 @@ final class SentencePDFView: PDFView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard !resting else { return }
         super.mouseMoved(with: event)
         report(event, handler: onHover)
+        report(event) { page, point in
+            if self.isPicture?(page, point) == true { NSCursor.zoomIn.set() } else if self.isGap?(page, point) == true { NSCursor.pointingHand.set() }
+        }
     }
 
     private func report(_ event: NSEvent, handler: ((PDFPage, CGPoint) -> Void)?) {

@@ -79,16 +79,17 @@ public struct Conversation: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// Memos and questions of one paper: `notes.json` in the paper's directory.
+/// Memos, questions and the bookmark of one paper: `notes.json` in the paper's directory.
 public struct PaperNotes: Codable, Hashable, Sendable {
     public static let fileName = "notes.json"
     public var version = 1
     public var memos: [Memo] = []
     public var conversations: [Conversation] = []
+    public var bookmark: Bookmark?
 
     public init() {}
 
-    public var isEmpty: Bool { memos.isEmpty && conversations.isEmpty }
+    public var isEmpty: Bool { memos.isEmpty && conversations.isEmpty && bookmark == nil }
 
     public static func load(from directory: URL) -> PaperNotes {
         let url = directory.appendingPathComponent(fileName)
@@ -110,36 +111,38 @@ public struct PaperNotes: Codable, Hashable, Sendable {
     /// anchors could not be found (they keep their text and are marked `missing`).
     @discardableResult
     public mutating func reanchor(in paper: Paper) -> Int {
-        let paragraphs = paper.translatableParagraphs()
-        let byID = Dictionary(paragraphs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var lost = 0
         func fix(_ anchor: NoteAnchor) -> NoteAnchor {
             var a = anchor
-            let want = Self.key(a.source)
-            // The old place first, so repeated text stays where it was.
-            let candidates = (byID[a.paragraphID].map { [$0] } ?? []) + paragraphs
-            for p in candidates {
-                if a.sentenceIDs.isEmpty {
-                    if Self.key(p.sentences.map(\.text).joined(separator: " ")) == want { a.paragraphID = p.id; a.missing = nil; return a }
-                    continue
-                }
-                let n = a.sentenceIDs.count
-                guard n <= p.sentences.count else { continue }
-                for start in 0...(p.sentences.count - n) {
-                    let run = p.sentences[start..<(start + n)]
-                    if Self.key(run.map(\.text).joined(separator: " ")) == want {
-                        a.paragraphID = p.id; a.sentenceIDs = run.map(\.id); a.missing = nil
-                        return a
-                    }
-                }
-            }
-            a.missing = true
-            lost += 1
+            if !Self.find(&a, in: paper) { a.missing = true; lost += 1 }
             return a
         }
         for i in memos.indices { if let a = memos[i].anchor { memos[i].anchor = fix(a) } }
         for i in conversations.indices { if let a = conversations[i].anchor { conversations[i].anchor = fix(a) } }
         return lost
+    }
+
+    /// Puts an anchor on the sentences that have its source text now; false when they are gone.
+    static func find(_ a: inout NoteAnchor, in paper: Paper) -> Bool {
+        let paragraphs = paper.translatableParagraphs()
+        let want = key(a.source)
+        // The old place first, so repeated text stays where it was.
+        for p in paragraphs.filter({ $0.id == a.paragraphID }) + paragraphs {
+            if a.sentenceIDs.isEmpty {
+                guard key(p.text) == want else { continue }
+                a.paragraphID = p.id; a.missing = nil
+                return true
+            }
+            let n = a.sentenceIDs.count
+            guard n <= p.sentences.count else { continue }
+            for start in 0...(p.sentences.count - n) {
+                let run = p.sentences[start..<(start + n)]
+                guard key(run.map(\.text).joined(separator: " ")) == want else { continue }
+                a.paragraphID = p.id; a.sentenceIDs = run.map(\.id); a.missing = nil
+                return true
+            }
+        }
+        return false
     }
 
     private static func key(_ text: String) -> String {

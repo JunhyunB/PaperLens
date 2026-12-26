@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import WebKit
 import PaperLensCore
@@ -22,6 +23,9 @@ enum DebugHooks {
         if let tool = env["PAPERLENS_UI_MODELS"], !tool.isEmpty { modelsTour(into: dir, claude: tool, store: store); return }
         if let tool = env["PAPERLENS_UI_WAITS"], !tool.isEmpty { waitsTour(into: dir, claude: tool, store: store); return }
         if env["PAPERLENS_UI_SEARCH"] == "1" { searchTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_IMAGES"] == "1" { imagesTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_FIGURES"] == "1" { figuresTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_BOOKMARK"] == "1" { bookmarkTour(into: dir, store: store); return }
         if let fakes = env["PAPERLENS_UI_ACCOUNTS"], !fakes.isEmpty { accountsTour(into: dir, fakes: URL(fileURLWithPath: fakes), store: store); return }
         after(1.5) {
             NSApp.windows.first { $0.isVisible && $0.contentView != nil }?.setContentSize(NSSize(width: 1500, height: 900))
@@ -287,6 +291,448 @@ enum DebugHooks {
             }
             let clicks = await click(in: window, store: store)
             try? (hits(in: window) + "\n" + clicks).write(to: dir.appendingPathComponent("hits.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_IMAGES=1 (+ PAPERLENS_UI_PICK): a paper with missing figures, before and after they are downloaded
+    /// at launch. If they were asked for today already, presses "다시 받기" in the text instead.
+    private static func imagesTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        var lines: [String] = []
+        func note(_ name: String) async {
+            let js = """
+            (function () { const m = [...document.querySelectorAll('.pl-img-missing')], i = [...document.querySelectorAll('.pl-img-btn img')];
+              return m.length + ' missing "' + (m[0] ? m[0].textContent : '') + '", ' + i.filter(x => x.naturalWidth > 0).length + ' of ' + i.length + ' pictures drawn'; })()
+            """
+            let state = (try? await store.reader.webView.evaluateJavaScript(js)) as? String ?? "?"
+            lines.append("\(name): \(state); on disk missing=\(store.selectedID.map { store.hasMissingImages($0) } ?? false) message=\(store.statusMessage ?? "-")")
+            _ = captureWindow(window, to: dir.appendingPathComponent("images-\(name).png"))
+        }
+        func js(_ code: String) async { _ = try? await store.reader.webView.evaluateJavaScript(code + "; true") }
+        Task { @MainActor in
+            window.setContentSize(NSSize(width: 1300, height: 860))
+            let pick = ProcessInfo.processInfo.environment["PAPERLENS_UI_PICK"] ?? ""
+            store.selectedID = store.library.first { store.hasMissingImages($0.id) && $0.id.contains(pick) }?.id
+            store.setMode(.translation)
+            try? await Task.sleep(for: .seconds(2.5))
+            await js("document.querySelector('.pl-img-missing')?.scrollIntoView({ block: 'center' })")
+            try? await Task.sleep(for: .seconds(0.4))
+            await note("before")
+            if let id = store.selectedID, store.imageTasks[id] == nil { await js("document.querySelector('.pl-img-missing')?.click()") }
+            for _ in 0..<300 {
+                try? await Task.sleep(for: .seconds(0.1))
+                if let id = store.selectedID, store.imageTasks[id] != nil { break }
+            }
+            await note("coming")
+            while let id = store.selectedID, store.imageTasks[id] != nil { try? await Task.sleep(for: .seconds(0.1)) }
+            try? await Task.sleep(for: .seconds(1.5))
+            await note("after")
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("images.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_FIGURES=1: the figure viewer by mouse, keys and trackpad (+ PAPERLENS_UI_PICK for the paper,
+    /// PAPERLENS_UI_THEME; for web pages and layout PDFs PAPERLENS_UI_PICTURE=<nth>, PAPERLENS_UI_SIDE=0|1), on a clipboard of its own. Writes figures.txt, pictures of the windows, and
+    /// with PAPERLENS_UI_DRAWINGS=<n> the drawings of the first n figures as the PNG a copy would give, and as PDF.
+    private static func figuresTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        let env = ProcessInfo.processInfo.environment
+        var lines: [String] = [] {
+            didSet { try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("figures.txt"), atomically: true, encoding: .utf8) }
+        }
+        let board = NSPasteboard(name: NSPasteboard.Name("paperlens.test.\(getpid())"))
+        FigureViewer.clipboard = board
+        var viewer: FigureViewer { store.figures }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func state(_ v: FigureViewer) async -> String {
+            let js = "(() => { const s = Viewer.state(); return `${s.at + 1}/${s.count} \"${s.title}\" ${Math.round(s.scale * 1000) / 10}% at ${Math.round(s.x)},${Math.round(s.y)} of ${Math.round(s.w)}x${Math.round(s.h)} fitted=${s.fitted} caption=${s.captionShown} ${s.caption.length} chars copy=\"${document.getElementById('copy').textContent}\" toast=\"${document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent}\"`; })()"
+            return (try? await v.webView.evaluateJavaScript(js)) as? String ?? "?"
+        }
+        func note(_ what: String, _ v: FigureViewer? = nil) async {
+            let v = v ?? viewer
+            lines.append("\(what): open=\(v.isOpen) \(await state(v)) | windows=\(viewer.windows.count) tools=\(Int(v.toolsWidth)) front=\(NSApp.keyWindow?.title.prefix(40) ?? "-") focus=\(NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "-")")
+        }
+        func shot(_ name: String, _ w: NSWindow? = nil) { _ = captureWindow(w ?? window, to: dir.appendingPathComponent("fig-\(name).png")) }
+        // PAPERLENS_UI_QUIET=1: the window stays behind the apps in use, and events go to its views directly.
+        let quiet = env["PAPERLENS_UI_QUIET"] == "1"
+        var pressed: NSView?
+        func send(_ e: NSEvent, to w: NSWindow) {
+            guard quiet else { NSApp.postEvent(e, atStart: false); return }
+            switch e.type {
+            case .keyDown:
+                if e.modifierFlags.contains(.command), w.performKeyEquivalent(with: e) || NSApp.mainMenu?.performKeyEquivalent(with: e) == true { return }
+                w.firstResponder?.keyDown(with: e)
+            case .keyUp: w.firstResponder?.keyUp(with: e)
+            case .leftMouseDown:
+                pressed = w.contentView?.superview?.hitTest(e.locationInWindow)
+                // A PDF view follows the mouse inside mouseDown until it finds the release waiting.
+                if pressed.map({ String(describing: Swift.type(of: $0)).hasPrefix("PDF") }) == true,
+                   let up = NSEvent.mouseEvent(with: .leftMouseUp, location: e.locationInWindow, modifierFlags: [], timestamp: e.timestamp + 0.05, windowNumber: w.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: e.clickCount, pressure: 0) { NSApp.postEvent(up, atStart: false) }
+                pressed?.mouseDown(with: e)
+            case .leftMouseDragged: pressed?.mouseDragged(with: e)
+            case .leftMouseUp: pressed?.mouseUp(with: e)
+            case .rightMouseDown: w.contentView?.superview?.hitTest(e.locationInWindow)?.rightMouseDown(with: e)
+            case .rightMouseUp: w.contentView?.superview?.hitTest(e.locationInWindow)?.rightMouseUp(with: e)
+            default: break
+            }
+        }
+        func key(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], in w: NSWindow? = nil) async {
+            let w = w ?? window
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { send(e, to: w) }
+            }
+            await wait(0.45)
+        }
+        func mouse(_ steps: [(NSEvent.EventType, CGFloat, CGFloat)], clicks: Int = 1, in w: NSWindow? = nil) async {
+            let w = w ?? window
+            for (type, x, y) in steps {
+                if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: w.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) { send(e, to: w) }
+                await wait(0.03)
+            }
+            await wait(0.4)
+        }
+        // Why a click may not arrive: another app in front, the person at the desk using the mouse, or a view on top.
+        func condition(_ p: NSPoint, _ w: NSWindow) -> String {
+            let hand = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+            let view = w.contentView?.superview?.hitTest(p).map { String(describing: type(of: $0)) } ?? "nothing"
+            return String(format: "active=\(NSApp.isActive) key=\(w.isKeyWindow) on \(view), last real input %.1f s ago", hand)
+        }
+        func press(_ x: CGFloat, _ y: CGFloat, in w: NSWindow? = nil) async {
+            lines.append("  press: " + condition(NSPoint(x: x, y: (w ?? window).frame.height - y), w ?? window))
+            await mouse([(.leftMouseDown, x, y), (.leftMouseUp, x, y)], in: w)
+        }
+        func button(_ id: String, _ v: FigureViewer? = nil) async {
+            let v = v ?? viewer
+            let r = (try? await v.webView.evaluateJavaScript("(() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")) as? [Double] ?? [0, 0]
+            await press(r[0], r[1], in: v.webView.window)
+        }
+        // Trackpad events cannot be made with NSEvent: a scroll with CGEvent, a pinch with its raw fields.
+        func scroll(_ dx: Int32, _ dy: Int32, _ x: CGFloat, _ y: CGFloat) {
+            guard let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
+            let p = window.convertPoint(toScreen: NSPoint(x: x, y: window.frame.height - y))
+            c.location = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y)
+            if let e = NSEvent(cgEvent: c) { viewer.webView.scrollWheel(with: e) }
+        }
+        func pinch(_ amount: Double) -> String {
+            guard let c = CGEvent(source: nil), let type = CGEventType(rawValue: 29), let kind = CGEventField(rawValue: 110), let value = CGEventField(rawValue: 113) else { return "no event" }
+            c.type = type
+            c.setIntegerValueField(kind, value: 8)
+            c.setDoubleValueField(value, value: amount)
+            guard let e = NSEvent(cgEvent: c), e.type == .magnify else { return "not a magnify event" }
+            viewer.webView.magnify(with: e)
+            return "magnification \(e.magnification)"
+        }
+        Task { @MainActor in
+            store.settings.theme = env["PAPERLENS_UI_THEME"] ?? "light"
+            store.applyTheme()
+            window.setContentSize(NSSize(width: 1300, height: 860))
+            let pick = env["PAPERLENS_UI_PICK"] ?? ""
+            store.selectedID = store.library.first { $0.id.contains(pick) && (store.document(for: $0.id)?.paper.figures.isEmpty == false || store.isWeb($0.id) || store.layoutModel(for: $0.id) != nil) }?.id
+            let id = store.selectedID ?? "", isWeb = store.isWeb(id), isLayout = store.layoutModel(for: id) != nil
+            store.setMode(env["PAPERLENS_UI_MODE"].flatMap(ReaderMode.init(rawValue:)) ?? (isLayout ? .layoutPDF : .translation))
+            await wait(isWeb ? 9 : isLayout ? 5 : 2.5)
+            // Keys and clicks only reach a window in front.
+            for _ in 0..<40 where !quiet && !(NSApp.isActive && window.isKeyWindow) {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                await wait(0.5)
+            }
+            lines.append("in front: \(NSApp.isActive && window.isKeyWindow)")
+            let reader = store.reader.webView
+            // Web pages and layout PDFs: which picture to click, and in compare mode on which side.
+            let nth = Int(env["PAPERLENS_UI_PICTURE"] ?? "") ?? 0, side = Int(env["PAPERLENS_UI_SIDE"] ?? "") ?? 0
+            func all<T: NSView>(_ type: T.Type, in v: NSView?) -> [T] { (v as? T).map { [$0] } ?? (v?.subviews ?? []).flatMap { all(type, in: $0) } }
+            @MainActor func spot() async -> NSPoint {
+                if isWeb {
+                    let pages = all(PageWebView.self, in: window.contentView)
+                    guard pages.indices.contains(side) else { lines.append("no page"); return .zero }
+                    let js = """
+                    (() => { const big = [...document.querySelectorAll('img, svg')].filter(e => { const r = e.getBoundingClientRect(); return r.width >= 120 && r.height >= 60 && !e.closest('a, nav, footer, button') && (e.tagName === 'IMG' || e.closest('figure')); });
+                      const e = big[\(nth)]; if (!e) return [0, 0]; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [r.left + r.width * 0.5, r.top + r.height * 0.4]; })()
+                    """
+                    let r = (try? await pages[side].evaluateJavaScript(js)) as? [Double] ?? [0, 0]
+                    await wait(0.6)
+                    return pages[side].convert(NSPoint(x: r[0], y: r[1]), to: nil)
+                }
+                let views = all(SentencePDFView.self, in: window.contentView)
+                guard views.indices.contains(side), let url = store.selectedPDFURL, let pdf = PDFDocument(url: url), let model = store.layoutModel(for: id) else { lines.append("no pdf"); return .zero }
+                let found = LayoutFigures.find(in: model, pdf: pdf)
+                guard found.indices.contains(nth), let page = views[side].document?.page(at: found[nth].page) else { return .zero }
+                views[side].go(to: found[nth].rect.insetBy(dx: 0, dy: -60), on: page)
+                await wait(0.6)
+                return views[side].convert(views[side].convert(CGPoint(x: found[nth].rect.midX, y: found[nth].rect.midY), from: page), to: nil)
+            }
+            @MainActor func openFirst(_ n: Int = 0) async {
+                if !isWeb, !isLayout { _ = try? await reader.evaluateJavaScript("(() => { const b = document.querySelectorAll('.pl-img-btn')[\(n)]; b.scrollIntoView({ block: 'center' }); })(); true") }
+                await wait(0.5)
+                let r = (try? await reader.evaluateJavaScript("(() => { const r = document.querySelectorAll('.pl-img-btn')[\(n)].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")) as? [Double] ?? [0, 0]
+                let p = isWeb || isLayout ? await spot() : reader.convert(NSPoint(x: r[0], y: r[1]), to: nil)
+                if isWeb || isLayout { shot("0-page") }
+                lines.append("  press: " + condition(p, window))
+                let from = Date()
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { send(e, to: window) }
+                }
+                for _ in 0..<300 {
+                    await wait(0.01)
+                    if viewer.isOpen, (try? await viewer.webView.evaluateJavaScript("!!window.Viewer && Viewer.state().w > 0")) as? Bool == true { break }
+                }
+                lines.append(String(format: "picture on screen %.0f ms after the click", Date().timeIntervalSince(from) * 1000))
+                await wait(0.5)
+            }
+            // The bar's buttons must stay clickable when the window changes its width under an open picture.
+            window.setContentSize(NSSize(width: 1490, height: 860)); await openFirst(); window.setContentSize(NSSize(width: 1300, height: 860)); await button("in")
+            await note("zoom in after a narrower window"); await key("\u{1b}", 53)
+            await openFirst(); await note("click on the first picture"); shot("1-open")
+            await key("\u{F703}", 124); await note("right"); shot("2-next")
+            await key("\u{F703}", 124); await key("\u{F702}", 123); await key("\u{F702}", 123); await note("right, left, left")
+            await key("=", 24, .command); await key("=", 24, .command); await key("=", 24, .command); await note("cmd + three times"); shot("3-zoomed")
+            lines.append("reader font size after cmd +: \(store.settings.fontSize)")
+            await mouse([(.leftMouseDown, 650, 400), (.leftMouseDragged, 700, 430), (.leftMouseDragged, 800, 500), (.leftMouseUp, 800, 500)]); await note("dragged by 150,100")
+            scroll(-40, -60, 650, 400); await wait(0.4); await note("two fingers")
+            await key("0", 29, .command); await note("cmd 0")
+            await mouse([(.leftMouseDown, 500, 400), (.leftMouseUp, 500, 400)]); await mouse([(.leftMouseDown, 500, 400), (.leftMouseUp, 500, 400)], clicks: 2); await note("double click")
+            await mouse([(.leftMouseDown, 500, 400), (.leftMouseUp, 500, 400)]); await mouse([(.leftMouseDown, 500, 400), (.leftMouseUp, 500, 400)], clicks: 2); await note("double click again")
+            lines.append("pinch: " + pinch(0.5)); await wait(0.4); await note("pinched")
+            await key("0", 29, .command)
+            scroll(-90, 0, 650, 400); await wait(0.5); await note("swiped")
+            await key("c", 8, .command); await wait(2.5); await note("cmd C")
+            @MainActor func pasted() -> String {
+                guard let png = board.data(forType: .png), let rep = NSBitmapImageRep(data: png) else { return "nothing" }
+                return "png \(rep.pixelsWide)x\(rep.pixelsHigh) \(png.count / 1024) KB size \(rep.size), tiff \((board.data(forType: .tiff)?.count ?? 0) / 1024) KB"
+            }
+            lines.append("clipboard: " + pasted())
+            board.clearContents(); await button("copy"); await wait(2.5); lines.append("clipboard by button: " + pasted())
+            await button("in"); await note("zoom in button"); await button("fit"); await note("fit button"); await button("pct"); await note("percent button"); await button("fit")
+            _ = try? await viewer.webView.evaluateJavaScript("document.querySelector('#cap button')?.click(); true"); await wait(0.3); await note("original caption"); shot("4-original")
+            _ = try? await viewer.webView.evaluateJavaScript("document.querySelector('#cap button')?.click(); true")
+            // A menu keeps its own event loop: look at it and dismiss it from a timer.
+            let timer = Timer(timeInterval: 1.2, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    lines.append("menu: " + (viewer.shownMenu?.items.map { $0.isSeparatorItem ? "-" : $0.title }.joined(separator: " | ") ?? "none"))
+                    if let i = viewer.shownMenu?.items.firstIndex(where: { $0.title == "설명 복사" }) { viewer.shownMenu?.performActionForItem(at: i) }
+                    viewer.shownMenu?.cancelTracking()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            await mouse([(.rightMouseDown, 650, 300), (.rightMouseUp, 650, 300)]); await wait(1.4)
+            lines.append("caption copied: " + (board.string(forType: .string)?.prefix(160) ?? "nothing"))
+            await key("s", 1, .command); await wait(1); lines.append("cmd S: sheet=\(window.attachedSheet.map { String(describing: type(of: $0)) } ?? "none")")
+            if let panel = window.attachedSheet as? NSSavePanel {
+                lines.append("save panel: \(panel.nameFieldStringValue) types \(panel.allowedContentTypes.map(\.identifier))")
+                _ = captureWindow(panel, to: dir.appendingPathComponent("fig-save.png"))
+                window.endSheet(panel, returnCode: .cancel)
+            }
+            await wait(0.6)
+            await key("\u{1b}", 53); await note("esc"); shot("5-closed")
+            await openFirst(); await key("w", 13, .command); await note("cmd W"); lines.append("window still open: \(window.isVisible)")
+            await openFirst()
+            await press(60, 700); await note("click beside the picture")
+            await key("f", 3, .command); await wait(0.5); lines.append("cmd F in the text: find bar=\(store.findVisible)"); store.closeFind(); await wait(0.3)
+            await openFirst(); await key("f", 3, .command); await wait(0.5); await note("cmd F"); lines.append("find bar: \(store.findVisible)"); store.closeFind()
+            await openFirst(1); await button("detach"); await wait(1)
+            if let w = viewer.windows.first {
+                await note("detached", w.viewer); lines.append("window \(w.window.frame.size) level=\(w.window.level.rawValue) active=\(NSApp.isActive) title=\(w.window.title)")
+                shot("6-window", w.window)
+                await key("\u{F703}", 124, in: w.window); await note("right in the window", w.viewer)
+                await button("in", w.viewer); await note("zoom in the window", w.viewer); shot("7-window", w.window)
+                w.window.setContentSize(NSSize(width: 520, height: 420)); await wait(0.5); await button("fit", w.viewer); shot("8-window-small", w.window)
+                window.makeKeyAndOrderFront(nil); await wait(0.3)
+                await openFirst(0); await button("detach"); await wait(0.8); await note("a second window", viewer.windows.last?.viewer)
+                if let second = viewer.windows.last { await key("w", 13, .command, in: second.window) }
+                lines.append("after cmd W in the second: \(viewer.windows.count) window(s)")
+                w.window.makeKeyAndOrderFront(nil); await wait(0.3); await key("\u{1b}", 53, in: w.window); lines.append("after esc in the first: \(viewer.windows.count) window(s)")
+            }
+            if isWeb {
+                // The page's own menu, with the picture under the pointer.
+                let p = await spot()
+                let seen = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { n in
+                    nonisolated(unsafe) let menu = n.object as? NSMenu
+                    // The view adds its item just after this notification.
+                    let look = Timer(timeInterval: 0.2, repeats: false) { _ in
+                        MainActor.assumeIsolated {
+                            lines.append("menu of the page: " + (menu?.items.map { $0.isSeparatorItem ? "-" : $0.title }.joined(separator: " | ") ?? "none"))
+                            menu?.cancelTracking()
+                            if menu?.items.first?.title == "그림 크게 보기" { menu?.performActionForItem(at: 0) }
+                        }
+                    }
+                    RunLoop.main.add(look, forMode: .common)
+                }
+                await mouse([(.rightMouseDown, p.x, window.frame.height - p.y), (.rightMouseUp, p.x, window.frame.height - p.y)]); await wait(1.5)
+                NotificationCenter.default.removeObserver(seen)
+                await note("by the page's menu"); await key("\u{1b}", 53)
+            }
+            window.setContentSize(NSSize(width: 940, height: 560)); await wait(0.4)
+            await openFirst(); shot("9-small"); await key("\u{1b}", 53)
+            // What a copy of the drawings gives.
+            if let id = store.selectedID, let entry = store.entry(id), let doc = store.document(for: id), let page = store.readerDirectory {
+                let folder = store.directory(for: entry)
+                let source = FigureSource(id: id, document: doc.figuresOnly(in: folder), directory: folder, reader: page, root: store.rootDirectory)
+                for f in source.document.paper.figures.prefix(Int(env["PAPERLENS_UI_DRAWINGS"] ?? "") ?? 0) {
+                    for path in f.images.prefix(2) where path.hasSuffix(".svg") {
+                        let from = Date(), p = FigurePick(figure: f.id, path: path), name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                        do {
+                            for ending in ["png", "pdf"] { try await FigureViewer.write(source, p, to: dir.appendingPathComponent("copy-\(name).\(ending)")) }
+                            lines.append(String(format: "%@: \"%@\" png and pdf in %.0f ms", path, source.name(p), Date().timeIntervalSince(from) * 1000))
+                        } catch { lines.append("\(path): \(error.localizedDescription)") }
+                    }
+                }
+            }
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_BOOKMARK=1: the line "여기까지 읽음" by mouse and keys (+ PAPERLENS_UI_PICK, _THEME, _MODE, _WIDTH), with the
+    /// window behind the apps in use. Writes bookmark.txt and pictures of the window.
+    private static func bookmarkTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        let env = ProcessInfo.processInfo.environment
+        var lines: [String] = [] {
+            didSet { try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("bookmark.txt"), atomically: true, encoding: .utf8) }
+        }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        @MainActor func shot(_ name: String) async {
+            _ = captureWindow(window, to: dir.appendingPathComponent("bm-\(name).png"))
+            // Pages behind other windows are not always painted: their own pictures, too.
+            guard store.readerMode != .layoutPDF, let id = store.selectedID else { return }
+            for (i, w) in (store.isWeb(id) ? all(PageWebView.self, in: window.contentView) as [WKWebView] : [store.reader.webView]).enumerated() {
+                // The first picture makes WebKit draw a frame, which is when a page hears that its layout changed.
+                _ = try? await w.takeSnapshot(configuration: nil); await wait(0.25)
+                if let image = try? await w.takeSnapshot(configuration: nil) { write(image, to: dir.appendingPathComponent("page-\(name)-\(i).png")) }
+            }
+        }
+        func all<T: NSView>(_ type: T.Type, in v: NSView?) -> [T] { (v as? T).map { [$0] } ?? (v?.subviews ?? []).flatMap { all(type, in: $0) } }
+        func event(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        @MainActor func command(_ flags: NSEvent.ModifierFlags = []) async {
+            // As the keyboard makes it: AppKit works out the characters itself.
+            let source = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true)
+            source?.flags = flags.contains(.shift) ? [.maskCommand, .maskShift] : .maskCommand
+            if let e = source.flatMap({ NSEvent(cgEvent: $0) }) {
+                NSApp.mainMenu?.items.compactMap(\.submenu).forEach { $0.delegate?.menuNeedsUpdate?($0) }
+                lines.append("  key taken: \(NSApp.mainMenu?.performKeyEquivalent(with: e) == true)")
+            }
+            await wait(0.6)
+        }
+        Task { @MainActor in
+            store.settings.theme = env["PAPERLENS_UI_THEME"] ?? "light"
+            store.settings.setupDone = true; store.showSetup = false
+            store.applyTheme()
+            window.setContentSize(NSSize(width: env["PAPERLENS_UI_WIDTH"].flatMap(Double.init) ?? 1300, height: 860))
+            store.selectedID = store.library.first { $0.id.contains(env["PAPERLENS_UI_PICK"] ?? "") }?.id
+            let id = store.selectedID ?? "", isWeb = store.isWeb(id)
+            var isLayout: Bool { store.readerMode == .layoutPDF }
+            if let mode = env["PAPERLENS_UI_MODE"].flatMap(ReaderMode.init(rawValue:)) { store.setMode(mode) }
+            @MainActor func page() -> WKWebView? { isWeb ? all(PageWebView.self, in: window.contentView).first : store.reader.webView }
+            @MainActor func note(_ what: String) async {
+                let b = store.bookmarks[id]
+                var seen = "-"
+                if isLayout, let v = all(SentencePDFView.self, in: window.contentView).first, let doc = v.document {
+                    let own = (0..<doc.pageCount).map { i in (i, doc.page(at: i)?.annotations.filter { $0 is ReadingLine }.count ?? 0) }.filter { $0.1 > 0 }
+                    seen = "lines \(own) veils \((0..<doc.pageCount).filter { doc.page(at: $0)?.annotations.contains { $0 is ReadVeil } == true }.count) at page \(v.currentPage.map { doc.index(for: $0) } ?? -1)"
+                } else {
+                    let js = "(() => { const l = document.querySelector('.pl-line, #paperlens-line'), g = document.querySelector('.pl-ghost, #paperlens-ghost'), r = l && l.getBoundingClientRect(); return `line ${l ? l.innerText.replace(/\\s+/g, ' ') + ' y=' + Math.round(r.top) + ' x=' + Math.round(r.left) + '+' + Math.round(r.width) : 'none'} ghost=${!!g && getComputedStyle(g).display !== 'none'} read=${document.querySelectorAll('.pl-read, [data-pl-read]').length} at ${[...new Set([...document.querySelectorAll('.pl-read, [data-pl-read]')].map(e => getComputedStyle(e).opacity))].join('/')} scroll=${Math.round(scrollY)} overflow=${document.documentElement.scrollWidth - innerWidth}`; })()"
+                    seen = (try? await page()?.evaluateJavaScript(js)) as? String ?? "?"
+                }
+                lines.append("\(what): \(b.map { "\($0.anchor.paragraphID) \($0.percent)% \"\($0.section ?? "-")\" \($0.when())" } ?? "no bookmark") | \(seen)")
+            }
+            /// The space under the nth of the paragraphs that have one, in the window.
+            @MainActor func space(_ n: Int, scroll: Bool = true) async -> (NSPoint, NSView)? {
+                if isLayout {
+                    guard let model = store.layoutModel(for: id), let v = all(SentencePDFView.self, in: window.contentView).first else { return nil }
+                    let ends = LayoutEnds(model, title: "").ends
+                    guard ends.indices.contains(n), let p = v.document?.page(at: ends[n].page) else { return nil }
+                    if scroll { v.go(to: CGRect(x: ends[n].left, y: ends[n].y - 100, width: 10, height: 250), on: p); await wait(0.6) }
+                    return (v.convert(v.convert(CGPoint(x: (ends[n].left + ends[n].right) / 2, y: ends[n].y), from: p), to: nil), v)
+                }
+                guard let w = page() else { return nil }
+                let js = """
+                (() => { const all = [...document.querySelectorAll('.pl-k-p[data-pid], p[data-pl-id]')].filter(e => e.nextElementSibling && e.getBoundingClientRect().height > 40), e = all[Math.min(\(n), all.length - 1)];
+                  if (!e) return null; if (\(scroll)) window.scrollTo({ top: scrollY + e.getBoundingClientRect().bottom - innerHeight * 0.5, behavior: 'instant' });
+                  const r = e.getBoundingClientRect(), q = e.nextElementSibling.getBoundingClientRect(); return [r.left + Math.min(200, r.width / 2), r.bottom + Math.min(12, (q.top - r.bottom) / 2)]; })()
+                """
+                guard let r = (try? await w.evaluateJavaScript(js)) as? [Double] else { return nil }
+                await wait(0.4)
+                return (w.convert(NSPoint(x: r[0], y: r[1]), to: nil), w)
+            }
+            @MainActor func move(_ at: (NSPoint, NSView)) async {
+                if let w = at.1 as? WKWebView {
+                    // A page in a window behind others gets no pointer: the same event by script.
+                    let p = w.convert(at.0, from: nil)
+                    _ = try? await w.evaluateJavaScript("(() => { const x = \(p.x), y = \(p.y); document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y })); return true; })()")
+                } else if let e = event(.mouseMoved, at.0) { at.1.mouseMoved(with: e) }
+                await wait(0.5)
+            }
+            @MainActor func click(_ at: (NSPoint, NSView)) async {
+                if at.1 is SentencePDFView, let up = event(.leftMouseUp, at.0) { NSApp.postEvent(up, atStart: false) }
+                if let e = event(.leftMouseDown, at.0) { at.1.mouseDown(with: e) }
+                if !(at.1 is SentencePDFView), let e = event(.leftMouseUp, at.0) { at.1.mouseUp(with: e) }
+                await wait(0.8)
+            }
+            /// Until the page is there. Behind other windows WebKit draws no frames: what waits for one goes at once.
+            @MainActor func ready() async {
+                guard !isLayout else { await wait(2); return }
+                for _ in 0..<60 {
+                    await wait(0.2)
+                    let pages: [WKWebView] = isWeb ? all(PageWebView.self, in: window.contentView) : [store.reader.webView]
+                    var up = !pages.isEmpty
+                    for w in pages {
+                        let js = """
+                        (() => { if (!window.__still) { window.__still = true; const to = window.scrollTo.bind(window); window.scrollTo = (a, b) => typeof a === 'object' ? to({ ...a, behavior: 'instant' }) : to(a, b); window.requestAnimationFrame = f => setTimeout(f, 0);
+                          const sheet = new CSSStyleSheet(); sheet.replaceSync('.pl-line { animation: none !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }
+                          return document.querySelectorAll('[data-pl-id], .pl-row[data-pid]').length > 5; })()
+                        """
+                        let there = (try? await w.evaluateJavaScript(js)) as? Bool
+                        if there != true { up = false }
+                    }
+                    if up { break }
+                }
+                await wait(isWeb ? 1.2 : 0.8)
+            }
+            await ready(); await note("opened"); await shot("0-open")
+            let nth = Int(env["PAPERLENS_UI_PICTURE"] ?? "") ?? 9
+            guard let a = await space(nth) else { lines.append("no space"); exit(0) }
+            await move(a); await note("pointer between paragraphs"); await shot("1-hover")
+            await click(a); await note("clicked there"); await shot("2-line")
+            if let b = await space(nth + 6) { await move(b); await click(b); await note("clicked further down"); await shot("3-moved") }
+            await command(); await note("cmd D"); await shot("4-key")
+            if !isLayout { _ = try? await page()?.evaluateJavaScript("window.scrollBy({ top: 900, behavior: 'instant' }); true"); await wait(0.3) }
+            await command(); await note("cmd D further down")
+            if store.bookmarks[id] == nil { await command(); await note("cmd D once more") }
+            // Away and back: the paper opens at the line.
+            let other = store.library.first { $0.id != id && !store.isWeb($0.id) }?.id
+            store.selectedID = other; await wait(1.2); await shot("5-other")
+            store.selectedID = id; await ready(); await note("opened again"); await shot("6-back")
+            if !isLayout {
+                store.setMode(.compare); await ready(); await note("compare"); await shot("7-compare")
+                if isWeb {
+                    for (i, w) in all(PageWebView.self, in: window.contentView).enumerated() {
+                        let v = (try? await w.evaluateJavaScript("(() => { const l = document.getElementById('paperlens-line'); return `pane line y=${l ? Math.round(l.getBoundingClientRect().top) : 'none'} scroll=${Math.round(scrollY)}`; })()")) as? String ?? "?"
+                        lines.append("  \(i): \(v)")
+                    }
+                    store.setMode(.original); await wait(1.5); await note("original page"); await shot("8-original")
+                }
+                store.setMode(.translation); await wait(1)
+            }
+            _ = try? await page()?.evaluateJavaScript("window.scrollTo(0, 0); true"); await wait(0.5)
+            await command(.shift); await wait(1); await note("back to the line")
+            // A click on the line takes it away.
+            if isLayout, let b = store.bookmarks[id], let model = store.layoutModel(for: id), let v = all(SentencePDFView.self, in: window.contentView).first,
+               let e = LayoutEnds(model, title: "").end(of: b.anchor.paragraphID), let p = v.document?.page(at: e.page) {
+                await click((v.convert(v.convert(CGPoint(x: e.left + 20, y: e.y), from: p), to: nil), v))
+            } else if let w = page(), let r = (try? await w.evaluateJavaScript("(() => { const r = document.querySelector('.pl-line, #paperlens-line').getBoundingClientRect(); return [r.left + 60, r.top + 11]; })()")) as? [Double] {
+                await click((w.convert(NSPoint(x: r[0], y: r[1]), to: nil), w))
+            }
+            await note("clicked the line"); await shot("9-gone")
+            lines.append("notes.json: \(store.entry(id).flatMap { try? String(contentsOf: store.directory(for: $0).appendingPathComponent("notes.json"), encoding: .utf8) }?.prefix(300) ?? "no file")")
             exit(0)
         }
     }

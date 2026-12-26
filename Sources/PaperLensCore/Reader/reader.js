@@ -284,6 +284,122 @@
     document.querySelectorAll('.pl-mark-active').forEach(function (n) { n.classList.remove('pl-mark-active'); });
   }
 
+  /* ---------- the bookmark: a line "여기까지 읽음" between two paragraphs ---------- */
+
+  let lineEl = null, ghostEl = null, ghostAt = -1, ghostTimer = null, showWhenSet = false;
+
+  // The outermost block that begins with the paragraph after row i (a figure, a list, a whole section);
+  // null after the last one. Equations, tables and code after a paragraph belong to it.
+  function blockAfter(i) {
+    const row = state.rowList[i];
+    let n = state.rowList[i + 1];
+    if (!n) return null;
+    while (n.parentElement && !n.parentElement.contains(row)) n = n.parentElement;
+    return n;
+  }
+
+  // The space between paragraph i and what follows it, in the window.
+  function gapAfter(i) {
+    const n = blockAfter(i);
+    let prev = n ? n.previousElementSibling : state.root.lastElementChild;
+    if (prev && prev === lineEl) prev = prev.previousElementSibling;
+    const top = (prev || state.rowList[i]).getBoundingClientRect().bottom;
+    return { top: top, bottom: n ? n.getBoundingClientRect().top : top + 40 };
+  }
+
+  // The paragraph above the space at that height, -1 when there is text. Lines are spaced widely, so a few
+  // pixels of a paragraph's box still are space. The title is not a place to stop at.
+  function gapAt(y) {
+    const list = state.rowList;
+    let lo = 0, hi = list.length - 1, at = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].getBoundingClientRect().top <= y) { at = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    for (const i of [at, at - 1]) {
+      if (i < 1) continue;
+      const g = gapAfter(i);
+      if (y >= g.top - 4 && y <= g.bottom + 4) return i;
+    }
+    return -1;
+  }
+
+  function bookmarkIndex() {
+    const entry = state.bookmark && state.rows.get(state.bookmark.id);
+    return entry ? state.rowList.indexOf(entry.row) : -1;
+  }
+
+  function lineBox(cls, when) {
+    const line = el('div', cls);
+    const label = el('b');
+    label.textContent = '여기까지 읽음';
+    line.appendChild(label);
+    if (when) {
+      const time = el('span');
+      time.textContent = when;
+      line.appendChild(time);
+    }
+    return line;
+  }
+
+  function paintBookmark() {
+    if (lineEl) lineEl.remove();
+    lineEl = null;
+    hideGhost();
+    const i = bookmarkIndex();
+    const next = i < 0 ? null : blockAfter(i);
+    if (i >= 0) {
+      lineEl = lineBox('pl-line', state.bookmark.when);
+      lineEl.title = '누르면 지워집니다';
+      if (next) next.parentElement.insertBefore(lineEl, next); else state.root.appendChild(lineEl);
+    }
+    // What lies before the line is fainter; the title stays.
+    state.root.querySelectorAll('.pl-row').forEach(function (row) {
+      const read = !!lineEl && !row.closest('.pl-header, .pl-colhead') && !!(lineEl.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING);
+      row.classList.toggle('pl-read', read);
+    });
+    fitLine();
+  }
+
+  // The line runs over the whole sheet, wider than the text column.
+  function fitLine() { document.documentElement.style.setProperty('--pl-sheet', document.documentElement.clientWidth + 'px'); }
+
+  function hideGhost() {
+    clearTimeout(ghostTimer);
+    ghostAt = -1;
+    if (ghostEl) ghostEl.style.display = 'none';
+    if (state.root) state.root.classList.remove('pl-at-gap');
+  }
+
+  function onMove(e) {
+    const t = e.target;
+    const i = e.buttons || !t.closest || t.closest('a, button, .pl-line') ? -1 : gapAt(e.clientY);
+    if (i === ghostAt) return;
+    hideGhost();
+    if (i < 0 || i === bookmarkIndex()) return;
+    ghostAt = i;
+    // Not while the pointer only passes.
+    ghostTimer = setTimeout(function () {
+      if (!ghostEl) { ghostEl = lineBox('pl-ghost'); document.body.appendChild(ghostEl); }
+      const g = gapAfter(i), box = state.root.getBoundingClientRect();
+      ghostEl.style.display = 'flex';
+      ghostEl.style.left = (box.left + window.scrollX + 24) + 'px';
+      ghostEl.style.width = (box.width - 48) + 'px';
+      ghostEl.style.top = ((g.top + Math.min(g.bottom, g.top + 40)) / 2 + window.scrollY - 11) + 'px';
+      state.root.classList.add('pl-at-gap');
+    }, 90);
+  }
+
+  // True when the click was for the bookmark.
+  function clickedGap(e) {
+    const t = e.target;
+    if (dragState.moved || t.closest('a, button')) return false;
+    const i = t.closest('.pl-line') ? bookmarkIndex() : gapAt(e.clientY);
+    if (i < 0) return false;
+    post('bookmark', { id: i === bookmarkIndex() ? null : state.rowList[i].dataset.pid });
+    return true;
+  }
+
   let menuEl = null;
   let menuPick = null;
 
@@ -391,26 +507,41 @@
     return wrap;
   }
 
+  /// The picture of a button, or a word about it when its file is not there.
+  function showImage(btn, label, again) {
+    const img = el('img', null, { src: resolvePath(btn.dataset.path) + (again ? '?again=' + again : ''), alt: label, decoding: 'async', draggable: 'false' });
+    img.addEventListener('error', function () {
+      btn.classList.add('pl-img-missing');
+      btn.dataset.label = label;
+      missingText(btn);
+    }, { once: true });
+    btn.classList.remove('pl-img-missing');
+    btn.replaceChildren(img);
+  }
+
+  function missingText(btn) {
+    if (state.imagesComing) { btn.textContent = '그림을 받는 중...'; return; }
+    const again = el('span', 'pl-img-again');
+    again.textContent = '다시 받기';
+    btn.replaceChildren('그림을 받지 못했습니다. ', again);
+  }
+
   function figureBlock(b) {
     const fig = el('figure', 'pl-figure', { id: b.id || null });
     const imgs = el('div', 'pl-row pl-span pl-fig-imgs');
     (b.images || []).forEach(function (path, i) {
-      const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': (b.label || 'Figure') + ' 이미지 ' + (i + 1) + ' 열기' });
+      const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': (b.label || 'Figure') + ' 이미지 ' + (i + 1) + ' 크게 보기' });
       btn.dataset.path = path;
+      btn.dataset.figure = b.id || '';
       if (b.svg && b.svg[path]) {
         // TikZ pictures: inline markup so foreignObject text and fonts render.
-        const holder = el('div', 'pl-inline-svg');
+        const holder = el('div', 'pl-inline-svg pl-drawing');
         sanitizeInto(holder, b.svg[path]);
         btn.appendChild(holder);
         imgs.appendChild(btn);
         return;
       }
-      const img = el('img', null, { src: resolvePath(path), alt: b.label || '', decoding: 'async', draggable: 'false' });
-      img.addEventListener('error', function () {
-        btn.classList.add('pl-img-missing');
-        btn.textContent = '이미지를 불러올 수 없음: ' + path;
-      }, { once: true });
-      btn.appendChild(img);
+      showImage(btn, b.label || '');
       imgs.appendChild(btn);
     });
     fig.appendChild(imgs);
@@ -600,11 +731,15 @@
     }
     const imgBtn = t.closest('.pl-img-btn');
     if (imgBtn) {
-      const path = imgBtn.dataset.path;
-      post('openImage', { path: path, url: resolvePath(path) });
+      if (imgBtn.classList.contains('pl-img-missing')) {
+        if (!state.imagesComing) post('fetchImages', {});
+        return;
+      }
+      post('openImage', { figure: imgBtn.dataset.figure, path: imgBtn.dataset.path });
       return;
     }
     if (t.closest('a, button, .pl-table-scroll')) return;
+    if (clickedGap(e)) return;
     const row = t.closest('.pl-row[data-pid]');
     if (!row) return;
     // Ignore clicks that end a drag-selection (copying text); a double-click's word selection is fine.
@@ -651,6 +786,7 @@
   }
 
   function onScroll() {
+    hideGhost();
     if (state.scrollTimer) return;
     state.scrollTimer = setTimeout(checkTop, 150);
   }
@@ -726,11 +862,12 @@
     state.root = root;
     if (!state.listenersBound) {
       root.addEventListener('mouseover', onOver);
-      root.addEventListener('mouseleave', function () { clearHighlight(); });
+      root.addEventListener('mouseleave', function () { clearHighlight(); hideGhost(); });
       root.addEventListener('mousedown', function (e) { dragState.x = e.clientX; dragState.y = e.clientY; dragState.moved = false; });
       root.addEventListener('mousemove', function (e) {
         if (e.buttons === 1 && (Math.abs(e.clientX - dragState.x) > 4 || Math.abs(e.clientY - dragState.y) > 4)) dragState.moved = true;
       });
+      root.addEventListener('mousemove', onMove);
       root.addEventListener('click', onClick);
       document.addEventListener('mouseup', function (e) {
         if (menuEl && menuEl.contains(e.target)) return;
@@ -738,7 +875,7 @@
       });
       document.addEventListener('mousedown', function (e) { clearActive(); if (!(menuEl && menuEl.contains(e.target))) hideMenu(); });
       window.addEventListener('scroll', onScroll, { passive: true });
-      window.addEventListener('resize', onScroll, { passive: true });
+      window.addEventListener('resize', function () { fitLine(); onScroll(); }, { passive: true });
       state.listenersBound = true;
     }
     return root;
@@ -754,6 +891,7 @@
       ensureRoot();
       stopAim();
       state.loadedAt = performance.now();
+      const another = !state.doc || state.doc.paper.id !== doc.paper.id;
       state.doc = doc;
       if (!state.doc.translation) state.doc.translation = { targetLanguage: 'ko', paragraphs: {} };
       if (!state.doc.translation.paragraphs) state.doc.translation.paragraphs = {};
@@ -772,7 +910,10 @@
       const title = doc.paper.title && doc.paper.title.sentences ? doc.paper.title.sentences.map(function (s) { return s.text; }).join(' ') : '';
       document.title = title ? title.replace(PH_RE, '') : 'PaperLens';
       state.topId = null;
+      state.bookmark = null;
+      lineEl = null;
       build();
+      if (another) window.scrollTo(0, 0);
       checkTop();
       if (!state.readySent) {
         state.readySent = true;
@@ -829,6 +970,35 @@
       paintAllMarks();
     },
 
+    /* b: { id: paragraph above the line, when: "어제 23:10" } or null; go: scroll there. */
+    setBookmark: function (b, go) {
+      state.bookmark = b || null;
+      preserveAnchor(paintBookmark);
+      if (!lineEl) return;
+      const y = lineEl.getBoundingClientRect().top;
+      if (go || (showWhenSet && (y < stickyOffset() || y > window.innerHeight - 24))) aimAt(lineEl);
+      showWhenSet = false;
+    },
+
+    // The line goes where the middle of the window is, or away when it is there already.
+    bookmarkHere: function () {
+      const want = window.innerHeight * 0.45, edge = stickyOffset() + 8;
+      let best = -1, off = Infinity, above = 1;
+      for (let i = Math.max(1, state.rowList.indexOf(topRow()) - 1); i < state.rowList.length; i++) {
+        if (state.rowList[i].getBoundingClientRect().top <= want) above = i;
+        const y = gapAfter(i).top;
+        if (y > window.innerHeight - 24) break;
+        if (y >= edge && Math.abs(y - want) < off) { best = i; off = Math.abs(y - want); }
+      }
+      // One paragraph fills the window: the line goes under it.
+      const i = best < 0 ? above : best;
+      if (!state.rowList[i]) return;
+      showWhenSet = true;
+      post('bookmark', { id: i === bookmarkIndex() ? null : state.rowList[i].dataset.pid });
+    },
+
+    showBookmark: function () { if (lineEl) aimAt(lineEl); },
+
     scrollToSentence: function (pid, sids) {
       const entry = state.rows.get(pid);
       if (!entry) return;
@@ -880,6 +1050,70 @@
       if (on) state.open.add(paragraphId); else state.open.delete(paragraphId);
       entry.row.classList.toggle('pl-open', on);
       return on;
+    },
+
+    /// Missing pictures are being downloaded (true), or that is over (false): looks for their files again.
+    setImagesComing: function (on) {
+      state.imagesComing = !!on;
+      document.querySelectorAll('.pl-img-missing').forEach(function (btn) {
+        if (on) missingText(btn); else showImage(btn, btn.dataset.label || '', Date.now());
+      });
+    },
+
+    /* ---------- for viewer.js, on its own page: figures without drawing the paper ---------- */
+
+    /// Figures with their pictures ({ path, url } of a file, or { path, svg(holder) } for an inline drawing, which
+    /// answers its size) and a caption() that makes new nodes for the translation (null when there is none) and the original.
+    figures: function (doc, basePath) {
+      state.doc = doc;
+      state.basePath = basePath && !basePath.endsWith('/') ? basePath + '/' : basePath || '';
+      state.mathCache.clear();
+      // The label stands before the caption by itself; captions from PDFs and web pages begin with it, too.
+      const NAME = /^\s*(figure|fig\.?|그림|table|표)\s*(\d+|[a-z]\.?\d*)\s*([.:|]\s*|$)/i;
+      const words = function (sentences, label) {
+        const span = el('span');
+        const texts = sentences.map(function (s) { return s.text != null ? s.text : s.ko; });
+        if (label && texts.length) texts[0] = texts[0].replace(NAME, '');
+        texts.filter(function (t) { return t.trim(); }).forEach(function (t, i) {
+          if (i) span.appendChild(document.createTextNode(' '));
+          appendRich(span, t);
+        });
+        return span;
+      };
+      const out = [];
+      (doc.paper.sections || []).forEach(function (sec) {
+        (sec.blocks || []).forEach(function (b) {
+          if (b.type !== 'figure' || !(b.images || []).length) return;
+          out.push({
+            id: b.id,
+            label: b.label || '',
+            images: b.images.map(function (path) {
+              const markup = b.svg && b.svg[path];
+              if (!markup) return { path: path, url: resolvePath(path) };
+              return { path: path, svg: function (holder) {
+                sanitizeInto(holder, markup);
+                const svg = holder.querySelector('svg'), box = svg.viewBox.baseVal;
+                return { width: (box && box.width) || svg.width.baseVal.value, height: (box && box.height) || svg.height.baseVal.value };
+              } };
+            }),
+            caption: function () {
+              if (!b.caption) return { ko: null, en: null };
+              const t = translations()[b.caption.id];
+              return { ko: t && t.status === 'done' && (t.sentences || []).length ? words(t.sentences, b.label) : null, en: words(b.caption.sentences || [], b.label) };
+            },
+          });
+        });
+      });
+      return out;
+    },
+
+    /// Takes over new translations; false when none of them belongs to a caption here.
+    addTranslations: function (map) {
+      const ids = new Set();
+      state.doc.paper.sections.forEach(function (sec) { sec.blocks.forEach(function (b) { if (b.caption) ids.add(b.caption.id); }); });
+      const mine = Object.keys(map).filter(function (id) { return ids.has(id); });
+      mine.forEach(function (id) { translations()[id] = map[id]; });
+      return mine.length > 0;
     },
 
     getState: function () {

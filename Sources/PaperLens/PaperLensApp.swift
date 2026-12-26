@@ -34,7 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.checkAtLaunch() }
         }
         CommandInbox.shared.start()
+        keepShortcutsCurrent()
         DebugHooks.start()
+    }
+
+    /// SwiftUI only looks at `.disabled` of a menu item when its menu opens. Until then a shortcut finds the state
+    /// from launch, when no paper was selected, and does nothing (⌘F, ⇧⌘E, ...). So: look before every ⌘ key.
+    private func keepShortcutsCurrent() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.modifierFlags.contains(.command) {
+                for menu in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] { menu.delegate?.menuNeedsUpdate?(menu) }
+            }
+            return event
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { AppStore.shared.refreshModels() }
@@ -93,6 +105,14 @@ struct AppCommands: Commands {
             Button("레이아웃 번역 PDF 대조") { store.setMode(.layoutPDF) }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!store.selectedHasLayout)
+            Divider()
+            // Again at the same place takes the line away.
+            Button("여기까지 읽음") { store.bookmarkHere() }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(store.selectedID == nil)
+            Button("읽던 곳으로 가기") { store.goToBookmark() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(store.selectedID.flatMap { store.bookmarks[$0] } == nil)
             Divider()
             Button("글자 크게") { store.adjustFontSize(1) }
                 .keyboardShortcut("=", modifiers: .command)

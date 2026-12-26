@@ -341,6 +341,7 @@
       }
     } finally {
       if (count) paintMarks();
+      if (count) placesChanged(); else follow();
       state.busy = false;
       if (state.observer) state.observer.takeRecords();
     }
@@ -357,6 +358,7 @@
         else { host.replaceChildren(...rec.original.nodes); host.removeAttribute('data-pl'); host.removeAttribute('data-pl-id'); }
       }
       state.applied.clear();
+      placesChanged();
     } finally {
       state.busy = false;
       if (state.observer) state.observer.takeRecords();
@@ -389,6 +391,7 @@
       'box-shadow:0 6px 24px rgba(0,0,0,.28);pointer-events:none;white-space:normal;text-align:left;' +
       'letter-spacing:normal;text-transform:none;opacity:0;transition:opacity .12s}' +
       '#paperlens-tip.on{opacity:1}' +
+      '[data-pl-zoom]{cursor:zoom-in}' +
       '.pl-s.pl-mk-ask{background:rgba(47,111,237,.20);border-radius:2px;cursor:pointer}' +
       '.pl-s.pl-mk-memo{background:rgba(255,204,0,.38);border-radius:2px;cursor:pointer}' +
       '.pl-s.pl-mk-active{background:rgba(255,190,0,.6);box-shadow:0 0 0 2px rgba(255,190,0,.6),0 0 0 3.5px rgba(255,149,0,.9);border-radius:2px}' +
@@ -399,7 +402,22 @@
       'color:#1d1d1f;font:13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap}' +
       '#paperlens-menu button:hover{background:#f0f0ee}' +
       '#paperlens-menu button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:#ffcc00}' +
-      '#paperlens-menu button[data-a="ask"]::before{background:#2f6fed}';
+      '#paperlens-menu button[data-a="ask"]::before{background:#2f6fed}' +
+      // Above the page's own fade-in animations.
+      '[data-pl-read]{opacity:.62!important}' +
+      '[data-pl-room]{padding-bottom:var(--pl-room)!important;transition:none!important}' +
+      '#paperlens-line,#paperlens-ghost{all:initial;position:absolute;z-index:2147483000;display:none;align-items:center;gap:8px;height:22px;box-sizing:border-box;' +
+      'font:600 11.5px/22px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;white-space:nowrap;color:var(--pl-red);--pl-red:#d9402f;--pl-gray:#6b6b70;--pl-paper:#fff;' +
+      '-webkit-user-select:none;user-select:none}' +
+      '#paperlens-line.pl-dark,#paperlens-ghost.pl-dark{--pl-red:#f0604f;--pl-gray:#a0a0a6;--pl-paper:#1c1c1e}' +
+      '#paperlens-line{cursor:pointer}' +
+      '#paperlens-line i{font:inherit;font-weight:400;color:var(--pl-gray)}' +
+      '#paperlens-line::before,#paperlens-line::after{content:"";height:1.5px;background:var(--pl-red);flex:1}' +
+      '#paperlens-line::before{flex:0 0 18px}' +
+      '#paperlens-ghost{pointer-events:none;opacity:.85}' +
+      '#paperlens-ghost::before{content:"";flex:1;border-top:1px dashed var(--pl-red)}' +
+      '#paperlens-ghost b{padding:0 9px;font-size:11px;font-weight:500;line-height:19px;border-radius:99px;border:1px solid var(--pl-red);background:var(--pl-paper)}' +
+      'html.pl-at-gap,html.pl-at-gap body *{cursor:pointer!important}';
     // Pages with a strict Content-Security-Policy drop an injected <style>; a constructed sheet is not subject to it.
     try {
       const sheet = new CSSStyleSheet();
@@ -680,6 +698,411 @@
     menu.style.top = (last.bottom + window.scrollY + 8) + 'px';
   }
 
+  // ---- the bookmark: a line "여기까지 읽음" under the last paragraph read -------------------------------
+  // The line lies over the page (outside <body>) and follows its paragraph; nothing is put into the page's own
+  // tree. Where two paragraphs stand too close, the upper one gets some room below it.
+
+  const ROOM = 26;
+  let room = null;   // {box, added}: the paragraph that was given room, and by how much that made it taller
+  let line = null, ghost = null, ghostFor = null, ghostTimer = null, spots = null, spotsAt = 0, stopAim = () => {}, showWhenSet = false;
+
+  /// Paragraphs of the page in reading order, each text once: {id, el}. In the original view, too.
+  function places() {
+    // Looked up again now and then: pages fold parts of themselves open.
+    if (spots && (state.mode !== 'translation' || Date.now() - spotsAt < 1500) && spots.every(p => p.el.isConnected)) return spots;
+    spotsAt = Date.now();
+    const seen = new Set();
+    const found = state.mode === 'translation'
+      ? [...document.querySelectorAll('[data-pl-id]')].map(el => ({ id: el.dataset.plId, el }))
+      : collect().filter(u => !u.run && state.translations[u.key]).map(u => ({ id: state.translations[u.key].id, el: u.el }));
+    spots = found.filter(p => {
+      if (!p.id || seen.has(p.id) || !visible(p.el) || p.el.closest('nav, footer, table, button, summary, label')) return false;
+      if (p.el.closest('a[href]') && !p.el.closest('h1, h2, h3, h4, h5, h6')) return false;   // a list of contents
+      seen.add(p.id);
+      return true;
+    });
+    return spots;
+  }
+
+  function placesChanged() { spots = null; if (state.bookmark || line) paintBookmark(); }
+
+  /// The block a paragraph fills. Words standing loose between other blocks have none and stay on their own.
+  function boxOf(el) {
+    const words = el.textContent.trim().length;
+    let up = el;
+    while (up.parentElement && up.parentElement !== document.body && getComputedStyle(up).display.startsWith('inline')) {
+      up = up.parentElement;
+      if (up.textContent.trim().length > words + 12) return el;   // 12: a number or a mark beside the words
+    }
+    return up;
+  }
+
+  function giveRoom(box) {
+    const style = getComputedStyle(box);
+    if (style.display.startsWith('inline')) return;
+    const before = box.getBoundingClientRect().height;
+    document.documentElement.style.setProperty('--pl-room', (parseFloat(style.paddingBottom) || 0) + ROOM + 'px');
+    box.setAttribute('data-pl-room', '');
+    room = { box, added: box.getBoundingClientRect().height - before };
+  }
+
+  function takeRoom() {
+    if (room) room.box.removeAttribute('data-pl-room');
+    room = null;
+  }
+
+  /// Where an element ended before it was given room.
+  function bottomOf(el) { return el.getBoundingClientRect().bottom - (room && room.box === el ? room.added : 0); }
+
+  /// Bottom of a paragraph and the free height under it, in the window.
+  function below(el) {
+    const box = boxOf(el), r = box.getBoundingClientRect();
+    const bottom = bottomOf(box);
+    let n = box, top = Infinity;
+    while (n && n !== document.body && top === Infinity) {
+      for (let s = n.nextElementSibling; s; s = s.nextElementSibling) {
+        const q = s.getBoundingClientRect();
+        if (q.width > 1 && q.height > 1 && q.top >= bottom - 2 && q.left < r.right && q.right > r.left) { top = q.top; break; }
+      }
+      n = n.parentElement;
+    }
+    return { box, left: r.left, right: r.right, bottom, free: top - bottom };
+  }
+
+  function onDark() {
+    for (const el of [document.body, document.documentElement]) {
+      const c = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+      if (c.length >= 3 && c[3] !== 0) return c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 < 110;
+    }
+    return false;
+  }
+
+  function lineBox(id, when) {
+    const box = document.createElement('div');
+    box.id = id;
+    box.setAttribute('data-pl', 'ui');
+    const label = document.createElement('b');
+    label.style.fontWeight = 'inherit';
+    label.textContent = '여기까지 읽음';
+    box.appendChild(label);
+    if (when) {
+      const time = document.createElement('i');
+      time.textContent = when;
+      box.appendChild(time);
+    }
+    if (onDark()) box.className = 'pl-dark';
+    document.documentElement.appendChild(box);
+    return box;
+  }
+
+  function put(box, el, before) {
+    const u = below(el), wide = document.documentElement.clientWidth;
+    const left = Math.max(2, u.left - before), right = Math.min(wide - 2, u.right + before);
+    box.style.display = 'flex';
+    box.style.left = (left + window.scrollX) + 'px';
+    box.style.width = Math.max(150, right - left) + 'px';
+    box.style.top = (u.bottom + Math.min(u.free, 48) / 2 - 11 + window.scrollY) + 'px';
+  }
+
+  function paintBookmark() {
+    document.querySelectorAll('[data-pl-read]').forEach(el => el.removeAttribute('data-pl-read'));
+    takeRoom();
+    if (line) line.remove();
+    line = null;
+    hideGhost();
+    if (!state.bookmark) return;
+    const all = places(), at = all.findIndex(p => p.id === state.bookmark.id);
+    if (at < 0) return;
+    for (const p of all.slice(0, at + 1)) if (!p.el.closest('h1')) p.el.setAttribute('data-pl-read', '');
+    const u = below(all[at].el);
+    if (u.free < 20) giveRoom(u.box);
+    line = lineBox('paperlens-line', state.bookmark.when);
+    line.title = '누르면 지워집니다';
+    line.addEventListener('click', e => { e.stopPropagation(); post({ type: 'bookmark', id: null }); });
+    line.under = all[at].el;
+    follow();
+  }
+
+  /// Pictures come in and windows change: the line stays under its paragraph.
+  function follow() {
+    if (!line) return;
+    if (!line.under.isConnected) { placesChanged(); return; }
+    put(line, line.under, 26);
+  }
+
+  function setBookmark(b, go) {
+    state.bookmark = b || null;
+    paintBookmark();
+    if (!line) return false;
+    const y = line.getBoundingClientRect().top;
+    if (go || (showWhenSet && (y < 0 || y > innerHeight - 24))) aimAtLine(go);
+    showWhenSet = false;
+    return true;
+  }
+
+  /// Brings the line to the upper third and keeps it there while the page still grows above it, until the reader moves.
+  function aimAtLine(opened) {
+    stopAim();
+    const place = behavior => {
+      follow();
+      if (line) window.scrollTo({ top: Math.max(0, window.scrollY + line.getBoundingClientRect().top - innerHeight * 0.3), behavior });
+    };
+    place(opened ? 'instant' : 'smooth');
+    if (!opened) return;
+    const watch = new ResizeObserver(() => place('instant'));
+    watch.observe(document.body);
+    const ends = ['wheel', 'mousedown', 'keydown', 'touchstart'];
+    const timer = setTimeout(() => stopAim(), 6000);
+    stopAim = () => {
+      watch.disconnect();
+      clearTimeout(timer);
+      ends.forEach(n => window.removeEventListener(n, stopAim, true));
+      stopAim = () => {};
+    };
+    ends.forEach(n => window.addEventListener(n, stopAim, { capture: true, passive: true }));
+  }
+
+  /// The paragraph above the space at a point of the window, or null when something else is there.
+  function gapAt(x, y, target) {
+    if (!target.closest || target.closest('a[href], button, input, select, textarea, label, summary, img, svg, video, canvas, iframe, nav, footer, table, [role="button"], [data-pl="ui"]')) return null;
+    let best = null;
+    for (const p of places()) {
+      const r = p.el.getBoundingClientRect();
+      if (x < r.left - 12 || x > r.right + 12 || r.height < 1) continue;
+      const bottom = bottomOf(p.el);
+      if (y > r.top + 3 && y < bottom - 3) return null;
+      if (bottom <= y + 3 && (!best || bottom > best.bottom)) best = { p, bottom };
+    }
+    if (!best || y - best.bottom > 40) return null;
+    const free = below(best.p.el).free;
+    return y <= best.bottom + free + 3 ? best.p : null;
+  }
+
+  function hideGhost() {
+    clearTimeout(ghostTimer);
+    ghostFor = null;
+    if (ghost) ghost.style.display = 'none';
+    document.documentElement.classList.remove('pl-at-gap');
+  }
+
+  let moved = null;
+  function onMove(e) {
+    if (moved) { moved = e; return; }
+    moved = e;
+    requestAnimationFrame(() => {
+      const at = moved;
+      moved = null;
+      const p = at.buttons ? null : gapAt(at.clientX, at.clientY, at.target);
+      if (p && ghostFor && p.id === ghostFor.id) return;
+      hideGhost();
+      if (!p || (state.bookmark && p.id === state.bookmark.id)) return;
+      ghostFor = p;
+      // Not while the pointer only passes.
+      ghostTimer = setTimeout(() => {
+        if (!ghost) ghost = lineBox('paperlens-ghost');
+        put(ghost, p.el, 0);
+        document.documentElement.classList.add('pl-at-gap');
+      }, 110);
+    });
+  }
+
+  function chosen(p) {
+    if (state.bookmark && state.bookmark.id === p.id) { post({ type: 'bookmark', id: null }); return; }
+    // The heading above that place, as its paragraph or, when the site has changed it since, in its words.
+    const above = [...pickRoot().querySelectorAll('h2, h3, h4, h5, h6')].filter(h => visible(h) && !h.closest('nav, footer')
+      && (h.contains(p.el) || p.el.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_PRECEDING)).pop();
+    const known = above && places().find(q => above.contains(q.el));
+    let words = '';
+    if (above && !known) {
+      const walk = document.createTreeWalker(above, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) words += ' ' + walk.currentNode.data;
+    }
+    post({ type: 'bookmark', id: p.id, heading: known ? known.id : '', words: words.replace(/\s+/g, ' ').trim().slice(0, 200) });
+  }
+
+  function onGapClick(e) {
+    const sel = window.getSelection();
+    if (e.button !== 0 || e.detail > 1 || (sel && !sel.isCollapsed)) return;
+    const p = gapAt(e.clientX, e.clientY, e.target);
+    if (p) chosen(p);
+  }
+
+  /// The line goes where the middle of the window is, or away when it is there already.
+  function bookmarkHere() {
+    const want = innerHeight * 0.45, middle = document.documentElement.clientWidth / 2;
+    let best = null, off = Infinity, above = null;
+    for (const p of places()) {
+      const u = below(p.el);
+      if (u.right - u.left < 120 || Math.abs((u.left + u.right) / 2 - middle) > middle * 0.7) continue;   // side notes
+      if (p.el.getBoundingClientRect().top <= want) above = p;
+      if (u.bottom > 8 && u.bottom < innerHeight - 24 && Math.abs(u.bottom - want) < off) { best = p; off = Math.abs(u.bottom - want); }
+    }
+    if (!best && !above) return;
+    showWhenSet = true;
+    chosen(best || above);
+  }
+
+  // ---- pictures: shown large by the app ---------------------------------------------------------
+
+  const CAPTION = 'figcaption, .caption, .figure-caption';
+  const CONTROL = 'a[href], button, input, select, textarea, label, summary, [role="button"], [onclick]';
+
+  function large(el) { const r = el.getBoundingClientRect(); return r.width >= 120 && r.height >= 60; }
+
+  function figureOf(el) {
+    let f = el.closest('figure'), up;
+    while (f && (up = f.parentElement && f.parentElement.closest('figure'))) f = up;
+    return f;
+  }
+
+  /// The pictures of the page in reading order. A figure made of picture files is those files; any other figure
+  /// (drawn in the page, or put together from several pieces) is one picture: the figure without its caption.
+  function pictures() {
+    const out = [], known = new Map();
+    for (const el of document.querySelectorAll('img, svg, canvas')) {
+      if ((el.parentElement && el.parentElement.closest('svg')) || !large(el) || el.closest('nav, footer, a[href], button, #paperlens-menu')) continue;
+      const figure = figureOf(el);
+      if (!figure && tagOf(el) !== 'IMG') continue;   // a drawing outside a figure is decoration
+      const at = known.get(figure || el);
+      if (at) { at.els.push(el); continue; }
+      const p = { node: figure || el, figure, els: [el] };
+      known.set(p.node, p);
+      out.push(p);
+    }
+    for (const p of out) p.files = p.els.every(e => tagOf(e) === 'IMG');
+    return out;
+  }
+
+  /// The largest version a picture offers.
+  function bestSource(img) {
+    let src = img.currentSrc || img.src || '', best = 0;
+    for (const part of (img.getAttribute('srcset') || '').split(/,\s+/)) {
+      const [url, size] = part.trim().split(/\s+/);
+      if (url && size && parseFloat(size) > best) { best = parseFloat(size); src = new URL(url, document.baseURI).href; }
+    }
+    return src;
+  }
+
+  /// Text of a caption, formulas as "⟦w1⟧" with their LaTeX in `math`.
+  function captionPlain(node, math) {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('script, style, button').forEach(n => n.remove());
+    copy.querySelectorAll('.katex, math').forEach(n => {
+      const tex = n.querySelector('annotation');
+      if (!tex || !copy.contains(n)) return;
+      const id = 'w' + (Object.keys(math).length + 1);
+      math[id] = tex.textContent.trim();
+      n.replaceWith('⟦' + id + '⟧');
+    });
+    return copy.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function captionOf(p) {
+    const node = p.figure && p.figure.querySelector(CAPTION), math = {};
+    if (!node) return { shown: '', source: '', math };
+    const shown = captionPlain(node, math);
+    const hosts = [...node.querySelectorAll('[data-pl]')];
+    if (node.matches('[data-pl]')) hosts.unshift(node);
+    const source = hosts.map(h => state.applied.get(h)).filter(Boolean).map(r => r.sources.join(' ')).join(' ');
+    return { shown, source, math };
+  }
+
+  let listed = [];
+  function describePictures() {
+    listed = pictures();
+    return listed.map(p => Object.assign(captionOf(p), {
+      files: p.files ? p.els.map(e => { const src = bestSource(e); return src.startsWith('data:') ? src.slice(0, 40) : src; }) : [],
+    }));
+  }
+
+  function pictureAt(target) {
+    const el = target.closest && target.closest('img, svg, canvas, figure');
+    if (!el || target.closest(CAPTION)) return null;
+    let top = el;
+    while (top.parentElement && top.parentElement.closest('svg')) top = top.parentElement.closest('svg');
+    const all = pictures(), figure = figureOf(top);
+    const at = all.findIndex(p => p.node === figure || p.els.includes(top));
+    return at < 0 ? null : { at, file: all[at].files ? Math.max(0, all[at].els.indexOf(top)) : 0, el: top, figure };
+  }
+
+  /// Where a figure is on the page, without its caption. What floats over the page is out of the way until `pictureDone`.
+  let hidden = [];
+  function pictureRect(i) {
+    const p = listed[i];
+    if (!p || !p.node.isConnected) return null;
+    pictureDone();
+    hideTip();
+    hideGhost();
+    if (line) line.style.visibility = 'hidden';
+    // The mouse is still on the figure: whatever the page shows for it goes, too.
+    if (under && p.node.contains(under)) {
+      const left = (el, type, bubbles) => el.dispatchEvent(type.startsWith('pointer')
+        ? new PointerEvent(type, { bubbles, relatedTarget: document.body, pointerType: 'mouse' }) : new MouseEvent(type, { bubbles, relatedTarget: document.body }));
+      for (const type of ['pointerout', 'mouseout']) left(under, type, true);
+      for (let el = under; el && p.node.contains(el); el = el.parentElement) {
+        for (const type of ['pointerleave', 'mouseleave']) left(el, type, false);
+      }
+    }
+    for (const el of document.querySelectorAll('body *')) {
+      const place = getComputedStyle(el).position;
+      const over = (place === 'fixed' || place === 'sticky') && !p.node.contains(el);
+      const note = place !== 'static' && (el.getAttribute('role') === 'tooltip' || /(^|[\s_-])(tooltip|tip)([\s_-]|$)/i.test(el.getAttribute('class') || ''));
+      if (el.contains(p.node) || !(over || note)) continue;
+      hidden.push([el, el.style.getPropertyValue('visibility'), el.style.getPropertyPriority('visibility')]);
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+    const caption = p.figure && p.figure.querySelector(CAPTION);
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    const add = q => { if (q.width > 1 && q.height > 1) { l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom); } };
+    (function walk(el) {
+      if (el === caption) return;
+      if (caption && el.contains(caption)) { [...el.children].forEach(walk); return; }
+      add(el.getBoundingClientRect());
+    })(p.node);
+    if (r <= l) return null;
+    // A little of the page around it, but not the caption.
+    const c = caption && caption.getBoundingClientRect(), room = 12;
+    const above = c && c.bottom <= t + 1 ? Math.min(room, t - c.bottom) : room, below = c && c.top >= b - 1 ? Math.min(room, c.top - b) : room;
+    const left = Math.min(room, l + window.scrollX), top = Math.max(0, Math.min(above, t + window.scrollY)), right = Math.min(room, document.documentElement.scrollWidth - window.scrollX - r);
+    return [l + window.scrollX - left, t + window.scrollY - top, r - l + left + Math.max(0, right), b - t + top + Math.max(0, below)];
+  }
+  function pictureDone() {
+    if (line) line.style.visibility = '';
+    for (const [el, value, priority] of hidden) {
+      if (value) el.style.setProperty('visibility', value, priority); else el.style.removeProperty('visibility');
+    }
+    hidden = [];
+  }
+
+  let under = null;
+  const looked = new WeakSet();
+  function onPictureOver(e) {
+    const el = e.target.closest && e.target.closest('img, svg');
+    under = e.target;
+    if (!el || looked.has(el) || !/^(auto|default)$/.test(getComputedStyle(e.target).cursor) || e.target.closest(CONTROL)) return;
+    looked.add(el);
+    const p = pictureAt(e.target);
+    if (p) p.el.setAttribute('data-pl-zoom', '');
+  }
+
+  /// A click on a picture opens it large, unless the page does something with the click itself.
+  function onPictureClick(e) {
+    if (e.button !== 0 || e.detail > 1 || !e.target.closest || !e.target.closest('img, svg') || e.target.closest(CONTROL)) return;
+    const p = pictureAt(e.target), cursor = getComputedStyle(e.target).cursor;
+    if (!p || !(/^(auto|default)$/.test(cursor) || (cursor === 'zoom-in' && p.el.hasAttribute('data-pl-zoom')))) return;
+    let answered = false;
+    const mine = n => { const x = n.nodeType === 1 ? n : n.parentElement; return !!x && !!x.closest('[data-pl], .pl-s, #paperlens-tip, #paperlens-menu'); };
+    const watch = new MutationObserver(list => { if (list.some(m => m.attributeName !== 'data-pl-zoom' && !mine(m.target))) answered = true; });
+    watch.observe(p.figure || p.el, { attributes: true, childList: true, characterData: true, subtree: true });
+    watch.observe(document.body, { childList: true });
+    setTimeout(() => {
+      watch.disconnect();
+      const sel = window.getSelection();
+      if (answered || e.defaultPrevented || (sel && !sel.isCollapsed)) return;
+      post({ type: 'picture', at: p.at, file: p.file });
+    }, 90);
+  }
+
   function onClick(e) {
     const marked = e.target.closest && e.target.closest('.pl-s[data-marks]');
     const sel = window.getSelection();
@@ -707,7 +1130,20 @@
     document.addEventListener('wheel', hideTip, { passive: true, capture: true });
     document.addEventListener('mouseleave', hideTip, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('scroll', () => { hideGhost(); follow(); }, { passive: true, capture: true });
+    window.addEventListener('resize', follow, { passive: true });
+    new ResizeObserver(follow).observe(document.body);
+    document.addEventListener('mousemove', onMove, { passive: true, capture: true });
+    document.addEventListener('mouseleave', hideGhost, { passive: true });
+    document.addEventListener('click', onGapClick, { passive: true, capture: true });
     document.addEventListener('click', onClick, { passive: true, capture: true });
+    document.addEventListener('click', onPictureClick, { passive: true, capture: true });
+    document.addEventListener('mouseover', onPictureOver, { passive: true, capture: true });
+    // Tells the app before its menu opens whether a picture is under the pointer.
+    document.addEventListener('contextmenu', e => {
+      const p = pictureAt(e.target);
+      post({ type: 'pictureMenu', at: p ? p.at : -1, file: p ? p.file : 0 });
+    }, { passive: true, capture: true });
     document.addEventListener('mouseup', e => { if (!(menu && menu.contains(e.target))) setTimeout(onSelectionEnd, 0); }, { passive: true, capture: true });
     document.addEventListener('mousedown', e => { clearActive(); if (!(menu && menu.contains(e.target))) hideMenu(); }, { passive: true, capture: true });
     // Sites that re-render (or load more content) get the translation applied again.
@@ -721,6 +1157,10 @@
 
   window.__paperlens = {
     extract, apply, setTranslations, setMode, setOptions, receive, anchor, setMarks, scrollToMark,
+    setBookmark, bookmarkHere, showBookmark: () => { if (line) aimAtLine(false); },
+    report: () => { const max = document.documentElement.scrollHeight - innerHeight; post({ type: 'scroll', a: anchor(), p: max > 0 ? window.scrollY / max : 0 }); },
+    pictures: () => JSON.stringify(describePictures()), pictureRect, pictureDone,
+    pictureData: (i, k) => { const e = listed[i] && listed[i].els[k]; return e ? bestSource(e) : null; },
     sidsOf: (span) => { const r = sentenceRef(span); return JSON.stringify(r ? r.sids : []); },
     stats: () => JSON.stringify({ applied: state.applied.size, known: Object.keys(state.translations).length, mode: state.mode }),
   };

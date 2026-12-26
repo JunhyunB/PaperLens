@@ -1,0 +1,71 @@
+/* The figure viewer: always dark, whatever the app's appearance. Transparent inside the app window (the blurred
+   ground is drawn natively), a solid ground in a window of its own. */
+:root { --pill: rgba(62, 62, 66, .86); --over: rgba(255, 255, 255, .14); --ink: #f1f1f3; --soft: #a2a2a8; --link: #8db4ff; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: transparent; }
+body {
+  font: 13px/1.4 -apple-system, "Apple SD Gothic Neo", sans-serif;
+  color: var(--ink); word-break: keep-all; -webkit-user-select: none; user-select: none; cursor: default;
+}
+body.own { background: #1b1b1d; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+button:focus { outline: none; }
+button:focus-visible { box-shadow: 0 0 0 2px var(--link); }
+
+#stage { position: fixed; inset: 0; overflow: hidden; }
+#stage.grab { cursor: grab; }
+#stage.grabbing { cursor: grabbing; }
+#pic { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #fff; color: #000; }
+#pic.round { border-radius: 10px; overflow: hidden; }
+#pic > img, #pic > .svg, #pic > .svg > svg { display: block; width: 100%; height: 100%; }
+#pic > img { -webkit-user-drag: none; }
+#pic.pixels > img { image-rendering: pixelated; }
+.gone { padding: 0 20px; text-align: center; display: grid; place-items: center; width: 100%; height: 100%; font-size: 14px; color: #666; }
+
+#ttl { position: fixed; left: var(--inset, 24px); top: 12px; height: 32px; padding: 0 10px; margin-left: -10px; border-radius: 9px;
+  display: flex; align-items: center; gap: 9px; white-space: nowrap; font-size: 14px; }
+#ttl b { font-weight: 600; }
+#ttl span { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+#ttl.on, .g, .ar, #toast { background: var(--pill); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+
+#tools { position: fixed; right: 16px; top: 10px; display: flex; gap: 8px; }
+.g { display: flex; align-items: center; gap: 2px; height: 36px; padding: 3px; border-radius: 11px; }
+.g button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; min-width: 32px; padding: 0 7px; border-radius: 8px;
+  font-weight: 500; white-space: nowrap; }
+.g button.w { padding: 0 10px 0 8px; }
+.g button:hover, .ar:hover { background-color: var(--over); }
+.g button:active { background-color: rgba(255, 255, 255, .22); }
+.g button:disabled { opacity: .35; background: none; }
+#pct { min-width: 52px; font-variant-numeric: tabular-nums; }
+.g i { display: contents; }
+svg.i { display: block; flex: none; }
+body.own #detach, body.own #closer { display: none; }
+
+.ar { position: fixed; top: calc(var(--mid, 50vh) - 23px); width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; }
+.ar:hover { background-color: rgba(92, 92, 97, .92); }
+.ar:disabled { opacity: .25; }
+#prev { left: 22px; }
+#next { right: 22px; }
+
+#cap { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 88px 22px; pointer-events: none; transition: opacity .14s ease; }
+#cap .in { width: fit-content; max-width: min(920px, 100%); max-height: 27vh; margin: 0 auto; overflow-y: auto; pointer-events: auto;
+  font-size: 15px; line-height: 1.7; color: #e9e9ec; -webkit-user-select: text; user-select: text; cursor: auto; }
+#cap .in.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 38px), transparent); mask-image: linear-gradient(#000 calc(100% - 38px), transparent); }
+#cap.off { opacity: 0; }
+#cap.off .in { pointer-events: none; }
+#cap b { font-weight: 650; margin-right: .5em; }
+#cap button { color: var(--link); font-size: 13px; margin-left: 8px; -webkit-user-select: none; user-select: none; }
+#cap button:hover { text-decoration: underline; }
+#cap .en { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .13); color: #b4b4ba; font-size: 14px; line-height: 1.6; }
+#cap .katex { font-size: 1.05em; }
+
+#wait { position: fixed; left: 50%; top: var(--mid, 50vh); transform: translate(-50%, -50%); color: var(--soft); font-size: 14px; }
+#toast { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); max-width: 70vw; padding: 8px 14px; border-radius: 10px; font-size: 13px; }
+
+/* One picture on white, for a picture file made from a drawing. */
+body.plate { background: #fff; }
+body.plate > :not(#stage) { display: none !important; }
+
+@media (max-width: 760px) { #ttl span { display: none; } #cap { padding-left: 28px; padding-right: 28px; } .ar { width: 38px; height: 38px; } #prev { left: 10px; } #next { right: 10px; } }
+@media (max-width: 560px) { .g button.w span { display: none; } .g button.w { padding: 0 8px; } }

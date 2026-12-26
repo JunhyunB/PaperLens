@@ -26,7 +26,7 @@ final class LayoutTests: XCTestCase {
         "Recent work has begun to address this question using tools from mechanistic interpretability, especially sparse autoencoders, which decompose model activations into sparse and interpretable features. These methods can localize activation patterns.",
     ]
 
-    static func makePDF() throws -> URL {
+    static func makePDF(figure: Bool = false) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-test-\(UUID().uuidString).pdf")
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         guard let consumer = CGDataConsumer(url: url as CFURL), let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else {
@@ -51,6 +51,12 @@ final class LayoutTests: XCTestCase {
         draw(paragraphs[0], font: body, in: CGRect(x: 72, y: 560, width: 230, height: 90))
         draw(paragraphs[1], font: body, in: CGRect(x: 72, y: 470, width: 230, height: 80))
         draw(paragraphs[2], font: body, in: CGRect(x: 310, y: 560, width: 230, height: 90))
+        if figure {
+            // A drawing under the third paragraph, and its caption.
+            ctx.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.7, alpha: 1))
+            ctx.fill([CGRect(x: 330, y: 380, width: 60, height: 120), CGRect(x: 440, y: 380, width: 60, height: 90)])
+            draw("Figure 4: Two bars of different height, drawn for this test and explained in two lines of text.", font: body, in: CGRect(x: 310, y: 330, width: 230, height: 30))
+        }
         draw("1", font: body, in: CGRect(x: 300, y: 40, width: 20, height: 14), align: .center)
         ctx.endPDFPage()
         ctx.closePDF()
@@ -79,6 +85,35 @@ final class LayoutTests: XCTestCase {
         let paper = LayoutExtractor.buildPaper(layout: layout, document: pdf, id: "t", sourceURL: url)
         XCTAssertEqual(paper.title.text, "A Title For The Test Paper")
         XCTAssertEqual(paper.translatableParagraphs().count, layout.units.count)
+    }
+
+    func testFindsAndCutsFigures() throws {
+        let url = try Self.makePDF(figure: true), out = url.deletingPathExtension().appendingPathExtension("cut.pdf")
+        defer { [url, out].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let layout = LayoutExtractor.extract(document: pdf)
+        let found = LayoutFigures.find(in: layout, pdf: pdf)
+        XCTAssertEqual(found.map(\.label), ["Figure 4"])
+        let f = try XCTUnwrap(found.first)
+        // Both bars with a little room, without the paragraph above and the caption below.
+        XCTAssertTrue(f.rect.contains(CGRect(x: 330, y: 380, width: 170, height: 120)), "\(f.rect)")
+        XCTAssertTrue(CGRect(x: 320, y: 366, width: 190, height: 144).contains(f.rect), "\(f.rect)")
+        let paper = LayoutExtractor.buildPaper(layout: layout, document: pdf, id: "t", sourceURL: url)
+        let shown = PaperDocument(paper: paper, translation: Translation()).pictures(of: found).paper.figures
+        XCTAssertEqual(shown.map(\.images), [["pdf1.pdf"]])
+        XCTAssertTrue(shown.first?.caption?.text.contains("Two bars of different height") ?? false)
+
+        try LayoutFigures.cut(f, from: pdf, to: out)
+        let box = try XCTUnwrap(PDFDocument(url: out)?.page(at: 0)?.bounds(for: .mediaBox))
+        XCTAssertEqual(box.width, f.rect.width, accuracy: 0.5)
+        XCTAssertEqual(box.height, f.rect.height, accuracy: 0.5)
+    }
+
+    func testNoFiguresWithoutCaptions() throws {
+        let url = try Self.makePDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(LayoutFigures.find(in: LayoutExtractor.extract(document: pdf), pdf: pdf), [])
     }
 
     // MARK: Titles in small caps (ICLR style): capitals in two font sizes

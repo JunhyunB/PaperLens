@@ -32,6 +32,8 @@ struct CLI {
             case "web-pair": try await runWebPair(args)
             case "ask": try await runAsk(args)
             case "search": await runSearch(args)
+            case "layout-figures": try runLayoutFigures(args)
+            case "fetch-images": try await runFetchImages(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -60,12 +62,45 @@ struct CLI {
                                                                            PDF 폴백 문단의 깨진 수식을 LLM으로 LaTeX 복원
           layout-import <file.pdf> [-o <dir>]                              레이아웃 유지 모드: layout.json + translation.json
           layout-debug <dir> [--page N] [-o <png>]                         블록 추출 결과를 PNG로 (역할별 색)
+          layout-figures <dir> -o <폴더>                                   레이아웃 PDF에서 그림 뷰어가 찾는 그림을 PDF로 잘라 저장
           render-pdf <dir> [--debug]                                       번역 PDF(translated.pdf) + layout-index.json 생성
           pdf-png <file.pdf> --page N [-o <png>] [--scale S]               PDF 한 페이지를 PNG로
           ask <dir> "질문" ["이어서 질문"...] [--agent claude|codex|antigravity] [--sentence p9-s3] [--model M]
                                                                            앱의 질문 패널과 같은 경로로 물어보기
           search <library-root> "검색어"... [--limit N]                    앱의 논문 검색과 같은 결과 (임시 라이브러리로)
+          fetch-images <dir>... [--vault <vault>]                          가져올 때 빠진 그림만 다시 받기 (arXiv 논문). vault에 내보낸 사본에도 넣는다
         """)
+    }
+
+    static func runLayoutFigures(_ args: [String]) throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first, let out = opts.values["out"] else { usage(); exit(2) }
+        let dir = URL(fileURLWithPath: path, isDirectory: true), target = URL(fileURLWithPath: out, isDirectory: true)
+        guard let pdf = PDFDocument(url: dir.appendingPathComponent("paper.pdf")) else { throw CocoaError(.fileReadCorruptFile) }
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let from = Date(), found = LayoutFigures.find(in: try LayoutModel.load(from: dir), pdf: pdf)
+        print(String(format: "%d figures in %.2f s", found.count, Date().timeIntervalSince(from)))
+        for f in found {
+            try LayoutFigures.cut(f, from: pdf, to: target.appendingPathComponent(f.path))
+            print("\(f.path) \(f.label) p\(f.page + 1) \(Int(f.rect.minX)),\(Int(f.rect.minY)) \(Int(f.rect.width))x\(Int(f.rect.height))")
+        }
+    }
+
+    static func runFetchImages(_ args: [String]) async throws {
+        let opts = Opts(args)
+        let vault = opts.values["vault"].map { VaultConfig(vaultRoot: URL(fileURLWithPath: $0, isDirectory: true)) }
+        for path in opts.positional {
+            let dir = URL(fileURLWithPath: path, isDirectory: true)
+            let paper = try PaperDocument.load(from: dir).paper
+            let started = Date()
+            let before = paper.missingImages(in: dir).count
+            guard before > 0 else { print("\(paper.id): 빠진 그림 없음"); continue }
+            let r = try await ArxivHTMLImporter().fetchMissingImages(of: paper, in: dir)
+            print("\(paper.id): 빠진 \(before)개 중 받음 \(r.fetched.count), 실패 \(r.failed.count), 바뀐 그림 \(r.changed.count), 남음 \(paper.missingImages(in: dir).count) (\(String(format: "%.1f", Date().timeIntervalSince(started)))초)")
+            for f in r.failed.prefix(5) { print("   \(f.relativePath)  \(f.url)  \(f.reason)") }
+            if !r.changed.isEmpty { print("   바뀜: \(r.changed.prefix(8).joined(separator: ", "))") }
+            if let vault { try VaultExporter.addFigures(r.fetched, of: paper, paperDirectory: dir, config: vault) }
+        }
     }
 
     /// The library search of the app, with the time each query took.

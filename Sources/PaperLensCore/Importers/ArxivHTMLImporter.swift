@@ -7,6 +7,8 @@ public struct ArxivHTMLImporter: Sendable {
         public var downloadImages = true
         public var fetchMetadata = true
         public var downloadPDF = false
+        /// Told about the figures that did not come, even after trying again.
+        public var onMissingImages: (@Sendable ([ImageFetcher.Failure]) -> Void)?
         public init() {}
     }
 
@@ -23,10 +25,10 @@ public struct ArxivHTMLImporter: Sendable {
         public var source: PaperSource
     }
 
-    /// Tries arxiv.org/html then ar5iv. Throws `ImportError.htmlUnavailable` if neither works.
-    public func fetchHTML(for id: ArxivID) async throws -> Fetched {
+    /// Tries arxiv.org/html then ar5iv, or only the given one. Throws `ImportError.htmlUnavailable` if neither works.
+    public func fetchHTML(for id: ArxivID, from only: PaperSource? = nil) async throws -> Fetched {
         var errors: [String] = []
-        for (url, source) in [(id.htmlURL, PaperSource.arxivHTML), (id.ar5ivURL, PaperSource.ar5iv)] {
+        for (url, source) in [(id.htmlURL, PaperSource.arxivHTML), (id.ar5ivURL, PaperSource.ar5iv)] where only == nil || only == source {
             do {
                 let (data, response) = try await data(from: url)
                 guard let http = response as? HTTPURLResponse else { continue }
@@ -67,7 +69,10 @@ public struct ArxivHTMLImporter: Sendable {
 
         if options.downloadImages, !result.downloads.isEmpty {
             log?("그림 \(result.downloads.count)개 다운로드")
-            await downloadAll(result.downloads, into: directory, log: log)
+            let failed = await images.fetch(result.downloads, into: directory)
+            try Task.checkCancellation()
+            for f in failed { log?("경고: 그림 실패 \(f.url.lastPathComponent): \(f.reason)") }
+            if !failed.isEmpty { options.onMissingImages?(failed) }
         }
 
         if options.fetchMetadata {
@@ -105,6 +110,52 @@ public struct ArxivHTMLImporter: Sendable {
         return document
     }
 
+    // MARK: - Figures that did not come
+
+    public struct MissingImages: Sendable {
+        public var fetched: [String] = []
+        public var failed: [ImageFetcher.Failure] = []
+        /// Figures the page no longer has in this form (a newer version of the paper): left alone.
+        public var changed: [String] = []
+    }
+
+    private var images: ImageFetcher { ImageFetcher(session: session, userAgent: Self.userAgent) }
+
+    /// Reads the paper's page again only to learn where its missing figures are, and downloads those.
+    /// Text and translation stay as they are.
+    public func fetchMissingImages(of paper: Paper, in directory: URL) async throws -> MissingImages {
+        let missing = Set(paper.missingImages(in: directory))
+        guard !missing.isEmpty else { return MissingImages() }
+        guard let id = paper.arxivId.flatMap(ArxivID.init(parsing:)), [.arxivHTML, .ar5iv].contains(paper.source) else {
+            throw ImportError.unsupportedInput("arXiv 논문이 아님")
+        }
+        let page = try await fetchHTML(for: id, from: paper.source)
+        let parsed = try LaTeXMLParser().parse(html: page.html, baseURL: page.finalURL, source: page.source, arxivId: id)
+        let plan = Self.plan(for: missing, of: paper, page: parsed.paper, downloads: parsed.downloads)
+        var out = MissingImages(changed: missing.subtracting(plan.map(\.relativePath)).sorted())
+        out.failed = await images.fetch(plan, into: directory)
+        out.fetched = plan.map(\.relativePath).filter { path in !out.failed.contains { $0.relativePath == path } }
+        return out
+    }
+
+    /// Where each missing file is on the page. A figure counts as the same one when its place in the source and
+    /// its caption agree, so a newer version of the paper cannot put another picture under the old caption.
+    static func plan(for missing: Set<String>, of paper: Paper, page: Paper, downloads: [LaTeXMLParser.ImageDownload]) -> [LaTeXMLParser.ImageDownload] {
+        func key(_ f: Figure) -> String {
+            let caption = (f.caption?.text ?? "").replacingOccurrences(of: "⟦m\\d+⟧", with: "", options: .regularExpression)
+            return (f.sourceId ?? f.id) + "\n" + caption.filter { !$0.isWhitespace }
+        }
+        let remote = Dictionary(downloads.map { ($0.relativePath, $0.remoteURL) }, uniquingKeysWith: { a, _ in a })
+        let now = Dictionary(page.figures.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        return paper.figures.flatMap { f -> [LaTeXMLParser.ImageDownload] in
+            guard let same = now[key(f)], same.images.count == f.images.count else { return [] }
+            return zip(f.images, same.images).compactMap { mine, theirs in
+                guard missing.contains(mine), let url = remote[theirs], (mine as NSString).pathExtension == (theirs as NSString).pathExtension else { return nil }
+                return .init(remoteURL: url, relativePath: mine)
+            }
+        }
+    }
+
     // MARK: - Metadata (arXiv Atom API)
 
     public struct Metadata: Sendable {
@@ -135,33 +186,5 @@ public struct ArxivHTMLImporter: Sendable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         return try await session.data(for: request)
-    }
-
-    private func downloadAll(_ downloads: [LaTeXMLParser.ImageDownload], into directory: URL,
-                             log: (@Sendable (String) -> Void)?) async {
-        await withTaskGroup(of: Void.self) { group in
-            var iterator = downloads.makeIterator()
-            var active = 0
-            func launch(_ d: LaTeXMLParser.ImageDownload) {
-                group.addTask {
-                    do {
-                        let (data, response) = try await self.data(from: d.remoteURL)
-                        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                            log?("경고: 그림 실패 \(d.remoteURL.lastPathComponent)")
-                            return
-                        }
-                        let target = directory.appendingPathComponent(d.relativePath)
-                        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try data.write(to: target, options: .atomic)
-                    } catch {
-                        log?("경고: 그림 실패 \(d.remoteURL.lastPathComponent): \(error.localizedDescription)")
-                    }
-                }
-            }
-            while active < 4, let next = iterator.next() { launch(next); active += 1 }
-            while await group.next() != nil {
-                if let next = iterator.next() { launch(next) }
-            }
-        }
     }
 }

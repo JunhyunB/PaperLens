@@ -93,6 +93,12 @@ public enum WebPageScript {
         let id = (try? JSONSerialization.data(withJSONObject: [paragraphID])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\"]"
         return "window.__paperlens && window.__paperlens.scrollToMark(\(id)[0], [\(indexes.map(String.init).joined(separator: ","))])"
     }
+    /// `json` = `{id, when}` or null; `go` scrolls to the line.
+    public static func setBookmark(_ json: String, go: Bool) -> String { "window.__paperlens && window.__paperlens.setBookmark(\(json), \(go))" }
+    public static let bookmarkHere = "window.__paperlens && window.__paperlens.bookmarkHere()"
+    public static let showBookmark = "window.__paperlens && window.__paperlens.showBookmark()"
+    /// Tells the other pane where this one is.
+    public static let report = "window.__paperlens && window.__paperlens.report()"
     /// Hands a message from the other pane (hover / leave / click / scroll) to this page.
     public static func receive(_ messageJSON: String) -> String { "window.__paperlens && window.__paperlens.receive(\(messageJSON))" }
 }

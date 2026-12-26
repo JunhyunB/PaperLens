@@ -1,9 +1,10 @@
 #!/bin/bash
 # Builds build/PaperLens.app and packs it into build/PaperLens-<version>.dmg (and build/PaperLens.dmg).
-# The DMG window shows the paper-style background (macos/dmg, drawn by scripts/dmg_background.py)
+# The DMG window looks like the app's side-by-side view (macos/dmg, drawn by scripts/dmg_background.py)
 # with PaperLens on the left and an Applications shortcut on the right, so installing is one drag.
 # The window layout is stored by Finder: the first run asks to let Terminal (or the app running
 # this script) control Finder. Set DMG_PLAIN=1 to skip the layout and get a plain window.
+# To try it while build/PaperLens.app is running: APP_OUT=<path>/PaperLens.app DMG_OUT=<folder>.
 # Release: scripts/release.sh <version> "<notes>" uploads both DMG files.
 # The app is ad-hoc signed, not notarized: on another Mac the first launch needs
 # "Open Anyway" in System Settings, or `xattr -dr com.apple.quarantine /Applications/PaperLens.app`.
@@ -14,8 +15,9 @@ scripts/build_app.sh
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" macos/Info.plist)
 VOLNAME="PaperLens $VERSION"
-DMG="build/PaperLens-$VERSION.dmg"
-RW="build/PaperLens-rw.dmg"
+OUT="${DMG_OUT:-build}"
+DMG="$OUT/PaperLens-$VERSION.dmg"
+RW="$OUT/PaperLens-rw.dmg"
 STAGE=$(mktemp -d)
 MOUNT=""
 cleanup() {
@@ -24,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp -R build/PaperLens.app "$STAGE/"
+cp -R "${APP_OUT:-build/PaperLens.app}" "$STAGE/PaperLens.app"
 ln -s /Applications "$STAGE/Applications"
 mkdir "$STAGE/.background"
 # One TIFF with both resolutions, so the background is sharp on Retina screens.
@@ -37,7 +39,7 @@ MOUNT=$(hdiutil attach "$RW" -readwrite -noverify -noautoopen | awk -F'\t' '/\/V
 SetFile -a V "$MOUNT/.background"
 
 if [[ "${DMG_PLAIN:-}" != "1" ]]; then
-    # Window 660 x 420 (content) at 200,120; icons 128 pt at the spots the background was drawn for.
+    # Window 660 x 420 (content, below a 32 pt title bar) at 200,120; icons 128 pt at the spots the background was drawn for.
     osascript <<APPLESCRIPT
 tell application "Finder"
     tell disk "$VOLNAME"
@@ -46,14 +48,14 @@ tell application "Finder"
         set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
-        set bounds of container window to {200, 120, 860, 568}
+        set bounds of container window to {200, 120, 860, 572}
         set opts to icon view options of container window
         set arrangement of opts to not arranged
         set icon size of opts to 128
         set text size of opts to 13
         set background picture of opts to file ".background:background.tiff"
-        set position of item "PaperLens.app" of container window to {170, 160}
-        set position of item "Applications" of container window to {490, 160}
+        set position of item "PaperLens.app" of container window to {169, 290}
+        set position of item "Applications" of container window to {491, 290}
         update without registering applications
         delay 1
         close
@@ -73,5 +75,5 @@ hdiutil detach "$MOUNT" -quiet
 MOUNT=""
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
 # Same file under a fixed name: the README's download link points at releases/latest/download/PaperLens.dmg.
-cp "$DMG" build/PaperLens.dmg
+cp "$DMG" "$OUT/PaperLens.dmg"
 echo "dmg: $DMG ($(du -h "$DMG" | cut -f1))"

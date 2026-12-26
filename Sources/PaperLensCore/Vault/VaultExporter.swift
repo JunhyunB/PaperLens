@@ -118,6 +118,14 @@ public enum VaultExporter {
         return title.isEmpty ? (paper.arxivId ?? paper.id) : title
     }
 
+    /// Puts figures that came later into a paper that is in the vault already. Notes and text are not touched.
+    public static func addFigures(_ paths: [String], of paper: Paper, paperDirectory: URL, config: VaultConfig) throws {
+        let folder = config.vaultRoot.appendingPathComponent(config.translationsDirectory).appendingPathComponent(slug(for: paper))
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(PaperDocument.fileName).path) else { return }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent(PaperDocument.figuresDirectoryName), withIntermediateDirectories: true)
+        for path in paths { try syncFile(from: paperDirectory.appendingPathComponent(path), to: folder.appendingPathComponent(path)) }
+    }
+
     static func syncFile(from src: URL, to dst: URL) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: src.path) else { return }

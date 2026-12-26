@@ -80,6 +80,8 @@ struct ContentView: View {
                 .padding(.leading, tabLeft)
                 .padding(.trailing, 14)
                 .frame(width: width, height: PL.barHeight)
+
+                FigureOverlay(viewer: store.figures, fullScreen: fullScreen)
             }
             .animation(still ? nil : PL.fold, value: side)
             .animation(still ? nil : PL.fold, value: panel)
@@ -297,7 +299,8 @@ struct DetailView: View {
         } else if store.readerMode == .layoutPDF, let id = store.selectedID, let original = store.selectedPDFURL,
                   let translated = store.translatedPDFURL(for: id) {
             LayoutPDFView(originalURL: original, translatedURL: translated, index: store.layoutIndexes[id] ?? store.layoutIndex(for: id),
-                          reloadToken: store.layoutReloadToken, marks: store.marks(for: id), jump: store.layoutJump)
+                          reloadToken: store.layoutReloadToken, model: store.layoutModel(for: id), marks: store.marks(for: id), jump: store.layoutJump,
+                          title: store.document(for: id)?.paper.title.id ?? "", bookmark: store.bookmarkLine(for: id))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HSplitView {

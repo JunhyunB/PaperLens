@@ -122,8 +122,9 @@ extension AppStore {
 
     func loadNoteCounts() {
         for entry in library {
-            let n = notes(for: entry.id)
-            if !n.isEmpty { noteCounts[entry.id] = NoteCount(memos: n.memos.count, questions: n.conversations.count) }
+            let n = notes(for: entry.id), count = NoteCount(memos: n.memos.count, questions: n.conversations.count)
+            if !count.isEmpty { noteCounts[entry.id] = count }
+            if let b = n.bookmark { bookmarks[entry.id] = b }
         }
     }
 
@@ -143,6 +144,10 @@ extension AppStore {
         do { try n.save(to: directory(for: entry)) } catch { flash("메모 저장 실패: \(error.localizedDescription)") }
         let count = NoteCount(memos: n.memos.count, questions: n.conversations.count)
         if noteCounts[id] != (count.isEmpty ? nil : count) { noteCounts[id] = count.isEmpty ? nil : count }
+        if bookmarks[id] != n.bookmark {
+            bookmarks[id] = n.bookmark
+            if selectedID == id, !isWeb(id) { reader.setBookmark(bookmarkLine(for: id)) }
+        }
         if panel.paperID == id { panel.notes = n }
         if selectedID == id, !isWeb(id) { reader.setMarks(marksJSON(for: id)) }
         notesRevision += 1
@@ -161,6 +166,54 @@ extension AppStore {
     }
 
     func togglePanel() { panelVisible.toggle() }
+
+    // MARK: Bookmark ("여기까지 읽음")
+
+    private func readingOrder(of id: String) -> ReadingOrder? {
+        document(for: id).map { ReadingOrder(paper: $0.paper, web: isWeb(id) ? webIndex(for: id) : nil, layout: layoutModel(for: id)) }
+    }
+
+    func bookmarkLine(for id: String) -> BookmarkLine? {
+        bookmarks[id].map { BookmarkLine(id: $0.anchor.paragraphID, when: $0.when(), finished: $0.percent == 100) }
+    }
+
+    /// Draws the line under a paragraph of the open paper, or takes it away (nil).
+    func setBookmark(_ paragraphID: String?, heading: String? = nil, words: String = "") {
+        guard let id = selectedID, let doc = document(for: id) else { return }
+        guard let paragraphID else { changeNotes(id) { $0.bookmark = nil }; return }
+        guard let order = readingOrder(of: id), let b = Bookmark(doc, order: order, paragraphID: paragraphID, heading: heading, words: words) else { return }
+        changeNotes(id) { $0.bookmark = b }
+    }
+
+    /// ⌘D: the view that is open knows what is on screen. It answers with `setBookmark`.
+    func bookmarkHere() { tellBookmark(.here) }
+
+    func goToBookmark() { if let id = selectedID, bookmarks[id] != nil { tellBookmark(.show) } }
+
+    private func tellBookmark(_ request: BookmarkRequest) {
+        guard let id = selectedID else { return }
+        if isWeb(id) || readerMode == .layoutPDF { NotificationCenter.default.post(name: .paperLensBookmark, object: nil, userInfo: ["request": request]); return }
+        request == .here ? reader.bookmarkHere() : reader.showBookmark()
+    }
+
+    /// Past midnight "오늘" is "어제".
+    func dayChanged() {
+        guard let id = selectedID, bookmarks[id] != nil else { return }
+        reader.setBookmark(bookmarkLine(for: id))
+        notesRevision += 1
+    }
+
+    /// After a page was read again: every place that was kept is looked for in the new text. Answers how many
+    /// memos and questions have none.
+    func reanchorNotes(_ id: String, in doc: PaperDocument) -> Int {
+        guard !notes(for: id).isEmpty, let order = readingOrder(of: id) else { return 0 }
+        var lost = 0
+        changeNotes(id) {
+            lost = $0.reanchor(in: doc.paper)
+            $0.reanchorBookmark(in: doc, order: order)
+        }
+        return lost
+    }
 
     // MARK: Memos
 
@@ -364,4 +417,32 @@ extension AppStore {
             showConversation(ask.1)
         }
     }
+}
+
+/// The bookmark as the views draw it.
+struct BookmarkLine: Equatable {
+    /// The paragraph above the line.
+    var id: String
+    /// "어제 23:10"
+    var when: String
+    /// The paper was read to its end: it opens at the top as usual.
+    var finished: Bool
+
+    /// `{id, when}` for the page scripts.
+    static func json(_ line: BookmarkLine?) -> String {
+        guard let line, let data = try? JSONSerialization.data(withJSONObject: ["id": line.id, "when": line.when]) else { return "null" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+enum BookmarkRequest {
+    /// Put the line at what is on screen, or take it away when it is there already.
+    case here
+    /// Scroll to the line.
+    case show
+}
+
+extension Notification.Name {
+    /// To the web page or PDF that is open: `userInfo["request"]` is a `BookmarkRequest`.
+    static let paperLensBookmark = Notification.Name("paperLensBookmark")
 }

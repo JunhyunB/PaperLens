@@ -45,6 +45,7 @@ final class AppStore: ObservableObject {
     var foldersLoaded = false
     /// Memo and question counts per paper, for the sidebar rows.
     @Published var noteCounts: [String: NoteCount] = [:]
+    @Published var bookmarks: [String: Bookmark] = [:]
     /// Right panel (memos and questions).
     @Published var panelVisible = false
     @Published var sidebarVisible = true
@@ -59,6 +60,8 @@ final class AppStore: ObservableObject {
     private var jumps = 0
     func nextJump() -> Int { jumps += 1; return jumps }
     var askTasks: [String: Task<Void, Never>] = [:]
+    /// Papers whose missing figures are being downloaded (MissingImages.swift).
+    var imageTasks: [String: Task<Void, Never>] = [:]
     @Published var selectedID: String? { didSet { if selectedID != oldValue { selectionChanged() } } }
     @Published var readerMode: ReaderMode = .translation
     @Published var pdfPanelVisible = false
@@ -101,6 +104,8 @@ final class AppStore: ObservableObject {
     private var lastRenderAt: [String: Date] = [:]
 
     let reader = ReaderController()
+    /// Pictures shown large (FigureViewer.swift).
+    let figures = FigureViewer(own: false)
     let rootDirectory: URL
     let papersDirectory: URL
     private(set) var readerDirectory: URL?
@@ -141,6 +146,11 @@ final class AppStore: ObservableObject {
         loadLibrary()
         loadFolders()
         loadNoteCounts()
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dayChanged() }
+        }
+        // Picture files the viewer had made the last time.
+        try? FileManager.default.removeItem(at: rootDirectory.appendingPathComponent("viewer", isDirectory: true))
         do {
             readerDirectory = try ReaderBundle.install(into: rootDirectory)
         } catch {
@@ -155,6 +165,7 @@ final class AppStore: ObservableObject {
             library[i].status = .ready
         }
         refreshProgressFromDisk()
+        fetchAllMissingImages()
         // PAPERLENS_MODE=compare|original|translation: open the first paper in that mode (reproductions).
         // PAPERLENS_REREAD=1: then read that web page again.
         let env = ProcessInfo.processInfo.environment
@@ -236,6 +247,7 @@ final class AppStore: ObservableObject {
     }
 
     private func selectionChanged() {
+        figures.close()
         // A jump belongs to the paper it was made in.
         pdfJump = nil
         webJump = nil
@@ -261,7 +273,8 @@ final class AppStore: ObservableObject {
             readerMode = .translation
         }
         reader.load(document: doc, basePath: directory(for: entry), mode: readerJSMode,
-                    fontSize: settings.fontSize, theme: settings.theme, crumb: crumb(of: id), marks: marksJSON(for: id))
+                    fontSize: settings.fontSize, theme: settings.theme, crumb: crumb(of: id), marks: marksJSON(for: id), bookmark: bookmarkLine(for: id))
+        if imageTasks[id] != nil { reader.setImagesComing(true) }
         if selectedPDFURL == nil { pdfPanelVisible = false }
     }
 
@@ -291,6 +304,7 @@ final class AppStore: ObservableObject {
 
     func openFind() {
         guard selectedID != nil else { return }
+        figures.close()
         findVisible = true
         findFocusToken += 1
     }
@@ -370,11 +384,8 @@ final class AppStore: ObservableObject {
                 self.webIndexes[id] = newIndex
                 let p = doc.progress
                 self.update(id) { $0.title = doc.paper.title.text; $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
-                // Paragraph ids shift when the page changed: find every memo and question again by its source text.
-                var lost = 0
-                if !self.notes(for: id).isEmpty {
-                    self.changeNotes(id) { lost = $0.reanchor(in: doc.paper) }
-                }
+                // Paragraph ids shift when the page changed.
+                let lost = self.reanchorNotes(id, in: doc)
                 let newKeys = Set(newIndex.units.map(\.key))
                 let added = newKeys.subtracting(oldKeys).count, removed = oldKeys.subtracting(newKeys).count
                 self.webReloadToken += 1
@@ -589,6 +600,7 @@ final class AppStore: ObservableObject {
         let dir = directory(for: entry)
         var options = ArxivHTMLImporter.Options()
         options.downloadPDF = settings.downloadPDF && localPDF == nil
+        options.onMissingImages = { failed in Task { @MainActor [weak self] in self?.logMissingImages(entry.id, failed) } }
         let task = Task { [weak self] in
             do {
                 var doc = try await ArxivHTMLImporter().importPaper(id: id, into: dir, options: options) { line in
@@ -654,6 +666,8 @@ final class AppStore: ObservableObject {
             $0.done = p.done; $0.total = p.total; $0.failed = p.failed
         }
         layoutModels[id] = nil
+        // Turned away several times already: once more when the rush is over.
+        if hasMissingImages(id) { fetchMissingImages(id, after: 300) }
         flash("가져오기 완료: \(document.paper.title.text)")
         if selectedID == id { selectionChanged() }
         if settings.autoTranslate {
@@ -864,6 +878,7 @@ final class AppStore: ObservableObject {
                 update(id) { $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
             }
             if isWeb(id) { webRevision += 1 } else if selectedID == id { reader.updateParagraphs([t]) }
+            figures.refresh(id, [t])
         case .batchFailed(let ids, let error):
             noteFailedCall(id, paragraphs: ids.count, error)
             flash("호출 실패: \(error)")
@@ -954,7 +969,9 @@ final class AppStore: ObservableObject {
         webIndexes[id] = nil
         notesCache[id] = nil
         noteCounts[id] = nil
+        bookmarks[id] = nil
         askTasks[id]?.cancel()
+        imageTasks.removeValue(forKey: id)?.cancel()
         addReports.removeValue(forKey: id)?.report(.failed("가져오는 중에 앱에서 삭제되었습니다"))
         library.removeAll { $0.id == id }
         saveLibrary()
@@ -1032,15 +1049,15 @@ extension AppStore: ReaderControllerDelegate {
 
     func readerTopParagraphChanged(_ paragraphID: String) {}
 
-    func readerDidOpenImage(_ url: URL) {
-        NSWorkspace.shared.open(url)
-    }
+    func readerDidAskForImages() { if let id = selectedID { fetchMissingImages(id, asked: true) } }
 
     func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String) {
         annotate(action: action, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote)
     }
 
     func readerDidClickMarks(_ marks: [String]) { openMarks(marks) }
+
+    func readerDidBookmark(_ paragraphID: String?) { setBookmark(paragraphID) }
 }
 
 

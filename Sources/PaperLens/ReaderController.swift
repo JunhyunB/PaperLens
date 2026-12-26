@@ -9,11 +9,16 @@ protocol ReaderControllerDelegate: AnyObject {
     func readerDidClickParagraph(_ paragraphID: String, group: String?, sentenceID: String?)
     func readerDidRequestRetry(_ paragraphID: String)
     func readerTopParagraphChanged(_ paragraphID: String)
-    func readerDidOpenImage(_ url: URL)
+    /// A click on a picture: `path` is its file in the paper's folder.
+    func readerDidOpenImage(figure: String, path: String)
+    /// "다시 받기" on a figure whose file is missing.
+    func readerDidAskForImages()
     /// The reader chose "메모" or "질문" for a selection.
     func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String)
     /// A click on a highlighted sentence; `marks` are "memo:<id>" / "ask:<id>".
     func readerDidClickMarks(_ marks: [String])
+    /// "여기까지 읽음" under a paragraph; nil takes the line away.
+    func readerDidBookmark(_ paragraphID: String?)
 }
 
 /// Owns the WKWebView that hosts reader.html and talks to window.PaperLens.
@@ -24,6 +29,7 @@ final class ReaderController: NSObject, ObservableObject {
     private var pageLoaded = false
     private var pendingLoad: String?
     private var marksJSON = "[]"
+    private var bookmark: BookmarkLine?
     private let handler = MessageProxy()
 
     override init() {
@@ -48,14 +54,18 @@ final class ReaderController: NSObject, ObservableObject {
 
     // MARK: JS API
 
-    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String, crumb: [String] = [], marks: String = "[]") {
+    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String, crumb: [String] = [], marks: String = "[]",
+              bookmark: BookmarkLine? = nil) {
         marksJSON = marks
+        self.bookmark = bookmark
         guard let data = try? JSONCoding.encoder.encode(document) else { return }
         let json = String(decoding: data, as: UTF8.self)
         var base = basePath.absoluteString
         if !base.hasSuffix("/") { base += "/" }
         let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)), crumb: \(jsArray(crumb)) }"
         let js = "window.PaperLens.load(\(json), \(options)); window.PaperLens.setMarks(\(marksJSON));"
+            // A paper opens where it was left.
+            + " window.PaperLens.setBookmark(\(BookmarkLine.json(bookmark)), \(bookmark?.finished == false));"
         if pageLoaded { run(js) } else { pendingLoad = js }
     }
 
@@ -69,11 +79,20 @@ final class ReaderController: NSObject, ObservableObject {
     func setMode(_ mode: String) { run("window.PaperLens.setMode(\(jsString(mode)));") }
     func setFontSize(_ px: Int) { run("window.PaperLens.setFontSize(\(px));") }
     func setTheme(_ theme: String) { run("window.PaperLens.setTheme(\(jsString(theme)));") }
+    func setImagesComing(_ on: Bool) { run("window.PaperLens.setImagesComing(\(on));") }
     func setMarks(_ json: String) { marksJSON = json; run("window.PaperLens.setMarks(\(json));") }
+    func setBookmark(_ line: BookmarkLine?) {
+        guard line != bookmark else { return }
+        bookmark = line
+        run("window.PaperLens.setBookmark(\(BookmarkLine.json(line)));")
+    }
+    func bookmarkHere() { run("window.PaperLens.bookmarkHere();") }
+    func showBookmark() { run("window.PaperLens.showBookmark();") }
     func setCrumb(_ parts: [String]) { run("window.PaperLens.setCrumb(\(jsArray(parts)));") }
     func scrollToSentence(_ paragraphID: String, _ sentenceIDs: [String]) {
         run("window.PaperLens.scrollToSentence(\(jsString(paragraphID)), \(jsArray(sentenceIDs)));")
     }
+    func rest(_ on: Bool) { webView.rest(on) }
     func scrollToParagraph(_ id: String) { run("window.PaperLens.scrollToParagraph(\(jsString(id)));") }
 
     private func run(_ js: String) {
@@ -111,8 +130,10 @@ final class ReaderController: NSObject, ObservableObject {
                                             quote: dict["quote"] as? String ?? "")
             }
         case "markClick": delegate?.readerDidClickMarks(dict["marks"] as? [String] ?? [])
+        case "bookmark": delegate?.readerDidBookmark(dict["id"] as? String)
+        case "fetchImages": delegate?.readerDidAskForImages()
         case "openImage":
-            if let s = dict["url"] as? String, let url = URL(string: s) { delegate?.readerDidOpenImage(url) }
+            if let figure = dict["figure"] as? String, let path = dict["path"] as? String { delegate?.readerDidOpenImage(figure: figure, path: path) }
         default: break
         }
     }

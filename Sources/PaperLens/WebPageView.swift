@@ -23,6 +23,7 @@ struct WebPageView: NSViewRepresentable {
     var marks = "[]"
     /// A place to scroll to (from the panel); handled once per token.
     var jump: WebJump? = nil
+    var bookmark: BookmarkLine? = nil
 
     enum Role { case translated, source }
 
@@ -32,7 +33,7 @@ struct WebPageView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.userContentController.add(WeakMessageHandler(context.coordinator), name: "paperlens")
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = PageWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = false
@@ -50,6 +51,7 @@ struct WebPageView: NSViewRepresentable {
         c.linked = linked
         c.marks = marks
         c.jump = jump
+        c.bookmark = bookmark
         if c.link !== link {
             c.link?.detach(c)
             c.link = link
@@ -80,7 +82,12 @@ struct WebPageView: NSViewRepresentable {
         weak var link: WebPaneLink?
         var marks = "[]"
         var jump: WebJump?
+        var bookmark: BookmarkLine?
         private var appliedMarks = "[]"
+        private var appliedBookmark: BookmarkLine?
+        /// The page was just opened: it goes to the bookmark.
+        private var opening = true
+        private var bookmarkObserver: NSObjectProtocol?
         private var handledJump = 0
         private var appliedLinked = false
         private var sentSources = false
@@ -96,15 +103,27 @@ struct WebPageView: NSViewRepresentable {
                 guard let request = note.userInfo?["request"] as? FindRequest, request.target == .web else { return }
                 MainActor.assumeIsolated { Finder.find(request, in: self?.webView) }
             }
+            bookmarkObserver = NotificationCenter.default.addObserver(forName: .paperLensBookmark, object: nil, queue: .main) { [weak self] note in
+                guard let request = note.userInfo?["request"] as? BookmarkRequest else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.role == .translated, self.webView?.window != nil else { return }
+                    self.webView?.evaluateJavaScript(request == .here ? WebPageScript.bookmarkHere : WebPageScript.showBookmark)
+                }
+            }
         }
 
-        deinit { if let findObserver { NotificationCenter.default.removeObserver(findObserver) } }
+        deinit { [findObserver, bookmarkObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
+
+        /// Sends this pane's position to the other one.
+        func report() { if ready { webView?.evaluateJavaScript(WebPageScript.report) } }
 
         func reset() {
             ready = false
             sent = [:]
             sentSources = false
             appliedMarks = "[]"
+            appliedBookmark = nil
+            opening = true
             appliedLinked = false
             appliedOriginal = false
             generation += 1
@@ -122,6 +141,14 @@ struct WebPageView: NSViewRepresentable {
                     appliedMarks = marks
                     webView.evaluateJavaScript(WebPageScript.setMarks(marks))
                 }
+                if appliedBookmark != bookmark {
+                    appliedBookmark = bookmark
+                    // A place that was asked for comes first.
+                    let go = opening && role == .translated && bookmark?.finished == false && (jump == nil || jump?.token == handledJump)
+                    webView.evaluateJavaScript(WebPageScript.setBookmark(BookmarkLine.json(bookmark), go: go))
+                }
+                if opening, role == .source { link?.alignSource() }
+                opening = false
                 if let jump, jump.token != handledJump {
                     handledJump = jump.token
                     webView.evaluateJavaScript(WebPageScript.scrollToMark(paragraphID: jump.paragraphID, indexes: jump.indexes))
@@ -165,7 +192,13 @@ struct WebPageView: NSViewRepresentable {
 
         /// hover / leave / click / scroll from the page script: pass it to the other pane.
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            // The site's own scripts can reach this handler too: these only open the panel, nothing is sent anywhere.
+            // The site's own scripts can reach this handler too: these only open the panel or move the bookmark, nothing is sent anywhere.
+            if let body = message.body as? [String: Any], body["type"] as? String == "bookmark" {
+                guard AppStore.shared.selectedID == entryID else { return }
+                AppStore.shared.setBookmark((body["id"] as? String).map { String($0.prefix(64)) }, heading: (body["heading"] as? String).map { String($0.prefix(64)) },
+                                             words: String((body["words"] as? String ?? "").prefix(200)))
+                return
+            }
             if let body = message.body as? [String: Any], let type = body["type"] as? String, type == "annotate" || type == "markClick" {
                 if type == "markClick" {
                     AppStore.shared.openMarks(body["marks"] as? [String] ?? [])
@@ -175,9 +208,37 @@ struct WebPageView: NSViewRepresentable {
                 }
                 return
             }
+            if let body = message.body as? [String: Any], let type = body["type"] as? String, type == "picture" || type == "pictureMenu" {
+                let at = (body["at"] as? NSNumber)?.intValue ?? -1, file = (body["file"] as? NSNumber)?.intValue ?? 0
+                if type == "picture" { openPicture(at, file) } else {
+                    (webView as? PageWebView)?.openPicture = at < 0 ? nil : { [weak self] in self?.openPicture(at, file) }
+                }
+                return
+            }
             guard linked, JSONSerialization.isValidJSONObject(message.body),
                   let data = try? JSONSerialization.data(withJSONObject: message.body) else { return }
             link?.forward(from: self, json: String(decoding: data, as: UTF8.self))
+        }
+
+        /// Shows a picture of the page in the viewer. The addresses come from the page: only http(s) and data: are followed.
+        private func openPicture(_ at: Int, _ file: Int) {
+            guard let webView, let document, let pageURL, let id = entryID else { return }
+            let store = AppStore.shared, translated = role == .translated && !original
+            Task {
+                do {
+                    let pictures = try await WebPictures(webView, page: pageURL, paper: document, translated: translated, directory: store.pictureFolder())
+                    guard store.selectedID == id, let pick = pictures.pick(at, file) else { return }
+                    // The viewer lies over both panes.
+                    let panes = self.link?.pages ?? [webView]
+                    panes.forEach { $0.rest(true) }
+                    store.showPictures(pictures.document, in: pictures.directory, from: pictures, at: pick) {
+                        panes.forEach { $0.rest(false) }
+                        webView.window?.makeFirstResponder(webView)
+                    }
+                } catch {
+                    NSLog("PaperLens picture of a page: %@", error.localizedDescription)
+                }
+            }
         }
 
         func receive(_ json: String) {
@@ -224,6 +285,7 @@ struct WebJump: Equatable {
 final class WebPaneLink: ObservableObject {
     private weak var translated: WebPageView.Coordinator?
     private weak var source: WebPageView.Coordinator?
+    var pages: [WKWebView] { [translated?.webView, source?.webView].compactMap { $0 } }
 
     func attach(_ c: WebPageView.Coordinator, role: WebPageView.Role) {
         if role == .translated { translated = c } else { source = c }
@@ -232,6 +294,9 @@ final class WebPaneLink: ObservableObject {
             probe()
         }
     }
+
+    /// The original page came up beside a page that has been read for a while.
+    func alignSource() { translated?.report() }
 
     private var probed = false
 
@@ -288,13 +353,15 @@ struct WebPaperView: View {
         HStack(spacing: 0) {
             WebPageView(entryID: entryID, url: url, document: store.document(for: entryID), index: index,
                         original: store.readerMode == .original, revision: store.webRevision, reloadToken: store.webReloadToken,
-                        role: .translated, link: link, linked: compare, marks: store.marksJSON(for: entryID), jump: store.webJump)
+                        role: .translated, link: link, linked: compare, marks: store.marksJSON(for: entryID), jump: store.webJump,
+                        bookmark: store.bookmarkLine(for: entryID))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if compare {
                 Divider()
                 WebPageView(entryID: entryID, url: url, document: store.document(for: entryID), index: index,
                             original: false, revision: store.webRevision, reloadToken: store.webReloadToken,
-                            role: .source, link: link, linked: true, marks: store.marksJSON(for: entryID), jump: store.webJump)
+                            role: .source, link: link, linked: true, marks: store.marksJSON(for: entryID), jump: store.webJump,
+                            bookmark: store.bookmarkLine(for: entryID))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.move(edge: .trailing))
             }

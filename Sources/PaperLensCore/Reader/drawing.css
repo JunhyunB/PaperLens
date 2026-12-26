@@ -1,0 +1,10 @@
+/* Words inside inline drawings (TikZ pictures of arXiv pages, which carry them as HTML in <foreignObject>), for the
+   reader and the figure viewer. Only what does not move the pieces of text: arXiv's own rules for their places were
+   tried and break other drawings (its page itself lays some of these words over each other). */
+.pl-drawing svg { line-height: normal; word-break: normal; text-align: left; }
+.pl-drawing [style*="--ltx-fg-color:"] { color: var(--ltx-fg-color); }
+.pl-drawing .ltx_p { display: block; }
+.pl-drawing .ltx_inline-block > .ltx_p, .pl-drawing .ltx_text > .ltx_p { display: inline; }
+.pl-drawing .ltx_font_bold { font-weight: 700; }
+.pl-drawing .ltx_font_italic { font-style: italic; }
+.pl-drawing .ltx_font_typewriter { font-family: Menlo, monospace; font-size: .875em; }

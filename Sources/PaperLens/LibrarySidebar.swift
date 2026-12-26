@@ -62,6 +62,7 @@ struct LibraryRow: View {
     var notes: NoteCount? = nil
     /// Takes the place of the progress ("차례 기다리는 중", "멈춤 30/300").
     var note: String? = nil
+    var bookmark: Bookmark? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -71,13 +72,20 @@ struct LibraryRow: View {
                 .lineLimit(2)
                 .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail)
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(statusColor)
-                .lineLimit(1)
+            HStack(spacing: 0) {
+                // A long section name gives way to the numbers after it.
+                Text(status).truncationMode(.tail)
+                if !counts.isEmpty { Text(counts).layoutPriority(1) }
+            }
+            .font(.system(size: 11.5))
+            .monospacedDigit()
+            .foregroundStyle(statusColor)
+            .lineLimit(1)
             if active, entry.total > 0 {
                 Bar(value: Double(entry.done) / Double(entry.total), color: entry.failed > 0 ? PL.warn : PL.accent)
+                    .padding(.top, 5)
+            } else if let bookmark {
+                Bar(value: Double(bookmark.percent) / 100, color: PL.read, height: 3, label: "읽은 만큼")
                     .padding(.top, 5)
             }
         }
@@ -89,10 +97,16 @@ struct LibraryRow: View {
         .help(entry.title)
     }
 
-    private var detail: String {
-        [note ?? entry.progressText, notes.map { $0.memos } ?? 0 > 0 ? "메모 \(notes!.memos)" : nil,
-         notes.map { $0.questions } ?? 0 > 0 ? "질문 \(notes!.questions)" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
+    /// "번역 완료" makes room for how far the paper was read; anything else about the translation stays.
+    private var status: String {
+        if let bookmark, note == nil, !active, entry.status == .ready, entry.total > 0, entry.failed == 0, entry.done >= entry.total {
+            return ["\(bookmark.percent)%", bookmark.section].compactMap { $0 }.joined(separator: " · ")
+        }
+        return note ?? entry.progressText
+    }
+
+    private var counts: String {
+        [(notes?.memos ?? 0, "메모"), (notes?.questions ?? 0, "질문")].filter { $0.0 > 0 }.map { " · \($0.1) \($0.0)" }.joined()
     }
 
     private var statusColor: Color {
