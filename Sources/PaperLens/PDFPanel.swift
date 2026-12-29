@@ -10,7 +10,7 @@ struct PDFPanel: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = PencilPDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -55,7 +55,7 @@ struct PDFPanel: NSViewRepresentable {
             return n
         }
 
-        /// Finds each sentence, paints it with a yellow highlight annotation, and centers the first hit.
+        /// Finds each sentence, marks it, and centers the first hit.
         func jump(to texts: [String], pageHint: Int?, in view: PDFView) {
             guard let document = view.document else { return }
             clearHighlights()
@@ -72,9 +72,7 @@ struct PDFPanel: NSViewRepresentable {
             for sel in found {
                 for line in sel.selectionsByLine() {
                     for page in line.pages {
-                        let bounds = line.bounds(for: page).insetBy(dx: -1, dy: -1)
-                        let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
-                        annotation.color = NSColor.systemYellow.withAlphaComponent(0.55)
+                        let annotation = WordMark(line.bounds(for: page), .chosen)
                         page.addAnnotation(annotation)
                         highlights.append((page, annotation))
                     }

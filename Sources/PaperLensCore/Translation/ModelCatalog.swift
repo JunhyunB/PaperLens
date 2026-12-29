@@ -12,9 +12,12 @@ public struct ModelOption: Identifiable, Hashable, Codable, Sendable {
     public var defaultEffort: String?
     /// The provider in front of a "/" in the name (Codex with other providers), otherwise nil.
     public var group: String?
+    /// For a tool that lists every effort level as a model of its own ("Gemini Neon (High)"): the name without the level, and the level.
+    public var family: String?
+    public var level: String?
 
     public init(id: String, displayName: String? = nil, description: String? = nil, current: String? = nil,
-                efforts: [String] = [], defaultEffort: String? = nil, group: String? = nil) {
+                efforts: [String] = [], defaultEffort: String? = nil, group: String? = nil, family: String? = nil, level: String? = nil) {
         self.id = id
         self.displayName = displayName ?? id
         self.description = description.flatMap { $0.isEmpty ? nil : $0 }
@@ -22,7 +25,12 @@ public struct ModelOption: Identifiable, Hashable, Codable, Sendable {
         self.efforts = efforts
         self.defaultEffort = defaultEffort
         self.group = group
+        self.family = family
+        self.level = level
     }
+
+    /// The name to show for the choice: what a moving name means now, otherwise the model's own name.
+    public var shortName: String { current ?? family ?? displayName }
 }
 
 /// What one installed tool offers, in its own words.
@@ -41,14 +49,51 @@ public struct ModelList: Codable, Equatable, Sendable {
     /// An empty name means the tool's default model.
     public func option(_ model: String) -> ModelOption? {
         let id = model.isEmpty ? defaultModel : model
-        return models.first { $0.id == id }
+        // Claude names its default by the readable name ("Opus 5.6").
+        return models.first { $0.id == id } ?? (model.isEmpty ? models.first { $0.current == nil && $0.displayName == id } : nil)
+    }
+
+    /// The levels to choose from for a model. Empty when it has none; for a name the tool does not list, what its other models have.
+    public func efforts(for model: String) -> [String] {
+        if let level = siblings(of: model).first?.level, !level.isEmpty { return siblings(of: model).compactMap(\.level) }
+        return option(model)?.efforts ?? models.first { !$0.efforts.isEmpty }?.efforts ?? []
+    }
+
+    /// The same model at its other levels, lowest first (Antigravity). Empty for every other model.
+    public func siblings(of model: String) -> [ModelOption] {
+        guard let family = option(model)?.family else { return [] }
+        let order = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        return models.filter { $0.family == family }.enumerated().sorted {
+            let a = order.firstIndex(of: $0.element.level ?? "") ?? order.count, b = order.firstIndex(of: $1.element.level ?? "") ?? order.count
+            return (a, $0.offset) < (b, $1.offset)
+        }.map(\.element)
     }
 
     /// The effort to send: the wanted one, or the model's own default (nil = say nothing) when it does not know that level.
     public func effort(_ wanted: String, model: String) -> String? {
         guard !wanted.isEmpty else { return nil }
-        guard let o = option(model), !o.efforts.isEmpty, !o.efforts.contains(wanted) else { return wanted }
+        guard let o = option(model), !o.efforts.contains(wanted) else { return wanted }
+        // No levels at all: this model has none, unless the tool never says.
+        if o.efforts.isEmpty { return models.contains { !$0.efforts.isEmpty } ? nil : wanted }
         return o.defaultEffort
+    }
+}
+
+/// An effort level as a few rising bars, or by name when it stands outside that row ("max") or is not known.
+public enum EffortMark: Equatable, Sendable {
+    case bars(count: Int, filled: Int)
+    case name(String)
+
+    private static let named: Set<String> = ["max", "ultra", "ultracode", "persistent", "auto", "default"]
+
+    /// nil: the model has no levels.
+    public init?(_ effort: String?, of efforts: [String]) {
+        guard !efforts.isEmpty else { return nil }
+        guard let effort, !effort.isEmpty else { self = .name("기본"); return }
+        let row = efforts.filter { !Self.named.contains($0) && !["none", "off"].contains($0) }
+        if ["none", "off"].contains(effort), efforts.contains(effort), row.count > 1 { self = .bars(count: row.count, filled: 0); return }
+        guard let at = row.firstIndex(of: effort), row.count > 1, row.count <= 7 else { self = .name(effort); return }
+        self = .bars(count: row.count, filled: at + 1)
     }
 }
 
@@ -155,7 +200,7 @@ public enum ModelCatalog {
     }
 
     /// "claude-opus-5-5" → "Opus 5.5", "claude-haiku-4-5-20251001" → "Haiku 4.5". Anything else stays as it is.
-    static func readableName(_ id: String) -> String {
+    public static func readableName(_ id: String) -> String {
         guard let m = id.wholeMatch(of: #/claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})*)(?:-\d{8})?(\[.+\])?/#) else { return id }
         return m.1.prefix(1).uppercased() + m.1.dropFirst() + " " + m.2.replacing("-", with: ".") + (m.3.map { " \($0)" } ?? "")
     }
@@ -224,7 +269,22 @@ public enum ModelCatalog {
                   parts.count > 1 || id.contains("-") else { return nil }
             return ModelOption(id: id, displayName: parts.count > 1 ? parts[1] : nil)
         }
-        return models.isEmpty ? nil : ModelList(models: models)
+        return models.isEmpty ? nil : ModelList(models: withLevels(models))
+    }
+
+    /// "Gemini Neon (High)" and "gemini-4-neon-high" say the level twice; two or more of one name are one model with levels.
+    private static func withLevels(_ models: [ModelOption]) -> [ModelOption] {
+        func split(_ m: ModelOption) -> (family: String, level: String)? {
+            guard let f = m.displayName.wholeMatch(of: #/(.+?)\s*\(([^()]+)\)/#), m.id.lowercased().hasSuffix("-" + f.2.lowercased()) else { return nil }
+            return (String(f.1), f.2.lowercased())
+        }
+        let counts = Dictionary(grouping: models.compactMap { split($0)?.family }, by: { $0 }).mapValues(\.count)
+        return models.map { m in
+            guard let s = split(m), counts[s.family, default: 0] > 1 else { return m }
+            var m = m
+            m.family = s.family; m.level = s.level
+            return m
+        }
     }
 
     private static func toolVersion(_ exe: URL) async -> String? {

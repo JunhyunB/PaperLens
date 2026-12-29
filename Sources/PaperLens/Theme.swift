@@ -10,9 +10,7 @@ enum PL {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
 
-    private static func hex(_ v: Int) -> NSColor {
-        NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
-    }
+    private static func hex(_ v: Int) -> NSColor { .hex(v) }
 
     static let sheetNS = ns(0xffffff, 0x171718)
     static let cardNS = ns(0xffffff, 0x1f1f20)
@@ -35,7 +33,14 @@ enum PL {
     static let track = Color(nsColor: ns(0xe2e2e5, 0x333336))
     static let hover = Color(nsColor: hoverNS)
     static let accent = Color(nsColor: accentNS)
-    static let memo = Color(nsColor: ns(0xe9b400, 0xe0a81c))
+    /// Memos: apricot, the line colour of the marks in the text (reader.css and webpage.js repeat it).
+    static let memoNS = ns(0xe07b39, 0xf0a070)
+    static let memo = Color(nsColor: memoNS)
+    /// Questions: lavender, as in the text.
+    static let askNS = ns(0x8573b5, 0xb9a8e6)
+    static let ask = Color(nsColor: askNS)
+    /// Shadow of the left page on the right one, side by side.
+    static let edgeNS = ns(NSColor(white: 0, alpha: 0.13), NSColor(white: 0, alpha: 0.5))
     /// "여기까지 읽음": the line in the text and the bar in the list (reader.css and webpage.js repeat it).
     static let readNS = ns(0xd9402f, 0xf0604f)
     static let read = Color(nsColor: readNS)
@@ -54,6 +59,12 @@ enum PL {
     static let glide = Animation.interpolatingSpring(mass: 0.7, stiffness: 520, damping: 38)
     /// Side columns opening and closing.
     static let fold = Animation.smooth(duration: 0.28)
+}
+
+extension NSColor {
+    static func hex(_ v: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
 }
 
 // MARK: - Buttons

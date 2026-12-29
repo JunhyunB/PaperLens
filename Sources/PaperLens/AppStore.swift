@@ -106,6 +106,7 @@ final class AppStore: ObservableObject {
     let reader = ReaderController()
     /// Pictures shown large (FigureViewer.swift).
     let figures = FigureViewer(own: false)
+    let chat = ChatController()
     let rootDirectory: URL
     let papersDirectory: URL
     private(set) var readerDirectory: URL?
@@ -159,6 +160,8 @@ final class AppStore: ObservableObject {
         reader.delegate = self
         if let readerDirectory {
             reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory)
+            connectChat()
+            chat.load(reader: readerDirectory)
         }
         // Any paper left "translating" by a previous run is just pending now.
         for i in library.indices where library[i].status == .translating || library[i].status == .importing {
@@ -266,14 +269,16 @@ final class AppStore: ObservableObject {
             if translatedPDFURL(for: id) != nil { readerMode = .layoutPDF }
             else if readerMode == .layoutPDF { readerMode = .translation }
             // The PDF was rendered from an older translation: redo it now.
-            if let p = Optional(doc.progress), p.done > 0, layoutIndex(for: id)?.translationStamp != doc.translationStamp, tasks[id] == nil {
+            // So was one by an older app, which does not know where each word stands.
+            let index = layoutIndex(for: id)
+            if doc.progress.done > 0, index?.translationStamp != doc.translationStamp || index?.version != TranslatedPDFRenderer.version, tasks[id] == nil {
                 renderTranslatedPDF(id)
             }
         } else if readerMode == .layoutPDF {
             readerMode = .translation
         }
         reader.load(document: doc, basePath: directory(for: entry), mode: readerJSMode,
-                    fontSize: settings.fontSize, theme: settings.theme, crumb: crumb(of: id), marks: marksJSON(for: id), bookmark: bookmarkLine(for: id))
+                    fontSize: settings.fontSize, theme: settings.theme, font: settings.readerFont, crumb: crumb(of: id), marks: marksJSON(for: id), bookmark: bookmarkLine(for: id))
         if imageTasks[id] != nil { reader.setImagesComing(true) }
         if selectedPDFURL == nil { pdfPanelVisible = false }
     }
@@ -512,6 +517,12 @@ final class AppStore: ObservableObject {
     func adjustFontSize(_ delta: Int) {
         settings.fontSize = min(28, max(12, settings.fontSize + delta))
         reader.setFontSize(settings.fontSize)
+    }
+
+    /// Of the reader page; web pages and PDFs keep their own letters.
+    func setReaderFont(_ font: String) {
+        settings.readerFont = font
+        reader.setFont(font)
     }
 
     /// Light or dark for the whole app: windows, web pages and the reader page.
@@ -1051,8 +1062,8 @@ extension AppStore: ReaderControllerDelegate {
 
     func readerDidAskForImages() { if let id = selectedID { fetchMissingImages(id, asked: true) } }
 
-    func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String) {
-        annotate(action: action, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote)
+    func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece]) {
+        annotate(action: action, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote, pieces: pieces)
     }
 
     func readerDidClickMarks(_ marks: [String]) { openMarks(marks) }

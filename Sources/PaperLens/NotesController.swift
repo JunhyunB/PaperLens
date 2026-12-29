@@ -25,12 +25,17 @@ final class PanelModel: ObservableObject {
     /// The conversation an agent is answering right now, and what has arrived so far.
     @Published var busyConversationID: String?
     @Published var streamText = ""
+    /// The model and effort that are answering.
+    var busyWith = ""
     /// The memo whose text field should take the keyboard.
     @Published var focusMemoID: String?
     @Published var focusInputToken = 0
+    /// The card with models and effort is open, over the button at `chipFrame` (in the window).
+    @Published var choosing = false
+    var chipFrame = CGRect.zero
     /// Briefly outlined in the memo list (clicked in the text).
     @Published var flashMemoID: String?
-    /// The memo opened last: outlined in the list while its sentence is marked in the text.
+    /// The memo opened last: outlined in the list while its words are marked in the text.
     @Published var activeMemoID: String?
 
     var conversation: Conversation? { conversationID.flatMap { id in notes.conversations.first { $0.id == id } } }
@@ -226,10 +231,10 @@ extension AppStore {
         panel.focusMemoID = memo.id
     }
 
-    /// A memo was clicked in the panel: outline it and show its sentence.
+    /// A memo was clicked in the panel: outline it and show its words.
     func openMemo(_ memo: Memo) {
         panel.activeMemoID = memo.id
-        jump(to: memo.anchor)
+        jump(to: memo.anchor, note: "memo:" + memo.id)
     }
 
     func updateMemo(_ memoID: String, text: String) {
@@ -246,25 +251,57 @@ extension AppStore {
         changeNotes(id) { $0.memos.removeAll { $0.id == memoID } }
     }
 
-    /// Shows the place a memo or a question belongs to.
-    func jump(to anchor: NoteAnchor?) {
+    /// Shows the place a memo or a question belongs to. `note` = "memo:<id>" / "ask:<id>": its own words are marked;
+    /// nil (a place that was searched for): the whole sentences.
+    func jump(to anchor: NoteAnchor?, note: String? = nil) {
         guard let anchor, anchor.missing != true, let id = selectedID else { return }
         if isWeb(id) {
             guard let p = document(for: id)?.paper.paragraph(id: anchor.paragraphID) else { return }
             let wanted = Set(anchor.sentenceIDs)
             if readerMode == .original { setMode(.translation) }
             webJump = WebJump(paragraphID: anchor.paragraphID, indexes: p.sentences.enumerated().filter { wanted.contains($0.element.id) }.map(\.offset),
-                              token: nextJump())
+                              note: note, token: nextJump())
             return
         }
         if readerMode == .layoutPDF {
-            layoutJump = LayoutJump(paragraphID: anchor.paragraphID, sentenceIDs: anchor.sentenceIDs, token: nextJump())
+            layoutJump = LayoutJump(paragraphID: anchor.paragraphID, sentenceIDs: anchor.sentenceIDs, note: note, token: nextJump())
             return
         }
-        reader.scrollToSentence(anchor.paragraphID, anchor.sentenceIDs)
+        reader.scrollToSentence(anchor.paragraphID, anchor.sentenceIDs, note: note)
     }
 
     // MARK: Questions
+
+    /// The conversation on screen as its page draws it.
+    var chatPage: ChatPage {
+        let c = panel.conversation, anchor = c?.anchor ?? panel.draftAnchor
+        var page = ChatPage(id: c?.id ?? "new " + (panel.paperID ?? ""), quote: anchor.map { $0.quote.isEmpty ? $0.source : $0.quote }, missing: anchor?.missing == true)
+        page.messages = (c?.messages ?? []).map { m in
+            let agent = AskAgent(rawValue: m.agent)
+            var item = ChatPage.Item(id: m.id, user: m.role == .user, text: m.text, error: m.error)
+            guard m.role == .assistant else { return item }
+            item.label = m.model.map { [$0, m.effort].compactMap { $0 }.joined(separator: " · ") } ?? (agent?.displayName ?? m.agent) + "의 답"
+            item.signIn = m.error != nil && m.id == c?.messages.last?.id && agent.map { accounts.refused.contains($0.account) } == true
+            item.saved = panel.notes.memos.contains { $0.messageID == m.id }
+            return item
+        }
+        if let id = c?.id, panel.busyConversationID == id { page.busy = "답하는 중 · " + panel.busyWith }
+        if c == nil { page.hint = anchor == nil ? "아래에 질문을 적으면 논문 내용을 바탕으로 답합니다." : "고른 문장에 대해 궁금한 것을 아래에 적으세요." }
+        return page
+    }
+
+    /// What the buttons of that page do.
+    func connectChat() {
+        chat.onQuote = { [weak self] in
+            guard let self, let anchor = self.panel.conversation?.anchor ?? self.panel.draftAnchor else { return }
+            self.jump(to: anchor, note: self.panel.conversation.map { "ask:" + $0.id })
+        }
+        chat.onSave = { [weak self] in self?.saveAnswerAsMemo($0) }
+        chat.onSignIn = { [weak self] id in
+            guard let self, let m = self.panel.conversation?.messages.first(where: { $0.id == id }), let account = AskAgent(rawValue: m.agent)?.account else { return }
+            self.openAccounts(signIn: account)
+        }
+    }
 
     var askAgent: AskAgent {
         get { AskAgent(rawValue: settings.askAgent) ?? .claude }
@@ -315,10 +352,11 @@ extension AppStore {
         panel.busyConversationID = conversationID
 
         accounts.refused.remove(agent.account)
-        let model = askModel(for: agent)
-        var effort: String?
-        if agent == .codex { effort = "low"; if let list = modelLists[.gpt] { effort = list.effort("low", model: model ?? "") } }
-        let options = AskOptions(model: model, effort: effort, executable: settings.cliPath(agent.account))
+        let effort = askEffortToSend(agent), name = askModelName(agent)
+        // A hard-thinking model can be silent for many minutes; the reader has a stop button.
+        let options = AskOptions(model: askModel(for: agent), effort: agent == .antigravity ? nil : effort,
+                                 executable: settings.cliPath(agent.account), timeout: 1800)
+        panel.busyWith = [name, effort].compactMap { $0 }.joined(separator: " · ")
         let work = rootDirectory.appendingPathComponent("ask", isDirectory: true)
         let panel = self.panel
         askTasks[id] = Task { [weak self] in
@@ -344,11 +382,12 @@ extension AppStore {
             self.changeNotes(id) { n in
                 guard let i = n.conversations.firstIndex(where: { $0.id == conversationID }) else { return }
                 if let answer {
-                    n.conversations[i].messages.append(ChatMessage(role: .assistant, text: answer.text, agent: agent.rawValue))
+                    n.conversations[i].messages.append(ChatMessage(role: .assistant, text: answer.text, agent: agent.rawValue,
+                                                                          model: answer.model.map(ModelCatalog.readableName) ?? name, effort: effort))
                     n.conversations[i].sessionAgent = agent.rawValue
                     n.conversations[i].sessionID = answer.sessionID
                 } else {
-                    n.conversations[i].messages.append(ChatMessage(role: .assistant, text: partial, agent: agent.rawValue, error: failure))
+                    n.conversations[i].messages.append(ChatMessage(role: .assistant, text: partial, agent: agent.rawValue, model: name, effort: effort, error: failure))
                 }
             }
             if panel.busyConversationID == conversationID {
@@ -368,13 +407,9 @@ extension AppStore {
 
     private func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
 
+    /// The model to name in the call. Codex runs without the user's config, so its default model has to be passed along.
     private func askModel(for agent: AskAgent) -> String? {
-        switch agent {
-        case .claude: return nonEmpty(settings.askClaudeModel)
-        // Codex runs without the user's config, so its default model has to be passed along.
-        case .codex: return nonEmpty(settings.askCodexModel) ?? ModelCatalog.codexDefaultModel()
-        case .antigravity: return nonEmpty(settings.askAntigravityModel)
-        }
+        nonEmpty(askModel(of: agent)) ?? (agent == .codex ? ModelCatalog.codexDefaultModel() : nil)
     }
 
     func saveAnswerAsMemo(_ messageID: String) {
@@ -389,32 +424,32 @@ extension AppStore {
 
     // MARK: From the reader
 
-    func annotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String) {
+    /// `pieces`: the selected words, which are the ones coloured in the text.
+    func annotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece] = []) {
         guard let id = selectedID, let doc = document(for: id),
-              let anchor = NoteAnchor(paper: doc.paper, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote) else { return }
+              let anchor = NoteAnchor(paper: doc.paper, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote, pieces: pieces) else { return }
         if action == "ask" { startQuestion(anchor: anchor) } else { addMemo(anchor: anchor) }
     }
 
     /// From a web page: sentences come as 0-based positions in the paragraph.
-    func annotateWeb(action: String, paragraphID: String, indexes: [Int], quote: String) {
+    func annotateWeb(action: String, paragraphID: String, indexes: [Int], quote: String, pieces: [NotePiece]) {
         guard let id = selectedID, let p = document(for: id)?.paper.paragraph(id: paragraphID) else { return }
-        annotate(action: action, paragraphID: paragraphID, sentenceIDs: indexes.filter { p.sentences.indices.contains($0) }.map { p.sentences[$0].id }, quote: quote)
+        annotate(action: action, paragraphID: paragraphID, sentenceIDs: indexes.filter { p.sentences.indices.contains($0) }.map { p.sentences[$0].id }, quote: quote, pieces: pieces)
     }
 
-    /// A highlighted sentence was clicked: show its memo, else its question.
+    /// Coloured words were clicked: shows their memo or their question ("memo:<id>", "ask:<id>"). Where several lie on
+    /// the same words the page says which one it is (`PaperNotes.Mark.next`).
     func openMarks(_ marks: [String]) {
-        let ids = marks.compactMap { m -> (String, String)? in
-            guard let colon = m.firstIndex(of: ":") else { return nil }
-            return (String(m[..<colon]), String(m[m.index(after: colon)...]))
-        }
-        if let memo = ids.first(where: { $0.0 == "memo" }) {
+        guard let mark = marks.first, let colon = mark.firstIndex(of: ":") else { return }
+        let kind = mark[..<colon], id = String(mark[mark.index(after: colon)...])
+        if kind == "memo" {
             panel.tab = .memo
             panelVisible = true
-            panel.flashMemoID = memo.1
-            panel.activeMemoID = memo.1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [panel] in if panel.flashMemoID == memo.1 { panel.flashMemoID = nil } }
-        } else if let ask = ids.first(where: { $0.0 == "ask" }) {
-            showConversation(ask.1)
+            panel.flashMemoID = id
+            panel.activeMemoID = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [panel] in if panel.flashMemoID == id { panel.flashMemoID = nil } }
+        } else if kind == "ask" {
+            showConversation(id)
         }
     }
 }

@@ -19,9 +19,12 @@
   const MAX_PLACEHOLDERS = 60;
   const TOKEN = /⟦m(\d+)⟧/g;
 
+  const Marks = window.__plMarks;   // marks.js, put before this file by WebPageScript.source()
+
   const state = {
     translations: {},          // key -> {id, s: [{ko, src, sids}]}
     linked: false,             // side-by-side: report hover/scroll to the app, no tooltip
+    side: 'ko',                // 'src' in the pane with the original text
     suppressUntil: 0,          // ignore our own programmatic scrolls until then
     applied: new Map(),        // element -> record
     mode: 'translation',
@@ -385,24 +388,37 @@
     if (state.chrome) return;
     state.chrome = true;
     const css =
-      '.pl-s.pl-hl,.pl-s.pl-hl2{background:rgba(255,214,10,.30);border-radius:2px;box-shadow:0 0 0 1px rgba(255,214,10,.30)}' +
+      // See-through colours, because the page may be light or dark. The same tones as in reader.css.
+      '.pl-s{border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}' +
+      'html:not(.pl-picking) .pl-s.pl-hl,html:not(.pl-picking) .pl-s.pl-hl2,.pl-s.pl-found{background:rgba(72,112,240,.18)}' +
       '#paperlens-tip{position:fixed;z-index:2147483647;max-width:min(560px,70vw);padding:8px 11px;border-radius:8px;' +
       'background:rgba(28,28,30,.96);color:#f2f2f7;font:13px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;' +
       'box-shadow:0 6px 24px rgba(0,0,0,.28);pointer-events:none;white-space:normal;text-align:left;' +
       'letter-spacing:normal;text-transform:none;opacity:0;transition:opacity .12s}' +
       '#paperlens-tip.on{opacity:1}' +
       '[data-pl-zoom]{cursor:zoom-in}' +
-      '.pl-s.pl-mk-ask{background:rgba(47,111,237,.20);border-radius:2px;cursor:pointer}' +
-      '.pl-s.pl-mk-memo{background:rgba(255,204,0,.38);border-radius:2px;cursor:pointer}' +
-      '.pl-s.pl-mk-active{background:rgba(255,190,0,.6);box-shadow:0 0 0 2px rgba(255,190,0,.6),0 0 0 3.5px rgba(255,149,0,.9);border-radius:2px}' +
+      // A highlighter over the words of a memo (apricot) and of a question (lavender); on the same words the memo has
+      // the upper half. It is the background of the words, because a drawing behind them (reader.css) would be hidden here.
+      '[data-pl-mk]{cursor:pointer;--pl-m:rgba(255,140,60,.3);--pl-q:rgba(165,138,228,.3)}' +
+      '[data-pl-mk].pl-on-memo{--pl-m:rgba(255,140,60,.54)}[data-pl-mk].pl-on-ask{--pl-q:rgba(165,138,228,.56)}' +
+      '[data-pl-mk="memo"]{background:var(--pl-m)}[data-pl-mk="ask"]{background:var(--pl-q)}' +
+      '[data-pl-mk="memo ask"]{background:linear-gradient(var(--pl-m) 50%,var(--pl-q) 50%)}' +
+      '.pl-mk.pl-mk-a{padding-left:2px;margin-left:-2px}.pl-mk.pl-mk-z{padding-right:2px;margin-right:-2px}' +
+      '.pl-far{--pl-f:#e07b39;--pl-g:rgba(255,140,60,.3);text-decoration:underline dotted var(--pl-f) 1.5px;text-underline-offset:.26em;cursor:pointer}' +
+      '.pl-far:not([data-far*="memo:"]){--pl-f:#8573b5;--pl-g:rgba(165,138,228,.3)}' +
+      '.pl-far.pl-far-on{background:var(--pl-g)}' +
+      // What is being selected has a pencil line under it (marks.js, pencil), whatever colour the page gives a selection.
+      'html:not(.pl-native) :not(input,textarea)::selection{background:transparent!important;color:inherit!important;-webkit-text-fill-color:inherit!important}' +
+      '.paperlens-pencil{all:initial;position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:2147482000;fill:#5878a8;mix-blend-mode:multiply}' +
+      '.paperlens-pencil.pl-dark{fill:#93b1e0;mix-blend-mode:lighten}' +
       '#paperlens-menu{position:absolute;z-index:2147483646;display:none;width:max-content;gap:2px;padding:3px;margin:0;' +
       'background:#fff;border:1px solid rgba(0,0,0,.14);border-radius:9px;box-shadow:0 6px 22px rgba(0,0,0,.2);' +
       'font:13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:normal;text-transform:none}' +
       '#paperlens-menu button{all:unset;box-sizing:border-box;padding:5px 11px;border-radius:6px;cursor:pointer;' +
       'color:#1d1d1f;font:13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap}' +
       '#paperlens-menu button:hover{background:#f0f0ee}' +
-      '#paperlens-menu button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:#ffcc00}' +
-      '#paperlens-menu button[data-a="ask"]::before{background:#2f6fed}' +
+      '#paperlens-menu button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:#e07b39}' +
+      '#paperlens-menu button[data-a="ask"]::before{background:#8573b5}' +
       // Above the page's own fade-in animations.
       '[data-pl-read]{opacity:.62!important}' +
       '[data-pl-room]{padding-bottom:var(--pl-room)!important;transition:none!important}' +
@@ -486,8 +502,9 @@
     hideTip();
     if (!span) return;
     current = span;
-    group(span).forEach(s => s.classList.add('pl-hl'));
+    // Its pair is in the other pane; alone on the screen a sentence is not coloured, only the original is shown after a while.
     if (state.linked) {
+      group(span).forEach(s => s.classList.add('pl-hl'));
       const ref = sentenceRef(span);
       if (ref) post(Object.assign({ type: 'hover' }, ref));
       return;
@@ -569,29 +586,87 @@
   }
 
   let scrollQueued = false;
+  // The place being read: when the pane gets narrower or wider (a panel opens) the lines break anew, and what was
+  // in front of the eyes stays there: the words clicked last, or the paragraph at a third of the pane.
+  let place = null, settling = 0, placeTimer = 0;
+
+  function keepPlace(node) {
+    place = Object.assign(node ? { node, top: node.getBoundingClientRect().top } : { a: anchor() }, { width: innerWidth });
+  }
+
+  function onResize() {
+    if (place && place.width !== innerWidth && window.scrollY > 0) {
+      if (place.node && place.node.isConnected) scrollInstant(window.scrollY + place.node.getBoundingClientRect().top - place.top);
+      else if (place.a) followScroll({ a: place.a });
+    }
+    // The steps of one change all go by the place from before it. The clicked pane then takes the other one along.
+    clearTimeout(settling);
+    settling = setTimeout(() => {
+      settling = 0;
+      if (state.linked && place && place.node) reportPlace();
+      keepPlace();
+    }, 400);
+    follow();
+  }
+
+  function reportPlace() {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    post({ type: 'scroll', a: anchor(), p: max > 0 ? window.scrollY / max : 0 });
+  }
+
   function onScroll() {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => { if (!settling) keepPlace(); }, 150);
     if (!state.linked || scrollQueued || Date.now() < state.suppressUntil) return;
     scrollQueued = true;
     requestAnimationFrame(() => {
       scrollQueued = false;
-      if (Date.now() < state.suppressUntil) return;
-      const max = document.documentElement.scrollHeight - innerHeight;
-      post({ type: 'scroll', a: anchor(), p: max > 0 ? window.scrollY / max : 0 });
+      if (Date.now() >= state.suppressUntil) reportPlace();
     });
   }
 
   // ---- memos and questions: marks and the selection menu ---------------------------------------
 
-  // marks: [{ id, kind: "memo"|"ask", paragraphID, indexes: [0-based source sentence numbers] }]
+  /// The text of a unit for marks.js: what is not text of its own (formulas, code) counts as one piece.
+  function flat(host) {
+    return Marks.flatten(host, isAtom, n => n.hasAttribute('data-pl') || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagOf(n)));
+  }
+
+  // marks: [{ id, kind: "memo"|"ask", paragraphID, indexes: [0-based source sentence numbers],
+  //           pieces: [{ paragraphID, side, text, before }] }]
+  // Only the selected words are coloured. Where they are in the language that is not on screen, or gone,
+  // their sentence gets a dotted line.
   function paintMarks() {
-    document.querySelectorAll('.pl-mk-memo,.pl-mk-ask').forEach(s => { s.classList.remove('pl-mk-memo', 'pl-mk-ask'); delete s.dataset.marks; });
+    Marks.clear(document);
+    document.querySelectorAll('.pl-far').forEach(s => { s.classList.remove('pl-far'); delete s.dataset.far; });
+    // Everything is looked up first and painted then: painting cuts the text into pieces.
+    const flats = new Map(), items = new Map();
+    const flatOf = host => { if (!flats.has(host)) flats.set(host, flat(host)); return flats.get(host); };
+    const put = (host, at, m) => {
+      if (at) items.set(host, (items.get(host) || []).concat({ at, kind: m.kind, token: m.kind + ':' + m.id }));
+      return !!at;
+    };
     for (const m of state.marks || []) {
-      for (const span of markSpans(m.paragraphID, m.indexes)) {
-        span.classList.add('pl-mk-' + m.kind);
-        if (m.kind === 'memo') span.classList.remove('pl-mk-ask');
-        span.dataset.marks = (span.dataset.marks ? span.dataset.marks + ' ' : '') + m.kind + ':' + m.id;
+      const token = m.kind + ':' + m.id;
+      if (!m.pieces || !m.pieces.length) {
+        for (const span of markSpans(m.paragraphID, m.indexes)) put(hostOf(span), Marks.within(flatOf(hostOf(span)), span), m);
+        continue;
+      }
+      for (const piece of m.pieces) {
+        let found = false;
+        if (!piece.side || piece.side === state.side) {
+          for (const host of sameId(piece.paragraphID)) if (state.applied.has(host) && put(host, Marks.find(flatOf(host), piece), m)) found = true;
+        }
+        // Side by side the other pane shows the words.
+        if (found || (state.linked && piece.side !== state.side)) continue;
+        for (const span of markSpans(piece.paragraphID, piece.paragraphID === m.paragraphID ? m.indexes : [])) {
+          span.classList.add('pl-far');
+          span.dataset.far = (span.dataset.far ? span.dataset.far + ' ' : '') + token;
+        }
       }
     }
+    items.forEach((list, host) => Marks.paint(flatOf(host), list));
+    if (state.active) showActive();
   }
 
   function markSpans(paragraphID, indexes) {
@@ -608,27 +683,47 @@
     return out;
   }
 
-  function setMarks(marks) {
-    state.marks = typeof marks === 'string' ? JSON.parse(marks) : (marks || []);
+  /// Our own changes to the page do not start a new round of translation.
+  function quietly(change) {
     const busy = state.busy;
     state.busy = true;
-    try { paintMarks(); } finally { state.busy = busy; if (state.observer) state.observer.takeRecords(); }
+    try { change(); } finally { state.busy = busy; if (state.observer) state.observer.takeRecords(); }
+  }
+
+  function setMarks(marks) {
+    state.marks = typeof marks === 'string' ? JSON.parse(marks) : (marks || []);
+    quietly(paintMarks);
+  }
+
+  const has = (list, token) => !!list && list.split(' ').includes(token);
+
+  /// The memo that is open: its words are coloured stronger until the next click in the page.
+  function showActive() {
+    document.querySelectorAll('[data-pl-mk]').forEach(n => {
+      const on = has(n.dataset.marks, state.active), memo = !!state.active && state.active.startsWith('memo:');
+      n.classList.toggle('pl-mk-on', on);
+      n.classList.toggle('pl-on-memo', on && memo);
+      n.classList.toggle('pl-on-ask', on && !memo);
+    });
+    document.querySelectorAll('.pl-far').forEach(n => n.classList.toggle('pl-far-on', has(n.dataset.far, state.active)));
   }
 
   function clearActive() {
-    const busy = state.busy;
-    state.busy = true;
-    try { document.querySelectorAll('.pl-mk-active').forEach(s => s.classList.remove('pl-mk-active')); }
-    finally { state.busy = busy; if (state.observer) state.observer.takeRecords(); }
+    state.last = state.active;
+    state.active = null;
+    document.querySelectorAll('.pl-mk-on,.pl-far-on,.pl-found').forEach(n => n.classList.remove('pl-mk-on', 'pl-on-memo', 'pl-on-ask', 'pl-far-on', 'pl-found'));
   }
 
-  function scrollToMark(paragraphID, indexes) {
-    const spans = markSpans(paragraphID, indexes);
-    if (!spans.length) return false;
-    const r = spans[0].getBoundingClientRect();
-    window.scrollTo({ top: Math.max(0, window.scrollY + r.top - innerHeight * 0.3), behavior: 'smooth' });
+  /// `token` ("memo:<id>"): to the words of that memo or question; without it to the sentences themselves.
+  function scrollToMark(paragraphID, indexes, token) {
     clearActive();
-    spans.forEach(s => s.classList.add('pl-mk-active'));
+    const spans = markSpans(paragraphID, indexes);
+    const own = token ? [...document.querySelectorAll('[data-pl-mk],.pl-far')].filter(n => has(n.dataset.marks, token) || has(n.dataset.far, token)) : [];
+    const target = own.find(n => n.dataset.marks) || own[0] || spans[0];
+    if (!target) return false;
+    const r = target.getBoundingClientRect();
+    window.scrollTo({ top: Math.max(0, window.scrollY + r.top - innerHeight * 0.3), behavior: 'smooth' });
+    if (token) { state.active = token; showActive(); } else spans.forEach(s => s.classList.add('pl-found'));
     return true;
   }
 
@@ -636,36 +731,26 @@
 
   function hideMenu() { if (menu) menu.style.display = 'none'; pick = null; }
 
-  function selectedText(range) {
-    const box = document.createElement('div');
-    box.appendChild(range.cloneContents());
-    box.querySelectorAll('.katex, mjx-container, .MathJax').forEach(k => {
-      const a = k.querySelector('annotation');
-      k.replaceWith(document.createTextNode(a ? a.textContent : k.textContent));
-    });
-    box.querySelectorAll('script,style').forEach(n => n.remove());
-    return box.textContent.replace(/\s+/g, ' ').trim();
-  }
-
   function onSelectionEnd() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) { hideMenu(); return; }
     const range = sel.getRangeAt(0);
-    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-    let host = startEl && startEl.closest && startEl.closest('[data-pl-id]');
-    if (!host) {
-      // The selection may start just outside the first translated element.
-      const first = [...document.querySelectorAll('[data-pl-id]')].find(h => range.intersectsNode(h));
-      host = first || null;
+    // The words of every paragraph the selection touches.
+    const pieces = [], idx = [];
+    let first = null;
+    for (const host of document.querySelectorAll('[data-pl-id]')) {
+      const rec = range.intersectsNode(host) && state.applied.get(host);
+      const piece = rec && Marks.pick(flat(host), range);
+      if (!piece) continue;
+      pieces.push({ paragraphID: host.dataset.plId, side: state.side, text: piece.text.slice(0, 2000), before: piece.before });
+      if (first || pieces.length > 40) continue;
+      first = host;
+      for (const span of host.querySelectorAll('.pl-s')) {
+        if (hostOf(span) !== host || !range.intersectsNode(span) || !Marks.pick(Marks.flatten(span, () => false), range)) continue;
+        for (const i of rec.sids[+span.dataset.i] || []) if (!idx.includes(i)) idx.push(i);
+      }
     }
-    const rec = host && state.applied.get(host);
-    const text = selectedText(range);
-    if (!rec || !text) { hideMenu(); return; }
-    const idx = [];
-    for (const span of host.querySelectorAll('.pl-s')) {
-      if (hostOf(span) !== host || !range.intersectsNode(span)) continue;
-      for (const i of rec.sids[+span.dataset.i] || []) if (!idx.includes(i)) idx.push(i);
-    }
+    if (!first) { hideMenu(); return; }
     if (!menu) {
       menu = document.createElement('div');
       menu.id = 'paperlens-menu';
@@ -678,7 +763,7 @@
         b.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
         b.addEventListener('click', e => {
           e.preventDefault(); e.stopPropagation();
-          if (pick) post({ type: 'annotate', action, id: pick.id, idx: pick.idx, quote: pick.quote });
+          if (pick) post({ type: 'annotate', action, id: pick.id, idx: pick.idx, quote: pick.quote, pieces: pick.pieces });
           hideMenu();
           const s = window.getSelection();
           if (s) s.removeAllRanges();
@@ -688,7 +773,7 @@
       // Outside <body>: the page's own scripts and the translation observer do not see it.
       document.documentElement.appendChild(menu);
     }
-    pick = { id: host.dataset.plId, idx: idx.sort((a, b) => a - b), quote: text.slice(0, 2000) };
+    pick = { id: first.dataset.plId, idx: idx.sort((a, b) => a - b), quote: pieces.map(p => p.text).join(' ').slice(0, 2000), pieces: pieces.slice(0, 40) };
     const rects = range.getClientRects();
     const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
     menu.style.display = 'flex';
@@ -1104,9 +1189,15 @@
   }
 
   function onClick(e) {
-    const marked = e.target.closest && e.target.closest('.pl-s[data-marks]');
+    const far = e.target.closest && e.target.closest('.pl-far');
+    const marks = Marks.tokensAt(e.target).concat(far ? far.dataset.far.split(' ') : []);
     const sel = window.getSelection();
-    if (marked && (!sel || sel.isCollapsed) && !e.target.closest('a')) post({ type: 'markClick', marks: marked.dataset.marks.split(' ') });
+    if (marks.length && (!sel || sel.isCollapsed) && !e.target.closest('a')) {
+      keepPlace(e.target);
+      state.active = Marks.next(marks, state.last);
+      showActive();
+      post({ type: 'markClick', marks: [state.active] });
+    }
     if (!state.linked) return;
     const span = e.target.closest && e.target.closest('.pl-s');
     const ref = span && sentenceRef(span);
@@ -1114,24 +1205,28 @@
   }
 
   function setOptions(o) {
+    if (o && (o.side === 'ko' || o.side === 'src')) state.side = o.side;
     if (o && typeof o.linked === 'boolean') {
       state.linked = o.linked;
       hideTip();
       if (!o.linked) clearRemote();
     }
+    if (state.marks) quietly(paintMarks);
   }
 
   // ---- lifecycle ------------------------------------------------------------------------------
 
   function start() {
     ensureChrome();
+    state.pencil = Marks.pencil();
     document.addEventListener('mouseover', onOver, { passive: true, capture: true });
-    document.addEventListener('scroll', hideTip, { passive: true, capture: true });
+    // Not when the page only keeps its place in a new width: the pair of a clicked sentence stays coloured.
+    document.addEventListener('scroll', () => { if (!settling) hideTip(); }, { passive: true, capture: true });
     document.addEventListener('wheel', hideTip, { passive: true, capture: true });
     document.addEventListener('mouseleave', hideTip, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('scroll', () => { hideGhost(); follow(); }, { passive: true, capture: true });
-    window.addEventListener('resize', follow, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     new ResizeObserver(follow).observe(document.body);
     document.addEventListener('mousemove', onMove, { passive: true, capture: true });
     document.addEventListener('mouseleave', hideGhost, { passive: true });
@@ -1157,8 +1252,9 @@
 
   window.__paperlens = {
     extract, apply, setTranslations, setMode, setOptions, receive, anchor, setMarks, scrollToMark,
+    searching: () => state.pencil.found(),
     setBookmark, bookmarkHere, showBookmark: () => { if (line) aimAtLine(false); },
-    report: () => { const max = document.documentElement.scrollHeight - innerHeight; post({ type: 'scroll', a: anchor(), p: max > 0 ? window.scrollY / max : 0 }); },
+    report: reportPlace,
     pictures: () => JSON.stringify(describePictures()), pictureRect, pictureDone,
     pictureData: (i, k) => { const e = listed[i] && listed[i].els[k]; return e ? bestSource(e) : null; },
     sidsOf: (span) => { const r = sentenceRef(span); return JSON.stringify(r ? r.sids : []); },

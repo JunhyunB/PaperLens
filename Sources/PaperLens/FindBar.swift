@@ -22,6 +22,8 @@ enum Finder {
     static func find(_ request: FindRequest, in webView: WKWebView?) {
         guard let webView, webView.window != nil else { return }
         guard !request.query.isEmpty else { webView.evaluateJavaScript("window.getSelection().removeAllRanges()"); return }
+        // A match is a selection, too: it keeps its block of colour instead of the pencil line (marks.js).
+        webView.evaluateJavaScript("(window.PaperLens||window.__paperlens||{searching(){}}).searching();true")
         let config = WKFindConfiguration()
         config.backwards = request.backwards
         config.wraps = true

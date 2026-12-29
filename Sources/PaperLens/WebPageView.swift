@@ -19,7 +19,7 @@ struct WebPageView: NSViewRepresentable {
     /// Side-by-side: both panes share one link and report hover/scroll through it.
     var link: WebPaneLink? = nil
     var linked = false
-    /// Highlighted memo and question sentences (PaperNotes.marksJSON).
+    /// The words with memos and questions (PaperNotes.marksJSON).
     var marks = "[]"
     /// A place to scroll to (from the panel); handled once per token.
     var jump: WebJump? = nil
@@ -134,7 +134,7 @@ struct WebPageView: NSViewRepresentable {
             guard ready, let webView, let document, let index else { return }
             if appliedLinked != linked {
                 appliedLinked = linked
-                webView.evaluateJavaScript(WebPageScript.setLinked(linked))
+                webView.evaluateJavaScript(WebPageScript.setLinked(linked, side: role == .source ? .src : .ko))
             }
             defer {
                 if appliedMarks != marks {
@@ -151,7 +151,7 @@ struct WebPageView: NSViewRepresentable {
                 opening = false
                 if let jump, jump.token != handledJump {
                     handledJump = jump.token
-                    webView.evaluateJavaScript(WebPageScript.scrollToMark(paragraphID: jump.paragraphID, indexes: jump.indexes))
+                    webView.evaluateJavaScript(WebPageScript.scrollToMark(paragraphID: jump.paragraphID, indexes: jump.indexes, token: jump.note))
                 }
             }
             if role == .source {
@@ -204,7 +204,7 @@ struct WebPageView: NSViewRepresentable {
                     AppStore.shared.openMarks(body["marks"] as? [String] ?? [])
                 } else if let id = body["id"] as? String, let action = body["action"] as? String, id == String(id.prefix(64)) {
                     AppStore.shared.annotateWeb(action: action, paragraphID: id, indexes: (body["idx"] as? [NSNumber])?.map(\.intValue) ?? [],
-                                                quote: String((body["quote"] as? String ?? "").prefix(2000)))
+                                                quote: String((body["quote"] as? String ?? "").prefix(2000)), pieces: NotePiece.list(body["pieces"]))
                 }
                 return
             }
@@ -277,6 +277,8 @@ struct WebPageView: NSViewRepresentable {
 struct WebJump: Equatable {
     var paragraphID: String
     var indexes: [Int]
+    /// "memo:<id>" / "ask:<id>": mark its words instead of the sentences.
+    var note: String? = nil
     var token: Int
 }
 
@@ -363,6 +365,7 @@ struct WebPaperView: View {
                             role: .source, link: link, linked: true, marks: store.marksJSON(for: entryID), jump: store.webJump,
                             bookmark: store.bookmarkLine(for: entryID))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .leading) { SheetEdge() }
                     .transition(.move(edge: .trailing))
             }
         }

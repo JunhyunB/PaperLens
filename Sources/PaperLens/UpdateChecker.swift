@@ -3,8 +3,7 @@ import PaperLensCore
 
 /// Looks at the latest GitHub release and, when it is newer than this app, updates in place:
 /// downloads the DMG, checks the app inside, swaps it for the running bundle and reopens.
-/// The repository is private, so the request carries the GitHub CLI's token when `gh` is installed
-/// and logged in; without it the check quietly finds nothing.
+/// The repository is public: nothing is signed in and no token is read.
 @MainActor
 enum UpdateChecker {
     static let repository = "ddoch11/PaperLens"
@@ -12,7 +11,7 @@ enum UpdateChecker {
     private static let skippedKey = "paperlens.skippedVersion"
     private static let lastCheckKey = "paperlens.lastUpdateCheck"
 
-    struct Release { var version: String; var notes: String; var page: URL?; var asset: URL?; var token: String? }
+    struct Release { var version: String; var notes: String; var page: URL?; var asset: URL? }
 
     enum UpdateError: LocalizedError {
         case message(String)
@@ -62,7 +61,7 @@ enum UpdateChecker {
             guard let release else {
                 NSLog("PaperLens update check: no release info (current %@)", current)
                 if userInitiated {
-                    inform("업데이트를 확인하지 못했습니다", "비공개 저장소라 GitHub CLI(gh) 로그인이 필요합니다. 터미널에서 `gh auth login` 을 한 번 실행한 뒤 다시 시도하세요.")
+                    inform("업데이트를 확인하지 못했습니다", "GitHub에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.")
                 }
                 return
             }
@@ -153,7 +152,6 @@ enum UpdateChecker {
 
         var request = URLRequest(url: asset, timeoutInterval: 120)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        if let token = release.token { request.setValue(token, forHTTPHeaderField: "Authorization") }
         let (downloaded, response) = try await URLSession.shared.download(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw UpdateError.message("내려받기 실패 (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
@@ -243,23 +241,14 @@ enum UpdateChecker {
     private static func latestRelease() async -> Release? {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        if let token = await githubToken() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = object["tag_name"] as? String else { return nil }
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         let assets = object["assets"] as? [[String: Any]] ?? []
-        let asset = (assets.first { $0["name"] as? String == "PaperLens.dmg" }?["url"] as? String).flatMap(URL.init(string:))
+        let asset = (assets.first { $0["name"] as? String == "PaperLens.dmg" }?["browser_download_url"] as? String).flatMap(URL.init(string:))
         return Release(version: version, notes: object["body"] as? String ?? "", page: (object["html_url"] as? String).flatMap(URL.init(string:)),
-                       asset: asset, token: request.value(forHTTPHeaderField: "Authorization"))
-    }
-
-    /// The GitHub CLI's token, if `gh` is installed and logged in.
-    private static func githubToken() async -> String? {
-        guard let gh = CLILocator.find("gh", override: nil),
-              let result = try? await CLIRunner.run(executable: gh, arguments: ["auth", "token"], timeout: 10), result.exitCode == 0 else { return nil }
-        let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
+                       asset: asset)
     }
 }

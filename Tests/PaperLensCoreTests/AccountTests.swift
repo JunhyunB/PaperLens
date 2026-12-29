@@ -78,6 +78,8 @@ final class AccountTests: XCTestCase {
         do { try await task.value; XCTFail("should throw") } catch { XCTAssertTrue(error is CancellationError) }
         XCTAssertLessThan(Date().timeIntervalSince(started), 8)
         for pid in try String(contentsOf: pids, encoding: .utf8).split(whereSeparator: \.isWhitespace).compactMap({ Int32($0) }) {
+            // A killed child keeps its number until launchd collects it, a moment later on a busy machine.
+            for _ in 0..<20 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
             XCTAssertEqual(kill(pid, 0), -1, "\(pid) is still running")
         }
     }

@@ -1,135 +1,255 @@
-# PaperLens
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/head-dark.svg"><img src="docs/readme/head-light.svg" width="100%" alt="PaperLens. You Are Already Using It: A README That Translates Itself. 영어 문단을 누르면 번역이 열립니다."></picture></p>
 
-Download: **[PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)** (macOS 15 이상, Apple Silicon)
+<details open>
+<summary><b>Abstract.</b> PaperLens turns English papers and web articles into Korean on your Mac and leaves the equations, figures and tables in place. This page is its demo. It is written in English, and every paragraph opens into Korean when you click it.</summary>
 
-논문과 웹 글을 한국어로 번역해 읽는 macOS 앱. 번역문을 글처럼 읽다가 문장에 마우스를 올리면 원문의 대응 문장이 같이 밝아진다.
+> **초록.** PaperLens는 맥에서 영어 논문과 웹 글을 한국어로 바꾸고, 수식과 그림, 표는 있던 자리에 둡니다. 이 페이지가 곧 시연입니다. 영어로 쓰여 있고, 문단을 누르면 한국어가 열립니다.
 
-- **arXiv 논문**: arXiv HTML에서 섹션·수식·그림·표를 그대로 가져와 번역 / 대조 화면으로 읽는다.
-- **PDF 파일**: 원본 PDF의 글 자리에 한국어를 채운 번역 PDF를 만들고, 원본과 나란히 놓고 문장을 서로 연결한다.
-- **웹 페이지**: 원본 페이지를 그대로 띄우고 글자만 한국어로 바꾼다. 원문 페이지와 나란히 놓고 같이 스크롤할 수 있다.
-- **번역 엔진**: 내 Mac에 설치된 `claude` CLI 또는 `codex` CLI. API 키가 아니라 각자의 구독 로그인을 쓴다.
+</details>
 
-## 설치
+<p align="center"><br><a href="https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/btn-dark.svg"><img src="docs/readme/btn-light.svg" width="270" alt="PaperLens.dmg 받기"></picture></a></p>
 
-### 필요한 것
+## 1&ensp;Introduction
 
-- macOS 15 이상, Apple Silicon Mac
-- 번역 엔진 둘 중 하나 (없으면 가져오기는 되지만 번역이 안 된다): Claude Code(`claude`) 또는 Codex CLI(`codex`). 질문에는 Antigravity CLI(`agy`, Gemini)도 쓸 수 있다.
-- 로그인은 앱 안에서 한다: 처음 설정 창, 설정(⌘,) > "계정", 또는 위 막대의 엔진 메뉴 > "계정 로그인...". 단추를 누르면 브라우저에 로그인 페이지가 열리고, 비밀번호는 앱에 저장되지 않는다.
+<details>
+<summary>Reading a paper in a second language usually means two windows, one for the paper and one for the translator. PaperLens keeps both in one page. You read the Korean, and the English sentence behind it is always one glance away.</summary>
 
-### 방법 1: DMG로 설치
+> 외국어 논문을 읽을 때는 보통 논문 창과 번역기 창을 따로 띄웁니다. PaperLens는 둘을 한 화면에 둡니다. 한국어로 읽다가, 그 문장의 영어 원문을 언제든 바로 볼 수 있습니다.
 
-1. [PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg) 를 받는다. (비공개 저장소라 GitHub에 로그인돼 있어야 받아진다.)
-2. DMG를 열고 PaperLens를 Applications 폴더로 끌어 넣는다.
-3. 처음 열 때 macOS가 "확인되지 않은 개발자"라며 막는다 (Apple 서명이 없는 앱이라 그렇다). 한 번만 아래 둘 중 하나를 한다.
-   - 시스템 설정 > 개인정보 보호 및 보안 > 맨 아래 "PaperLens ... 그래도 열기"
-   - 또는 터미널에서 `xattr -dr com.apple.quarantine /Applications/PaperLens.app`
+</details>
 
-### 방법 2: 소스에서 빌드
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/fig-dark.svg"><img src="docs/readme/fig-light.svg" width="100%" alt="대조 화면. 번역 뒤에서 원문이 옆으로 열려 나오고, 가리킨 문장의 짝이 함께 밝아진다."></picture></p>
 
-Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요하다.
+<details>
+<summary><b>Figure 1.</b> The original slides out from behind the translation. Point at a sentence and its pair lights up. Equations stand on both sides.</summary>
 
-```bash
-git clone https://github.com/ddoch11/PaperLens.git
-cd PaperLens
-scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
-```
+> **그림 1.** 번역 뒤에 있던 원문이 옆으로 열려 나옵니다. 문장을 가리키면 짝이 되는 문장이 함께 밝아집니다. 수식은 양쪽에 똑같이 놓입니다.
 
-직접 빌드한 앱은 macOS가 막지 않는다. `scripts/make_dmg.sh` 는 배포용 DMG를 `build/` 에 만든다.
+</details>
 
-### 업데이트
+<details>
+<summary>Three kinds of input are read. arXiv papers keep their structure, PDFs keep their layout, and web pages keep their links and motion (Section 4).</summary>
 
-앱을 열 때 새 버전이 있으면 알림이 뜨고, "지금 업데이트"를 누르면 앱이 새 버전을 받아 스스로 바뀐 뒤 다시 열린다(2.0.x를 쓰고 있다면 0.0.5는 DMG를 한 번 직접 받아야 한다. 2026년 12월 26일에 번호를 0.0.5부터 새로 매겨서, 2.0.x 앱은 새 버전이 나와도 알아채지 못한다). 라이브러리와 번역은 그대로 남는다. 메뉴 PaperLens > "업데이트 확인..."으로 직접 확인할 수도 있다. 지금 설치된 버전은 그 메뉴 항목 옆과 설정(⌘,) 맨 아래 "버전"에 나온다.
+> 세 가지를 읽습니다. 자세한 내용은 4절에 있습니다.
+>
+> - **arXiv 논문**: 절, 수식, 그림, 표의 구조를 그대로 가져옵니다.
+> - **PDF 파일**: 원본 배치 위에 한국어를 채운 번역 PDF를 만듭니다.
+> - **웹 페이지**: 페이지를 그대로 띄우고 글자만 한국어로 바꿉니다.
 
-저장소가 비공개라 업데이트 확인에는 GitHub CLI 로그인이 필요하다. `brew install gh` 후 `gh auth login` 을 한 번 해 두면 된다. 없으면 알림이 뜨지 않을 뿐 앱은 그대로 쓸 수 있다.
+</details>
 
-새 버전을 내는 쪽은 `scripts/release.sh <버전> "<바뀐 점>"` 한 줄이다.
+<details>
+<summary>The translating is done by the <code>claude</code> or <code>codex</code> command on your own Mac, under your own subscription. No API key is involved.</summary>
 
-### 처음 실행
+> 번역은 내 맥에 설치된 `claude` 또는 `codex` 명령이 하고, 각자의 구독 로그인을 씁니다. API 키는 필요 없습니다.
 
-처음 열면 "PaperLens 시작하기" 창이 뜬다.
+</details>
 
-1. 번역 엔진(Claude / Codex)을 고른다. 설치·로그인 여부가 바로 표시된다.
-2. 번역본을 둘 곳을 고른다. "Obsidian vault에 노트로 정리"는 vault 폴더(Obsidian이 아는 vault는 목록에 나온다)와 새 논문 노트 폴더, 번역본 폴더, 읽은 논문 노트 폴더, 노트 템플릿을 정한다. "Obsidian 안 씀"이면 앱 안에서만 읽는다.
-3. 이 창은 PaperLens 메뉴 > "처음 설정 다시 열기..."로 다시 열 수 있고, 같은 항목은 설정(⌘,)에도 있다.
-4. ⌘N으로 arXiv 링크·id, 웹 페이지 링크, PDF 링크나 파일을 넣는다.
+## 2&ensp;Installation
 
-## 사용
+<details>
+<summary><b>Requirements.</b> A Mac with Apple Silicon, macOS 15 or later, and either Claude Code or the Codex CLI.</summary>
 
-1. ⌘N → arXiv 링크나 id, 웹 링크 입력 (PDF 파일을 사이드바에 떨어뜨려도 됨). 가져오기가 끝나면 번역이 자동으로 시작되고, 번역된 문단부터 읽을 수 있다.
-2. 보기 전환(위쪽 가운데)으로 번역 / 대조를 바꾼다. 대조는 번역이 왼쪽, 원문이 오른쪽이다. ⇧⌘O 로도 전환한다.
-3. arXiv 논문은 ⇧⌘P 로 원본 PDF 패널을 열고, 문단을 클릭하면 PDF의 해당 위치로 이동한다.
-4. PDF 파일(⌘N → "PDF 파일 선택..." 또는 드롭)은 레이아웃 유지 모드로 들어오고, 번역이 끝나면 `translated.pdf`가 만들어져 "PDF 대조"(⇧⌘L) 화면이 열린다. 번역 중에도 25초마다 번역 PDF를 갱신한다. 논문 메뉴 "번역 PDF 다시 만들기"로 수동 갱신.
-5. 설정(⌘,)에서 엔진·모델·논문 하나당 동시 호출 수·호출 제한 시간·vault 경로를 바꾼다. 모델 목록은 설치된 CLI(`claude`, `codex`, `agy`)에 직접 물어본 것이라 CLI를 업데이트하면 따라 바뀐다. "항상 최신"의 `opus` 같은 이름을 고르면 새 버전이 나와도 다시 고를 필요가 없다.
+> **필요한 것.**
+>
+> - macOS 15 이상, Apple Silicon Mac
+> - 번역 엔진 하나: Claude Code(`claude`) 또는 Codex CLI(`codex`). 없으면 논문을 가져올 수는 있지만 번역이 되지 않습니다. 질문에는 Antigravity CLI(`agy`, Gemini)도 쓸 수 있습니다.
+> - 로그인은 앱 안에서 합니다. 처음 설정 창, 설정(<kbd>⌘,</kbd>)의 "계정", 위 막대 엔진 메뉴의 "계정 로그인..." 어디서든 단추를 누르면 브라우저에 로그인 페이지가 열립니다. 비밀번호는 앱에 저장되지 않습니다.
 
-6. 논문은 한꺼번에 여러 편 넣어도 된다. 먼저 시작한 논문부터 차례로, 모두 합쳐 9개까지 호출한다. 사용 한도를 다 쓰면 풀리는 시각까지, 서버가 붐비면 잠시 기다렸다가 스스로 이어서 한다(앱을 켜 두어야 한다). 위 막대에 언제 이어지는지 나오고 "지금 시도"로 바로 불러 볼 수 있다.
-7. 번역하지 못한 문단에는 이유가 함께 나온다. 위 막대의 "실패 이유"에서 모아 보고 다시 번역할 수 있다. 지난 실패와 기다림은 라이브러리 폴더의 `failures.log`에 남는다.
+</details>
 
-라이브러리와 번역은 `~/Library/Application Support/PaperLens/` 에 저장된다.
+<details>
+<summary><b>From the DMG.</b> Open it and drag PaperLens to Applications. If macOS blocks the first launch, choose Open Anyway in System Settings, under Privacy &amp; Security.</summary>
 
-### Obsidian vault 연동 (선택)
+> **DMG로 설치.**
+>
+> 1. [PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)를 받습니다. GitHub 계정은 필요 없습니다.
+> 2. DMG를 열고 PaperLens를 Applications 폴더로 끌어 넣습니다.
+> 3. Apple 서명이 없는 앱이라 처음 열 때 macOS가 한 번 막습니다. 시스템 설정의 "개인정보 보호 및 보안" 맨 아래에서 "그래도 열기"를 누르거나, 터미널에서 `xattr -dr com.apple.quarantine /Applications/PaperLens.app`을 한 번 실행합니다.
 
-설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보낸다. vault에는 `11_Translations/<논문 제목>/` (translation.json, 번역.md, figures/, paper.pdf, 레이아웃 모드면 translated.pdf와 색인)과 `10_INBOX/<논문 제목>.md` (`번역:`·`PDF:` 링크 포함)가 생긴다. 같은 arXiv id의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더한다. 폴더 이름(위 이름은 기본값)과 노트 템플릿은 처음 설정이나 설정(⌘,)에서 바꾼다. 없는 폴더는 처음 내보낼 때 만든다.
+</details>
 
-### 웹 페이지
+<details>
+<summary><b>From source.</b> Clone the repository and run one script. An app you build yourself is not blocked.</summary>
 
-arXiv가 아닌 웹 링크를 넣으면 원본 페이지를 그대로 띄우고 글자만 한국어로 바꾼다. 배치, 링크, 사이트의 hover 같은 동작은 그대로 남는다. 번역 문장에 마우스를 올리면 원문이 뜨고, 보기 전환의 "원문"을 누르면 번역을 걷어 낸 원래 페이지가 된다. `.pdf`로 끝나는 링크는 내려받아 PDF로 가져온다. 그림·캔버스 안의 글자, 코드, 참고문헌은 번역하지 않는다. 보기 전환의 "대조"는 번역 페이지와 원문 페이지를 나란히 놓고 스크롤과 문장 강조를 서로 맞춘다. 사이트 글이 바뀌면 논문 메뉴의 "웹 페이지 다시 읽기"(⇧⌘R)로 바뀐 문단만 다시 번역한다. 페이지를 매번 사이트에서 불러오므로 인터넷 연결이 필요하고, vault 내보내기는 아직 없다.
+> **소스에서 빌드.** Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요합니다. 직접 빌드한 앱은 macOS가 막지 않습니다.
+>
+> ```bash
+> git clone https://github.com/ddoch11/PaperLens.git
+> cd PaperLens
+> scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
+> ```
+>
+> `scripts/make_dmg.sh`는 배포용 DMG를 `build/`에 만듭니다.
 
-### 여기까지 읽음 (책갈피)
+</details>
 
-문단과 문단 사이에 마우스를 올리면 점선이 보인다. 누르면 "여기까지 읽음" 선이 그어지고, 읽은 글은 조금 흐려진다. 논문마다 하나이고, 다른 곳을 누르면 그리로 옮겨 온다. 선을 누르면 지워진다.
+<details>
+<summary><b>First launch.</b> Pick an engine, pick where translations are kept, then press <kbd>⌘N</kbd> and paste a link.</summary>
 
-- ⌘D: 지금 보는 곳에 긋거나 지운다. PDF에서는 마우스가 놓인 문단에 긋는다.
-- ⇧⌘D: 선이 있는 곳으로 간다. 논문을 다시 열면 그 자리에서 시작한다.
-- 왼쪽 목록에는 어디까지 읽었는지가 "49% · 절 이름"과 막대로 나온다.
-- PDF는 문단 사이가 좁아 글자가 옆 여백에 나온다.
+> **처음 실행.** "PaperLens 시작하기" 창이 뜹니다.
+>
+> 1. 번역 엔진(Claude 또는 Codex)을 고릅니다. 설치와 로그인 여부가 바로 표시됩니다.
+> 2. 번역본을 둘 곳을 고릅니다. "Obsidian vault에 노트로 정리"를 고르면 vault 폴더, 새 논문 노트 폴더, 번역본 폴더, 읽은 논문 노트 폴더, 노트 템플릿을 정합니다. "Obsidian 안 씀"을 고르면 앱 안에서만 읽습니다.
+> 3. <kbd>⌘N</kbd>을 누르고 arXiv 링크나 번호, 웹 페이지 링크, PDF 링크나 파일을 넣습니다.
+>
+> 이 창은 PaperLens 메뉴의 "처음 설정 다시 열기..."로 다시 열 수 있고, 같은 항목이 설정(<kbd>⌘,</kbd>)에도 있습니다.
 
-### 그림 크게 보기
+</details>
 
-논문의 그림을 누르면 창이 어두워지면서 그림이 크게 뜬다. 아래에 번역된 설명이 나오고 "원문 보기"로 영어 설명도 본다.
+<details>
+<summary><b>Updates.</b> The app tells you when a new version is out and replaces itself.</summary>
 
-- 확대·축소: 트랙패드에서 두 손가락 벌리기, 두 번 누르기, ⌘+ / ⌘-. ⌘0은 화면에 맞춤. 확대한 그림은 끌어서 옮긴다.
-- 앞뒤 그림: 왼쪽·오른쪽 화살표 키, 또는 두 손가락으로 옆으로 쓸기.
-- 복사 ⌘C, 파일로 저장 ⌘S (선으로 그린 그림은 PNG나 PDF로, arXiv 논문은 SVG로도 저장한다). 오른쪽 클릭 메뉴에서 설명만 복사할 수도 있다.
-- "따로 띄우기": 그림만 작은 창으로 띄워 글과 나란히 본다. 여러 개 띄울 수 있다.
-- 닫기: esc, ⌘W, 또는 그림 바깥을 누른다.
+> **업데이트.** 새 버전이 있으면 앱을 열 때 알림이 뜹니다. "지금 업데이트"를 누르면 앱이 새 버전을 받아 스스로 바뀐 뒤 다시 열리고, 라이브러리와 번역은 그대로 남습니다. PaperLens 메뉴의 "업데이트 확인..."으로 직접 확인할 수도 있습니다. 지금 버전은 그 메뉴 항목 옆과 설정 맨 아래에 나옵니다.
+>
+> - 2.0.x를 쓰고 있다면 DMG를 한 번 직접 받아야 합니다. 2026년 12월 26일에 번호를 0.0.5부터 새로 매겨서, 2.0.x 앱은 새 버전을 알아채지 못합니다.
+> - 새 버전을 내는 쪽은 `scripts/release.sh <버전> "<바뀐 점>"` 한 줄입니다.
 
-arXiv 논문, PDF, 웹 페이지에서 모두 된다.
+</details>
 
-- PDF: 번역본과 원본 어느 쪽의 그림을 눌러도 된다. "Figure N" 설명이 붙은 그림만 찾는다.
-- 웹 페이지: 누르면 사이트가 스스로 반응하는 그림(누르면 바뀌는 도표 등)은 원래 동작을 그대로 둔다. 그런 그림은 오른쪽 클릭하고 "그림 크게 보기"를 고른다.
+## 3&ensp;Reading
 
-### 찾기
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/line-dark.svg"><img src="docs/readme/line-light.svg" width="100%" alt="여기까지 읽음"></picture></p>
 
-모든 논문에서 찾기: 왼쪽 목록 맨 위의 검색 칸(⇧⌘F). 먼저 어디서 찾을지 고른다.
+<details>
+<summary><b>Bookmark.</b> The red line above is one. Click between two paragraphs and it lands there, and the paper opens at that line next time.</summary>
 
-- "내용"(기본): 번역문과 원문, 내가 쓴 메모, 질문과 답. 나온 곳이 많은 논문부터 보이고, 메모나 질문에 있는 논문이 맨 앞이다. "본문 12곳"을 누르면 나온 문장이 모두 펼쳐진다.
-- "제목": 영어와 한국어 제목, 저자, arXiv 번호.
+> **책갈피.** 바로 위의 빨간 선이 책갈피입니다. 문단과 문단 사이에 마우스를 올리면 점선이 보이고, 누르면 "여기까지 읽음" 선이 그어집니다. 읽은 글은 조금 흐려지고, 논문을 다시 열면 그 자리에서 시작합니다. 논문마다 하나이고, 다른 곳을 누르면 옮겨 오며, 선을 누르면 지워집니다.
+>
+> - <kbd>⌘D</kbd>: 지금 보는 곳에 긋거나 지웁니다. PDF에서는 마우스가 놓인 문단에 긋습니다.
+> - <kbd>⇧⌘D</kbd>: 선이 있는 곳으로 갑니다.
+> - 왼쪽 목록에는 어디까지 읽었는지가 "49% · 절 이름"과 막대로 나옵니다.
+> - PDF는 문단 사이가 좁아 글자가 옆 여백에 나옵니다.
 
-결과를 누르면 그 논문의 그 문장으로 가서 표시한다. 위아래 화살표와 Return으로도 고르고, esc로 지운다. 한글은 쓰는 도중에도 찾는다("언런"까지만 써도 "언러닝"이 나온다). 낱말 여러 개는 한 문단에 모두 있으면 순서와 상관없이 찾는다. arXiv 논문의 표 안과 참고문헌, 코드는 찾지 않는다.
+</details>
 
-지금 보는 논문에서 찾기: ⌘F로 찾기 막대를 열고 Return 또는 ⌘G로 다음, ⇧⌘G로 이전 결과로 간다. 읽기 화면, 웹 페이지, PDF 대조에서 동작하고, 대조 화면에서는 양쪽을 함께 찾는다.
+<details>
+<summary><b>Side by side.</b> <kbd>⇧⌘O</kbd> opens the original next to the translation. Both scroll together.</summary>
 
-## CLI
+> **대조.** 위쪽 보기 전환이나 <kbd>⇧⌘O</kbd>로 번역 화면과 대조 화면을 오갑니다. 번역이 왼쪽, 원문이 오른쪽이고 같이 스크롤됩니다.
+>
+> - arXiv 논문은 <kbd>⇧⌘P</kbd>로 원본 PDF 패널을 엽니다. 문단을 누르면 PDF의 그 자리로 이동합니다.
+> - PDF 파일은 <kbd>⇧⌘L</kbd>로 번역 PDF와 원본 PDF를 나란히 봅니다.
+> - 본문 글꼴(명조, 고딕)과 글자 크기, 어두운 화면은 위 막대의 "가가" 단추에서 바꿉니다.
 
-```bash
-swift run paperlens-cli import 2404.16130 -o out/2404.16130     # arXiv HTML -> translation.json (+figures)
-swift run paperlens-cli import paper.pdf -o out/paper           # PDF: arXiv 스탬프 있으면 HTML 경로, 없으면 구조 폴백
-swift run paperlens-cli layout-import paper.pdf -o out/paper    # PDF 레이아웃 유지 모드: layout.json + translation.json
-swift run paperlens-cli layout-debug out/paper --page 0 -o p0.png   # 블록 추출 결과 확인 (역할별 색 상자)
-swift run paperlens-cli render-pdf out/paper                    # 번역된 문단으로 translated.pdf + layout-index.json 생성
-swift run paperlens-cli translate out/2404.16130 --provider codex-cli --limit 10
-swift run paperlens-cli show out/2404.16130                     # 원문/번역 문장 대응 확인
-swift run paperlens-cli render out/2404.16130                   # preview.html 생성 (브라우저로 확인)
-swift run paperlens-cli export-vault out/2404.16130 --vault /path/to/vault
-swift run paperlens-cli health                                  # CLI 설치·인증 상태
-```
+</details>
 
-## 설계
+<details>
+<summary><b>Memos and questions.</b> Drag over any words, in either language, and write a memo or ask about them. Only the words you picked are coloured.</summary>
 
-- 방향: vault `35_Projects/PaperLens/PaperLens v2 방향성.md`
-- 계획·데이터 계약: `PaperLens v2 구현 계획.md`
-- 코드 규칙: [CLAUDE.md](./CLAUDE.md)
-- 변경 기록: [PROJECT_UPDATES.md](./PROJECT_UPDATES.md)
+> **메모와 질문.** 번역이든 원문이든 글을 끌어서 고르면 "메모"와 "질문"이 나옵니다. 끌어서 고른 글에는 연필 밑줄이 그어지고, 메모는 살구색, 질문은 연보라색 형광펜으로 고른 글자에만 칠해집니다. 색이 든 글자를 누르면 그 메모가 열리고(같은 글자에 여럿이면 누를 때마다 다음 것), 오른쪽 패널에서 메모를 누르면 본문의 그 자리로 갑니다. 질문은 Claude, Codex, Gemini 가운데 하나에게 하고, 질문 칸 아래에서 모델과 effort(얼마나 오래 생각할지)를 고릅니다. 답의 길이와 형식은 모델이 정하고, 표와 수식도 그대로 그려집니다. 목록에는 로그인한 계정으로 쓸 수 있다고 각 CLI가 알려 준 모델이 나옵니다.
 
-이전 Next.js 버전은 `legacy-web` 브랜치.
+</details>
+
+<details>
+<summary><b>Figures.</b> Click a figure and it fills the window, with its translated caption below.</summary>
+
+> **그림 크게 보기.** 그림을 누르면 창이 어두워지면서 크게 뜹니다. 아래에 번역된 설명이 나오고 "원문 보기"로 영어 설명도 봅니다.
+>
+> - 확대와 축소: 트랙패드에서 두 손가락 벌리기, 두 번 누르기, <kbd>⌘+</kbd>, <kbd>⌘-</kbd>. <kbd>⌘0</kbd>은 화면에 맞춤. 확대한 그림은 끌어서 옮깁니다.
+> - 앞뒤 그림: 왼쪽, 오른쪽 화살표 키 또는 두 손가락으로 옆으로 쓸기.
+> - 복사는 <kbd>⌘C</kbd>, 저장은 <kbd>⌘S</kbd>. 선으로 그린 그림은 PNG나 PDF로, arXiv 논문은 SVG로도 저장합니다. 오른쪽 클릭 메뉴에서 설명만 복사할 수도 있습니다.
+> - "따로 띄우기"는 그림만 작은 창으로 띄워 글과 나란히 봅니다. 여러 개 띄울 수 있습니다.
+> - 닫기: esc, <kbd>⌘W</kbd>, 또는 그림 바깥 누르기.
+> - PDF에서는 번역본과 원본 어느 쪽의 그림을 눌러도 됩니다. "Figure N" 설명이 붙은 그림만 찾습니다.
+> - 웹 페이지에서 누르면 스스로 반응하는 그림(누르면 바뀌는 도표 등)은 원래 동작을 그대로 둡니다. 그런 그림은 오른쪽 클릭하고 "그림 크게 보기"를 고릅니다.
+
+</details>
+
+<details>
+<summary><b>Search.</b> <kbd>⇧⌘F</kbd> looks through every paper, your memos and your questions. <kbd>⌘F</kbd> stays in the paper you are reading.</summary>
+
+> **찾기.** 모든 논문에서 찾을 때는 왼쪽 목록 맨 위의 검색 칸(<kbd>⇧⌘F</kbd>)을 씁니다. 먼저 어디서 찾을지 고릅니다.
+>
+> - "내용"(기본): 번역문과 원문, 내가 쓴 메모, 질문과 답. 나온 곳이 많은 논문부터 보이고, 메모나 질문에 있는 논문이 맨 앞입니다. "본문 12곳"을 누르면 나온 문장이 모두 펼쳐집니다.
+> - "제목": 영어와 한국어 제목, 저자, arXiv 번호.
+>
+> 결과를 누르면 그 논문의 그 문장으로 가서 표시합니다. 위아래 화살표와 Return으로도 고르고, esc로 지웁니다. 한글은 쓰는 도중에도 찾습니다("언런"까지만 써도 "언러닝"이 나옵니다). 낱말 여러 개는 한 문단에 모두 있으면 순서와 상관없이 찾습니다. arXiv 논문의 표 안과 참고문헌, 코드는 찾지 않습니다.
+>
+> 지금 보는 논문에서는 <kbd>⌘F</kbd>로 찾기 막대를 열고 Return 또는 <kbd>⌘G</kbd>로 다음, <kbd>⇧⌘G</kbd>로 이전 결과로 갑니다. 읽기 화면, 웹 페이지, PDF 대조에서 동작하고, 대조 화면에서는 양쪽을 함께 찾습니다.
+
+</details>
+
+## 4&ensp;Inputs
+
+<details>
+<summary><b>arXiv.</b> A link or a number is enough. Sections, equations, figures and tables come from the HTML edition, and you can start reading while the rest is still being translated.</summary>
+
+> **arXiv 논문.** <kbd>⌘N</kbd>을 누르고 링크나 번호를 넣습니다. arXiv HTML에서 절, 수식, 그림, 표를 그대로 가져옵니다. 가져오기가 끝나면 번역이 자동으로 시작되고, 번역된 문단부터 읽을 수 있습니다.
+
+</details>
+
+<details>
+<summary><b>PDF.</b> Drop a file on the sidebar. Korean is set into the places where the English stood, and the two PDFs are linked sentence by sentence.</summary>
+
+> **PDF 파일.** 사이드바에 떨어뜨리거나 <kbd>⌘N</kbd>의 "PDF 파일 선택..."으로 넣습니다. 원본 PDF의 글 자리에 한국어를 채운 `translated.pdf`를 만들고, 원본과 문장끼리 연결합니다. 번역이 끝나면 "PDF 대조" 화면이 열립니다. 번역하는 동안에도 25초마다 번역 PDF를 새로 만들고, 논문 메뉴의 "번역 PDF 다시 만들기"로 직접 갱신할 수도 있습니다.
+
+</details>
+
+<details>
+<summary><b>Web pages.</b> The page itself stays, with its layout, links and hover effects. Only the words change.</summary>
+
+> **웹 페이지.** arXiv가 아닌 웹 링크를 넣으면 원본 페이지를 그대로 띄우고 글자만 한국어로 바꿉니다. 번역 문장에 마우스를 올리면 원문이 뜨고, 보기 전환의 "원문"을 누르면 번역을 걷어 낸 원래 페이지가 됩니다. "대조"는 번역 페이지와 원문 페이지를 나란히 놓고 스크롤과 문장 강조를 서로 맞춥니다.
+>
+> - `.pdf`로 끝나는 링크는 내려받아 PDF로 가져옵니다.
+> - 그림과 캔버스 안의 글자, 코드, 참고문헌은 번역하지 않습니다.
+> - 사이트 글이 바뀌면 논문 메뉴의 "웹 페이지 다시 읽기"(<kbd>⇧⌘R</kbd>)로 바뀐 문단만 다시 번역합니다.
+> - 페이지를 매번 사이트에서 불러오므로 인터넷 연결이 필요하고, vault 내보내기는 아직 없습니다.
+
+</details>
+
+## 5&ensp;Long Runs
+
+<details>
+<summary>Add as many papers as you like at once. They wait in line, and when a usage limit is reached the app sleeps until it lifts and goes on by itself.</summary>
+
+> 논문은 한꺼번에 여러 편 넣어도 됩니다. 먼저 시작한 논문부터 차례로, 모두 합쳐 9개까지 동시에 호출합니다. 사용 한도를 다 쓰면 풀리는 시각까지, 서버가 붐비면 잠시 기다렸다가 스스로 이어서 합니다(앱을 켜 두어야 합니다). 언제 이어지는지는 위 막대에 나오고, "지금 시도"로 바로 불러 볼 수 있습니다.
+>
+> - 번역하지 못한 문단에는 이유가 함께 나옵니다. 위 막대의 "실패 이유"에서 모아 보고 다시 번역합니다. 지난 실패와 기다림은 라이브러리 폴더의 `failures.log`에 남습니다.
+> - 엔진, 모델, 논문 하나당 동시 호출 수, 호출 제한 시간은 설정(<kbd>⌘,</kbd>)에서 바꿉니다. 모델 목록은 설치된 CLI(`claude`, `codex`, `agy`)에 직접 물어본 것이라 CLI를 업데이트하면 따라 바뀝니다. "항상 최신"의 `opus` 같은 이름을 고르면 새 버전이 나와도 다시 고를 필요가 없습니다.
+> - 라이브러리와 번역은 `~/Library/Application Support/PaperLens/`에 저장됩니다.
+
+</details>
+
+## 6&ensp;Obsidian
+
+<details>
+<summary>Give the app a vault and each finished translation is filed there with a note of its own. A note you have already written only gains the links.</summary>
+
+> 설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보냅니다. vault에는 두 가지가 생깁니다.
+>
+> - `11_Translations/<논문 제목>/`: translation.json, 번역.md, figures/, paper.pdf. 레이아웃을 유지한 PDF라면 translated.pdf와 색인도 들어갑니다.
+> - `10_INBOX/<논문 제목>.md`: `번역:`과 `PDF:` 링크가 든 노트.
+>
+> 같은 arXiv 번호의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더합니다. 폴더 이름(위 이름은 기본값)과 노트 템플릿은 처음 설정이나 설정(<kbd>⌘,</kbd>)에서 바꿉니다. 없는 폴더는 처음 내보낼 때 만듭니다.
+
+</details>
+
+## Appendix A&ensp;Command Line
+
+<details>
+<summary>Importing, translating and exporting also run in a terminal.</summary>
+
+> 가져오기, 번역, 내보내기는 터미널에서도 돌릴 수 있습니다.
+>
+> ```bash
+> swift run paperlens-cli import 2404.16130 -o out/2404.16130     # arXiv HTML -> translation.json (+figures)
+> swift run paperlens-cli import paper.pdf -o out/paper           # PDF: arXiv 스탬프 있으면 HTML 경로, 없으면 구조 폴백
+> swift run paperlens-cli layout-import paper.pdf -o out/paper    # PDF 레이아웃 유지 모드: layout.json + translation.json
+> swift run paperlens-cli layout-debug out/paper --page 0 -o p0.png   # 블록 추출 결과 확인 (역할별 색 상자)
+> swift run paperlens-cli render-pdf out/paper                    # 번역된 문단으로 translated.pdf + layout-index.json 생성
+> swift run paperlens-cli translate out/2404.16130 --provider codex-cli --limit 10
+> swift run paperlens-cli show out/2404.16130                     # 원문/번역 문장 대응 확인
+> swift run paperlens-cli render out/2404.16130                   # preview.html 생성 (브라우저로 확인)
+> swift run paperlens-cli export-vault out/2404.16130 --vault /path/to/vault
+> swift run paperlens-cli health                                  # CLI 설치·인증 상태
+> ```
+
+</details>
+
+## References
+
+[1] [Rules of the code and how it is put together](./CLAUDE.md), 코드 구조와 규칙<br>
+[2] [What changed, day by day](./PROJECT_UPDATES.md), 변경 기록<br>
+[3] The earlier Next.js version, `legacy-web` 브랜치 (GitHub에는 올리지 않음)<br>
+[4] 방향과 설계의 정본은 vault의 `35_Projects/PaperLens/PaperLens v2 방향성.md`, 데이터 계약은 `PaperLens v2 구현 계획.md`

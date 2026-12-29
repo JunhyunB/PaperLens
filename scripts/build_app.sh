@@ -17,6 +17,9 @@ cp ".build/release/PaperLens" "$APP/Contents/MacOS/PaperLens"
 cp ".build/release/paperlens-command" "$APP/Contents/Helpers/paperlens"
 cp -R ".build/release/PaperLens_PaperLensCore.bundle" "$APP/Contents/Resources/"
 cp "macos/Info.plist" "$APP/Contents/Info.plist"
+# SwiftSoup is linked into the app; its license asks to travel with it.
+mkdir -p "$APP/Contents/Resources/Licenses"
+install -m 644 ".build/checkouts/SwiftSoup/LICENSE" "$APP/Contents/Resources/Licenses/SwiftSoup.txt"
 cp "macos/PaperLens.icns" "$APP/Contents/Resources/PaperLens.icns"
 echo "APPL????" > "$APP/Contents/PkgInfo"
 

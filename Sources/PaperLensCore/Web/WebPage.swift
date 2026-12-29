@@ -80,18 +80,23 @@ public struct WebPageIndex: Codable, Hashable, Sendable {
 }
 
 public enum WebPageScript {
-    /// The page script (Reader/webpage.js).
+    /// The page script (Reader/marks.js and Reader/webpage.js).
     public static func source() throws -> String {
-        try String(contentsOf: ReaderBundle.resourceURL().appendingPathComponent("webpage.js"), encoding: .utf8)
+        let root = try ReaderBundle.resourceURL()
+        return try ["marks.js", "webpage.js"].map { try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
     }
 
     public static func setTranslations(_ json: String) -> String { "window.__paperlens ? window.__paperlens.setTranslations(\(json)) : -1" }
     public static func setMode(_ mode: String) -> String { "window.__paperlens && window.__paperlens.setMode('\(mode)')" }
-    public static func setLinked(_ linked: Bool) -> String { "window.__paperlens && window.__paperlens.setOptions({linked: \(linked)})" }
+    /// `side`: the language of this pane, which decides what memos are coloured in it.
+    public static func setLinked(_ linked: Bool, side: NotePiece.Side = .ko) -> String {
+        "window.__paperlens && window.__paperlens.setOptions({linked: \(linked), side: '\(side.rawValue)'})"
+    }
     public static func setMarks(_ json: String) -> String { "window.__paperlens && window.__paperlens.setMarks(\(json))" }
-    public static func scrollToMark(paragraphID: String, indexes: [Int]) -> String {
-        let id = (try? JSONSerialization.data(withJSONObject: [paragraphID])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\"]"
-        return "window.__paperlens && window.__paperlens.scrollToMark(\(id)[0], [\(indexes.map(String.init).joined(separator: ","))])"
+    /// `token` = "memo:<id>" / "ask:<id>": the words it was made on. nil = the sentences themselves.
+    public static func scrollToMark(paragraphID: String, indexes: [Int], token: String? = nil) -> String {
+        let words = (try? JSONSerialization.data(withJSONObject: [paragraphID, token ?? ""])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\", \"\"]"
+        return "window.__paperlens && window.__paperlens.scrollToMark(\(words)[0], [\(indexes.map(String.init).joined(separator: ","))], \(words)[1])"
     }
     /// `json` = `{id, when}` or null; `go` scrolls to the line.
     public static func setBookmark(_ json: String, go: Bool) -> String { "window.__paperlens && window.__paperlens.setBookmark(\(json), \(go))" }

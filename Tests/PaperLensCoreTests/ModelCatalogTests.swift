@@ -22,6 +22,12 @@ final class ModelCatalogTests: XCTestCase {
                        ["claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-4-5-20251001"])
         XCTAssertEqual(list.option("claude-opus-5-5")?.displayName, "Opus 5.5")
         XCTAssertNil(list.option("claude-opus-5-6"))
+        XCTAssertEqual(list.option("")?.id, "claude-opus-5-5", "the default is named by its readable name")
+        XCTAssertEqual(list.efforts(for: "opus"), ["low", "high"])
+        XCTAssertEqual(list.efforts(for: "claude-haiku-4-5-20251001"), [], "a model without levels")
+        XCTAssertEqual(list.efforts(for: "typed-by-hand"), ["low", "high"])
+        XCTAssertNil(list.effort("high", model: "claude-haiku-4-5-20251001"))
+        XCTAssertEqual(list.effort("high", model: "opus"), "high")
         XCTAssertNil(ModelCatalog.parseClaude(#"{"type":"result","is_error":true,"result":"Not logged in"}"#))
         XCTAssertNil(ModelCatalog.parseClaude(""))
     }
@@ -62,7 +68,25 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(list.models.map(\.id), ["gemini-4-neon-high", "claude-opus-5-5-low", "gemini-5-xenon"])
         XCTAssertEqual(list.models[0].displayName, "Gemini Neon (High)")
         XCTAssertEqual(list.models[2].displayName, "gemini-5-xenon")
+        XCTAssertNil(list.models[0].family, "one level alone is just a name")
         XCTAssertNil(ModelCatalog.parseAntigravity("Fetching available models...\nDone\n"))
+    }
+
+    /// Antigravity lists every level as a model of its own.
+    func testAntigravityLevels() throws {
+        let list = try XCTUnwrap(ModelCatalog.parseAntigravity("""
+        gemini-4-neon-high\tGemini Neon (High)
+        gemini-4-neon-xhigh\tGemini Neon (XHigh)
+        gemini-4-neon-low\tGemini Neon (Low)
+        gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+        gemini-pro-orchestrator\tOrchestrator (Carbon)
+        """))
+        XCTAssertEqual(list.efforts(for: "gemini-4-neon-high"), ["low", "high", "xhigh"])
+        XCTAssertEqual(list.siblings(of: "gemini-4-neon-high").map(\.id), ["gemini-4-neon-low", "gemini-4-neon-high", "gemini-4-neon-xhigh"])
+        XCTAssertEqual(list.option("gemini-4-neon-high")?.shortName, "Gemini Neon")
+        XCTAssertEqual(list.efforts(for: "gemini-pro-orchestrator-neon"), [])
+        XCTAssertEqual(list.option("gemini-pro-orchestrator-neon")?.shortName, "Orchestrator (Neon)")
+        XCTAssertEqual(list.efforts(for: ""), [])
     }
 
     func testListsAreKeptBetweenLaunches() throws {
@@ -104,5 +128,20 @@ final class ModelCatalogTests: XCTestCase {
             _ = try await ModelCatalog.read(.gemini, override: tool.path)
             XCTFail("no list expected")
         } catch { XCTAssertEqual(error as? ModelListError, .signIn(.gemini)) }
+    }
+
+    func testEffortAsBars() {
+        let codex = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        XCTAssertEqual(EffortMark("low", of: codex), .bars(count: 4, filled: 1))
+        XCTAssertEqual(EffortMark("xhigh", of: codex), .bars(count: 4, filled: 4))
+        XCTAssertEqual(EffortMark("max", of: codex), .name("max"))
+        XCTAssertEqual(EffortMark("none", of: ["none", "low", "high"]), .bars(count: 2, filled: 0))
+        XCTAssertEqual(EffortMark(nil, of: codex), .name("기본"))
+        XCTAssertEqual(EffortMark("new-level", of: codex), .name("new-level"))
+        XCTAssertNil(EffortMark("high", of: []))
+    }
+
+    func testEveryToolHasItsLogo() {
+        for a in AskAgent.allCases { XCTAssertTrue(FileManager.default.fileExists(atPath: a.logo?.path ?? ""), a.rawValue) }
     }
 }

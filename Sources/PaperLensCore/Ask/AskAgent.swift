@@ -22,6 +22,12 @@ public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    /// The maker's own mark (Logos/README.md says where each comes from).
+    public var logo: URL? {
+        let name = switch self { case .claude: "claude.svg"; case .codex: "openai.svg"; case .antigravity: "antigravity.png" }
+        return Bundle.module.url(forResource: "Logos", withExtension: nil)?.appendingPathComponent(name)
+    }
+
     /// Rules for this run only; the user's own Antigravity settings are not changed. Without them it may
     /// write files, and its `plan` mode answers a question with an implementation_plan.md.
     static let antigravitySettings = """
@@ -33,23 +39,32 @@ public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
         var stdin: String
     }
 
-    /// One question. `session` continues an earlier conversation of the same agent.
-    func invocation(system: String, prompt: String, session: String?, model: String?, effort: String?) -> Invocation {
-        let model = model.flatMap { $0.isEmpty ? nil : $0 }
+    /// One question. `session` continues an earlier conversation of the same agent, also with another model or effort.
+    /// Antigravity gets no effort: its model names carry the level. `instructions`: a file with the system text, for Codex.
+    func invocation(system: String, prompt: String, session: String?, model: String?, effort: String?, instructions: URL? = nil) -> Invocation {
+        let model = model.flatMap { $0.isEmpty ? nil : $0 }, effort = effort.flatMap { $0.isEmpty ? nil : $0 }
         switch self {
         case .claude:
             // No user settings, hooks, MCP servers or tools: the paper text comes from the web.
             var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                         "--tools", "", "--setting-sources", "project", "--strict-mcp-config", "--system-prompt", system]
             if let model { args += ["--model", model] }
+            if let effort { args += ["--effort", effort] }
             if let session { args += ["--resume", session] }
             return Invocation(arguments: args, stdin: prompt)
         case .codex:
             var args = ["exec"]
             if session != nil { args.append("resume") }
             args += ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-c", "sandbox_mode=\"read-only\""]
+            // Our text instead of the instructions for coding, and nothing about plugins, apps and skills.
+            if let path = instructions?.path, let quoted = try? JSONEncoder().encode(path) {
+                args += ["-c", "model_instructions_file=" + String(decoding: quoted, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")]
+            }
+            for off in ["features.plugins", "features.apps", "include_apps_instructions", "include_permissions_instructions", "skills.include_instructions"] {
+                args += ["-c", off + "=false"]
+            }
             if let model { args += ["-m", model] }
-            if let effort, !effort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
+            if let effort { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
             if let session { args.append(session) }
             args.append("-")
             return Invocation(arguments: args, stdin: session == nil ? system + "\n\n" + prompt : prompt)
@@ -75,6 +90,8 @@ struct AskStreamParser {
 
     let agent: AskAgent
     private(set) var sessionID: String?
+    /// The model that answers, in the tool's words. Only Claude says.
+    private(set) var model: String?
     private(set) var answer = ""
     private(set) var failure: String?
     private(set) var finished = false
@@ -106,6 +123,9 @@ struct AskStreamParser {
     private mutating func claude(_ o: [String: Any]) -> Event? {
         if let id = o["session_id"] as? String { sessionID = id }
         switch o["type"] as? String {
+        case "system":
+            if o["subtype"] as? String == "init", let m = o["model"] as? String, !m.isEmpty { model = m }
+            return nil
         case "stream_event":
             guard let e = o["event"] as? [String: Any], e["type"] as? String == "content_block_delta",
                   let d = e["delta"] as? [String: Any], d["type"] as? String == "text_delta" else { return nil }
@@ -184,6 +204,8 @@ public struct AskOptions: Sendable {
 public struct AskAnswer: Sendable {
     public var text: String
     public var sessionID: String?
+    /// The model the tool says it used (Claude only).
+    public var model: String?
 }
 
 public enum AskRunner {
@@ -220,7 +242,14 @@ public enum AskRunner {
                             onText: @escaping @Sendable (String) -> Void) async throws -> AskAnswer {
         guard let exe = CLILocator.find(agent.command, override: options.executable) else { throw AskError.notInstalled(agent) }
         try FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
-        let call = agent.invocation(system: AskPrompt.system, prompt: prompt, session: session, model: options.model, effort: options.effort)
+        var instructions: URL?
+        if agent == .codex {
+            let file = workDirectory.appendingPathComponent("instructions.md")
+            try AskPrompt.system.write(to: file, atomically: true, encoding: .utf8)
+            try AskPrompt.codexFolderRules.write(to: workDirectory.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+            instructions = file
+        }
+        let call = agent.invocation(system: AskPrompt.system, prompt: prompt, session: session, model: options.model, effort: options.effort, instructions: instructions)
         let stream = Stream(agent)
         let result: CLIResult
         do {
@@ -237,6 +266,6 @@ public enum AskRunner {
         }
         let text = state.answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AskError.noAnswer(agent) }
-        return AskAnswer(text: text, sessionID: state.sessionID)
+        return AskAnswer(text: text, sessionID: state.sessionID, model: state.model)
     }
 }

@@ -19,6 +19,7 @@
     rowList: [],           // paragraph rows in document order (for top paragraph lookup)
     open: new Set(),       // paragraph ids whose original is expanded (translation mode)
     mathCache: new Map(),
+    active: null,
     hlGroup: null,
     hlEls: [],
     crumb: [],
@@ -260,28 +261,117 @@
     return span.dataset.src ? span.dataset.src.split(' ') : [];
   }
 
-  // Colours the sentences of one row that a memo (yellow) or a question (blue) is attached to.
+  const Marks = window.__plMarks;
+
+  // What a cell shows: 'src' also for a paragraph that has no translation yet.
+  function sideOf(entry, cell) { return cell === entry.ko && entry.row.classList.contains('pl-st-done') ? 'ko' : 'src'; }
+
+  function flat(cell) {
+    return Marks.flatten(cell.querySelector('.pl-text'), function (n) { return n.classList.contains('pl-math'); });
+  }
+
+  const bandWatch = new ResizeObserver(function (list) { list.forEach(function (e) { drawBands(e.target); }); });
+
+  function drawBands(cell) {
+    const text = cell.querySelector('.pl-text');
+    if (text && text.querySelector('[data-pl-mk]')) Marks.bands(text, state.active);
+  }
+
+  function drawAllBands() { state.root.querySelectorAll('.pl-bands').forEach(function (n) { Marks.bands(n.parentElement, state.active); }); }
+
+  // Colours the words a memo or a question was made on. The same place in the other language is not coloured;
+  // it gets a dotted line where the words themselves are not on screen (pl-far) or are gone (pl-lost).
   function paintMarks(entry) {
-    const spans = entry.row.querySelectorAll('.pl-s');
-    spans.forEach(function (n) { n.classList.remove('pl-mark-memo', 'pl-mark-ask'); delete n.dataset.marks; });
+    const row = entry.row, pid = entry.para.id;
+    Marks.clear(row);
+    row.querySelectorAll('.pl-far').forEach(function (n) { n.classList.remove('pl-far', 'pl-lost'); delete n.dataset.far; });
+    // Everything is looked up first and painted then: painting cuts the text into pieces.
+    const flats = new Map(), items = new Map();
+    const flatOf = function (cell) {
+      if (!flats.has(cell)) flats.set(cell, flat(cell));
+      return flats.get(cell);
+    };
+    const put = function (cell, at, m) {
+      if (!at) return;
+      if (!items.has(cell)) items.set(cell, []);
+      items.get(cell).push({ at: at, kind: m.kind, token: m.kind + ':' + m.id });
+    };
     (state.marks || []).forEach(function (m) {
-      if (m.paragraphID !== entry.para.id) return;
-      const want = m.sentenceIDs || [];
-      spans.forEach(function (n) {
-        const ids = spanSids(n);
-        const hit = want.length === 0 || ids.some(function (id) { return want.indexOf(id) >= 0; });
-        if (!hit) return;
-        n.classList.add('pl-mark-' + m.kind);
-        if (m.kind === 'memo') n.classList.remove('pl-mark-ask');
-        n.dataset.marks = (n.dataset.marks ? n.dataset.marks + ' ' : '') + m.kind + ':' + m.id;
+      const token = m.kind + ':' + m.id;
+      const pieces = m.pieces || [], here = pieces.filter(function (p) { return p.paragraphID === pid; });
+      if (!here.length && (pieces.length || m.paragraphID !== pid)) return;
+      const cells = [entry.ko, entry.src];
+      const point = function (cell, cls) {
+        sentencesIn(cell, m.paragraphID === pid ? m.sentenceIDs || [] : []).forEach(function (n) {
+          n.classList.add('pl-far');
+          if (cls) n.classList.add(cls);
+          n.dataset.far = (n.dataset.far ? n.dataset.far + ' ' : '') + token;
+        });
+      };
+      if (!here.length) {
+        // Made without a selection: the whole sentences.
+        cells.forEach(function (cell) {
+          sentencesIn(cell, m.sentenceIDs || []).forEach(function (n) { put(cell, Marks.within(flatOf(cell), n), m); });
+        });
+        return;
+      }
+      here.forEach(function (piece) {
+        let found = null;
+        cells.forEach(function (cell) {
+          const side = sideOf(entry, cell);
+          if (piece.side ? piece.side !== side : found && found !== side) return;
+          const at = Marks.find(flatOf(cell), piece);
+          if (!at) return;
+          put(cell, at, m);
+          found = side;
+        });
+        cells.forEach(function (cell) { if (!found) point(cell, 'pl-lost'); else if (sideOf(entry, cell) !== found) point(cell); });
       });
+    });
+    [entry.ko, entry.src].forEach(function (cell) {
+      if (!items.has(cell)) { bandWatch.unobserve(cell); return; }
+      Marks.paint(flats.get(cell), items.get(cell));
+      drawBands(cell);
+      bandWatch.observe(cell);
+    });
+    if (state.active) showActive(row);
+  }
+
+  // Spans of those source sentences in a cell; all of them for an empty list.
+  function sentencesIn(cell, sids) {
+    const fallback = cell.querySelector('.pl-fallback');
+    const own = fallback ? (state.rows.get(cell.parentElement.dataset.pid).para.sentences || []) : null;
+    return Array.prototype.filter.call(cell.querySelectorAll('.pl-s'), function (n, i) {
+      const ids = own ? (own[i] ? [own[i].id] : []) : spanSids(n);
+      return !sids.length || ids.some(function (id) { return sids.indexOf(id) >= 0; });
     });
   }
 
   function paintAllMarks() { state.rows.forEach(paintMarks); }
 
+  function onScreen(n) { return n.getClientRects().length > 0; }
+
+  // Marks at a click: the coloured words, or the dotted sentence that stands for them.
+  function marksAt(t) {
+    const tokens = Marks.tokensAt(t);
+    if (tokens.length) return tokens;
+    const far = t.closest('.pl-far');
+    const plain = far && !far.classList.contains('pl-lost') && (state.mode === 'compare' || far.closest('.pl-row').classList.contains('pl-open'));
+    return far && !plain ? far.dataset.far.split(' ') : [];
+  }
+
+  // The memo that is open: its words are coloured stronger until the next click in the text.
+  function showActive(root) {
+    const mine = function (list) { return list && list.split(' ').indexOf(state.active) >= 0; };
+    root.querySelectorAll('[data-pl-mk]').forEach(function (n) { n.classList.toggle('pl-mk-on', !!mine(n.dataset.marks)); });
+    root.querySelectorAll('.pl-bands path').forEach(function (n) { n.classList.toggle('pl-on', !!mine(n.dataset.of)); });
+    root.querySelectorAll('.pl-far').forEach(function (n) { n.classList.toggle('pl-far-on', !!mine(n.dataset.far)); });
+  }
+
   function clearActive() {
-    document.querySelectorAll('.pl-mark-active').forEach(function (n) { n.classList.remove('pl-mark-active'); });
+    state.last = state.active;
+    state.active = null;
+    document.querySelectorAll('.pl-mk-on, .pl-far-on, .pl-found, .pl-on').forEach(function (n) { n.classList.remove('pl-mk-on', 'pl-far-on', 'pl-found', 'pl-on'); });
   }
 
   /* ---------- the bookmark: a line "여기까지 읽음" between two paragraphs ---------- */
@@ -355,7 +445,7 @@
     }
     // What lies before the line is fainter; the title stays.
     state.root.querySelectorAll('.pl-row').forEach(function (row) {
-      const read = !!lineEl && !row.closest('.pl-header, .pl-colhead') && !!(lineEl.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING);
+      const read = !!lineEl && !row.closest('.pl-header') && !!(lineEl.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING);
       row.classList.toggle('pl-read', read);
     });
     fitLine();
@@ -382,9 +472,10 @@
     ghostTimer = setTimeout(function () {
       if (!ghostEl) { ghostEl = lineBox('pl-ghost'); document.body.appendChild(ghostEl); }
       const g = gapAfter(i), box = state.root.getBoundingClientRect();
+      const cell = state.rowList[i].querySelector('.pl-ko'), side = state.mode === 'compare' ? parseFloat(getComputedStyle(cell).paddingLeft) || 24 : 24;
       ghostEl.style.display = 'flex';
-      ghostEl.style.left = (box.left + window.scrollX + 24) + 'px';
-      ghostEl.style.width = (box.width - 48) + 'px';
+      ghostEl.style.left = (box.left + window.scrollX + side) + 'px';
+      ghostEl.style.width = (box.width - 2 * side) + 'px';
       ghostEl.style.top = ((g.top + Math.min(g.bottom, g.top + 40)) / 2 + window.scrollY - 11) + 'px';
       state.root.classList.add('pl-at-gap');
     }, 90);
@@ -405,16 +496,11 @@
 
   function hideMenu() { if (menuEl) menuEl.style.display = 'none'; menuPick = null; }
 
-  // The selected text as a reader sees it: KaTeX renders every formula twice (MathML + HTML).
-  function selectionText(range) {
-    const box = document.createElement('div');
-    box.appendChild(range.cloneContents());
-    box.querySelectorAll('.katex').forEach(function (k) {
-      const a = k.querySelector('annotation');
-      k.replaceWith(document.createTextNode(a ? a.textContent : k.textContent));
-    });
-    box.querySelectorAll('.katex-html, .katex-mathml, .pl-status, .pl-prefix').forEach(function (n) { n.remove(); });
-    return box.textContent.replace(/\s+/g, ' ').trim();
+  // A drag stays in the language it began in: the other column is not selected along with it.
+  function holdSide(e) {
+    const cell = e.target.closest ? e.target.closest('.pl-cell') : null;
+    state.root.classList.toggle('pl-pick-ko', !!cell && cell.classList.contains('pl-ko'));
+    state.root.classList.toggle('pl-pick-src', !!cell && cell.classList.contains('pl-src'));
   }
 
   function onSelectionEnd() {
@@ -422,25 +508,28 @@
     if (!sel || sel.isCollapsed || !sel.rangeCount) { hideMenu(); return; }
     const range = sel.getRangeAt(0);
     const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-    const row = startEl && startEl.closest ? startEl.closest('.pl-row[data-pid]') : null;
-    const text = selectionText(range);
-    if (!row || !text) { hideMenu(); return; }
-    const sids = [];
-    row.querySelectorAll('.pl-s').forEach(function (n) {
-      if (!range.intersectsNode(n)) return;
-      spanSids(n).forEach(function (id) { if (sids.indexOf(id) < 0) sids.push(id); });
-    });
-    if (!sids.length) {
-      // A paragraph that is not translated yet: its fallback spans stand for the source sentences in order.
-      const entry = state.rows.get(row.dataset.pid);
-      const cell = startEl.closest('.pl-cell');
-      if (entry && cell) {
-        Array.prototype.forEach.call(cell.querySelectorAll('.pl-s'), function (n, i) {
-          const s = (entry.para.sentences || [])[i];
-          if (s && range.intersectsNode(n) && sids.indexOf(s.id) < 0) sids.push(s.id);
-        });
-      }
+    const startCell = startEl && startEl.closest ? startEl.closest('.pl-row[data-pid] > .pl-cell') : null;
+    if (!startCell) { hideMenu(); return; }
+    // The words of every paragraph the selection touches, in one language.
+    const name = startCell.classList.contains('pl-src') ? 'src' : 'ko';
+    const pieces = [], sids = [];
+    let first = null;
+    for (let i = state.rowList.indexOf(startCell.parentElement); i >= 0 && i < state.rowList.length && range.intersectsNode(state.rowList[i]); i++) {
+      const entry = state.rows.get(state.rowList[i].dataset.pid), cell = entry[name];
+      if (!onScreen(cell)) continue;
+      const piece = Marks.pick(flat(cell), range);
+      if (!piece) continue;
+      pieces.push({ paragraphID: entry.para.id, side: sideOf(entry, cell), text: piece.text.slice(0, 2000), before: piece.before });
+      if (first) continue;
+      first = entry;
+      const own = cell.querySelector('.pl-fallback') ? entry.para.sentences || [] : null;
+      cell.querySelectorAll('.pl-s').forEach(function (n, k) {
+        if (!range.intersectsNode(n) || !Marks.pick(Marks.flatten(n, function (x) { return x.classList.contains('pl-math'); }), range)) return;
+        (own ? (own[k] ? [own[k].id] : []) : spanSids(n)).forEach(function (id) { if (sids.indexOf(id) < 0) sids.push(id); });
+      });
     }
+    if (!first) { hideMenu(); return; }
+    const text = pieces.map(function (p) { return p.text; }).join(' ');
     if (!menuEl) {
       menuEl = el('div', 'pl-menu');
       [['memo', '메모'], ['ask', '질문']].forEach(function (item) {
@@ -449,7 +538,7 @@
         b.addEventListener('mousedown', function (e) { e.preventDefault(); });
         b.addEventListener('click', function (e) {
           e.stopPropagation();
-          if (menuPick) post('annotate', { action: item[0], id: menuPick.pid, sids: menuPick.sids, quote: menuPick.quote });
+          if (menuPick) post('annotate', { action: item[0], id: menuPick.pid, sids: menuPick.sids, quote: menuPick.quote, pieces: menuPick.pieces });
           hideMenu();
           const s = window.getSelection();
           if (s) s.removeAllRanges();
@@ -458,7 +547,7 @@
       });
       document.body.appendChild(menuEl);
     }
-    menuPick = { pid: row.dataset.pid, sids: sids, quote: text.slice(0, 2000) };
+    menuPick = { pid: first.para.id, sids: sids, quote: text.slice(0, 2000), pieces: pieces };
     const rects = range.getClientRects();
     const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
     menuEl.style.display = 'flex';
@@ -482,8 +571,49 @@
 
   /* ---------- non-translatable blocks ---------- */
 
+  // A block that both languages share. Side by side it stands in both panes; the copy is made when it is first needed.
+  function paired(block) {
+    const pair = el('div', 'pl-pair'), one = el('div', 'pl-one');
+    one.appendChild(block);
+    pair.appendChild(one);
+    return pair;
+  }
+
+  function fillPairs() {
+    state.root.querySelectorAll('.pl-pair').forEach(function (pair) {
+      if (pair.children.length > 1) return;
+      const two = el('div', 'pl-two', { 'aria-hidden': 'true' });
+      Array.from(pair.firstChild.children).forEach(function (n) {
+        const copy = n.cloneNode(true);
+        copy.removeAttribute('id');
+        two.appendChild(copy);
+      });
+      two.querySelectorAll('img').forEach(watchImage);
+      pair.appendChild(two);
+    });
+    fitPairs();
+  }
+
+  // What is wider than a pane: a formula is drawn smaller, down to 70 %, and then stands across both panes
+  // like a table that does not fit.
+  function fitPairs() {
+    const root = state.root;
+    root.querySelectorAll('.pl-pair.pl-wide').forEach(function (p) { p.classList.remove('pl-wide'); });
+    root.querySelectorAll('.pl-eq-math[style]').forEach(function (m) { m.removeAttribute('style'); });
+    if (state.mode !== 'compare' || !window.matchMedia('(min-width: 760px)').matches) return;
+    const tooWide = Array.from(root.querySelectorAll('.pl-one .pl-table-scroll, .pl-one .pl-eq-math, .pl-one .pl-code'))
+      .map(function (box) { return { box: box, part: box.clientWidth / box.scrollWidth }; })
+      .filter(function (x) { return x.box.scrollWidth > x.box.clientWidth + 1; });
+    tooWide.forEach(function (x) {
+      const pair = x.box.closest('.pl-pair');
+      if (!x.box.classList.contains('pl-eq-math')) { if (!x.box.classList.contains('pl-code')) pair.classList.add('pl-wide'); return; }
+      if (x.part < 0.7) { pair.classList.add('pl-wide'); return; }
+      pair.querySelectorAll('.pl-eq-math').forEach(function (m) { m.style.fontSize = (x.part * 0.985).toFixed(3) + 'em'; });
+    });
+  }
+
   function equationBlock(b) {
-    const wrap = el('div', 'pl-row pl-span pl-eq', { id: b.id || null });
+    const wrap = el('div', 'pl-row pl-span pl-eq' + (b.number ? '' : ' pl-eq-plain'), { id: b.id || null });
     const gutter = el('span', 'pl-eq-gutter', { 'aria-hidden': 'true' });
     const math = el('div', 'pl-eq-math');
     const html = katexHTML(b.latex || '', true);
@@ -510,13 +640,19 @@
   /// The picture of a button, or a word about it when its file is not there.
   function showImage(btn, label, again) {
     const img = el('img', null, { src: resolvePath(btn.dataset.path) + (again ? '?again=' + again : ''), alt: label, decoding: 'async', draggable: 'false' });
-    img.addEventListener('error', function () {
-      btn.classList.add('pl-img-missing');
-      btn.dataset.label = label;
-      missingText(btn);
-    }, { once: true });
+    watchImage(img);
     btn.classList.remove('pl-img-missing');
     btn.replaceChildren(img);
+  }
+
+  function watchImage(img) {
+    img.addEventListener('error', function () {
+      const btn = img.closest('.pl-img-btn');
+      if (!btn) return;
+      btn.classList.add('pl-img-missing');
+      btn.dataset.label = img.alt;
+      missingText(btn);
+    }, { once: true });
   }
 
   function missingText(btn) {
@@ -544,7 +680,7 @@
       showImage(btn, b.label || '');
       imgs.appendChild(btn);
     });
-    fig.appendChild(imgs);
+    fig.appendChild(paired(imgs));
     fig.appendChild(captionRow(b));
     return fig;
   }
@@ -590,7 +726,7 @@
     const scroll = el('div', 'pl-table-scroll', { tabindex: '0', role: 'region', 'aria-label': b.label || 'Table', lang: 'en' });
     sanitizeInto(scroll, b.html);
     row.appendChild(scroll);
-    wrap.appendChild(row);
+    wrap.appendChild(paired(row));
     return wrap;
   }
 
@@ -606,11 +742,11 @@
   function renderBlock(b) {
     switch (b && b.type) {
       case 'paragraph': return paraRow(b, 'p', null);
-      case 'equation': return equationBlock(b);
+      case 'equation': return paired(equationBlock(b));
       case 'figure': return figureBlock(b);
       case 'table': return tableBlock(b);
       case 'list': return listBlock(b);
-      case 'code': return codeBlock(b);
+      case 'code': return paired(codeBlock(b));
       default: return null;
     }
   }
@@ -636,8 +772,6 @@
     state.hlGroup = null;
     state.hlEls = [];
     root.textContent = '';
-
-    root.appendChild(labelRow('pl-colhead', '원문', '번역'));
 
     const header = el('header', 'pl-header');
     // Where the paper is filed (app only): "folder / kind".
@@ -711,7 +845,9 @@
 
   function onOver(e) {
     const t = e.target && e.target.closest ? e.target.closest('[data-group]') : null;
-    setHighlight(t ? t.dataset.group : null);
+    // Colour shows which sentences belong together: only where both languages are on screen.
+    const both = t && (state.mode === 'compare' || t.closest('.pl-row.pl-open'));
+    setHighlight(both ? t.dataset.group : null);
   }
 
   /* ---------- clicks ---------- */
@@ -745,8 +881,14 @@
     // Ignore clicks that end a drag-selection (copying text); a double-click's word selection is fine.
     if (dragState.moved) return;
     const id = row.dataset.pid;
-    const marked = t.closest('.pl-s[data-marks]');
-    if (marked) { post('markClick', { marks: marked.dataset.marks.split(' ') }); return; }
+    const marked = marksAt(t);
+    if (marked.length) {
+      keepPlace(t);
+      state.active = Marks.next(marked, state.last);
+      showActive(state.root);
+      post('markClick', { marks: [state.active] });
+      return;
+    }
     const groupEl = t.closest('[data-group]');
     post('paragraphClick', { id: id, group: groupEl ? groupEl.dataset.group : null, sid: groupEl && groupEl.dataset.sid ? groupEl.dataset.sid : null });
     if (state.mode === 'translation') api.toggleOriginal(id);
@@ -756,15 +898,8 @@
 
   const TOP_OFFSET = 12;
 
-  // Height of the sticky column header (wide compare mode only).
-  function stickyOffset() {
-    const ch = state.root && state.root.querySelector('.pl-colhead');
-    if (!ch || getComputedStyle(ch).position !== 'sticky') return 0;
-    return ch.getBoundingClientRect().height;
-  }
-
   function topRow() {
-    const edge = TOP_OFFSET + stickyOffset();
+    const edge = TOP_OFFSET;
     const list = state.rowList;
     let lo = 0, hi = list.length - 1, ans = -1;
     while (lo <= hi) {
@@ -783,12 +918,40 @@
       state.topId = id;
       post('topParagraph', { id: id });
     }
+    if (!settling) keepPlace();
   }
 
   function onScroll() {
     hideGhost();
     if (state.scrollTimer) return;
     state.scrollTimer = setTimeout(checkTop, 150);
+  }
+
+  // The place being read: when the window gets narrower or wider (a panel opens) the lines break anew, and what
+  // was in front of the eyes has to stay there. The sentence at a third of the window, or the words clicked last.
+  let place = null, settling = 0;
+
+  function keepPlace(node) {
+    if (!node) {
+      const want = window.innerHeight * 0.3;
+      let row = topRow();
+      while (row && row.nextElementSibling && row.getBoundingClientRect().bottom < want) row = row.nextElementSibling;
+      if (!row) { place = null; return; }
+      node = Array.from(row.querySelectorAll('.pl-ko .pl-s')).find(function (s) { return onScreen(s) && s.getBoundingClientRect().bottom > want; }) || row;
+    }
+    place = { node: node, top: node.getBoundingClientRect().top, width: window.innerWidth };
+  }
+
+  function onResize() {
+    fitLine();
+    fitPairs();
+    if (place && place.node.isConnected && place.width !== window.innerWidth && window.scrollY > 0 && !aiming) {
+      window.scrollBy({ top: place.node.getBoundingClientRect().top - place.top, behavior: 'instant' });
+    }
+    // The steps of one change all go by the place from before it.
+    clearTimeout(settling);
+    settling = setTimeout(function () { settling = 0; keepPlace(); }, 400);
+    onScroll();
   }
 
   // Run fn() while keeping the top-most visible paragraph at the same viewport offset.
@@ -804,10 +967,11 @@
 
   // Brings a node to the upper third of the window and keeps it there while the pictures of a paper that was
   // just opened come in above it. Ends as soon as the reader does anything.
-  let stopAim = function () {};
+  let stopAim = function () {}, aiming = false;
 
   function aimAt(node) {
     stopAim();
+    aiming = true;
     const place = function (behavior) {
       const y = node.getBoundingClientRect().top + window.scrollY - Math.max(80, window.innerHeight * 0.3);
       window.scrollTo({ top: Math.max(0, y), behavior: behavior });
@@ -824,6 +988,7 @@
     const ends = ['wheel', 'mousedown', 'keydown', 'touchstart'];
     const timer = setTimeout(function () { stopAim(); }, 6000);
     stopAim = function () {
+      aiming = false;
       watch.disconnect();
       clearTimeout(timer);
       ends.forEach(function (e) { window.removeEventListener(e, stopAim, true); });
@@ -838,6 +1003,8 @@
     const html = document.documentElement;
     MODES.forEach(function (m) { html.classList.toggle('pl-mode-' + m, m === mode); });
     state.mode = mode;
+    clearHighlight();
+    if (mode === 'compare') fillPairs();
   }
 
   function applyTheme(theme) {
@@ -845,6 +1012,10 @@
     if (theme === 'light' || theme === 'dark') html.setAttribute('data-theme', theme);
     else html.removeAttribute('data-theme');
     state.theme = theme;
+  }
+
+  function applyFont(font) {
+    document.documentElement.toggleAttribute('data-sans', font === 'sans');
   }
 
   function applyFontSize(px) {
@@ -859,6 +1030,8 @@
       root = el('main', 'pl-doc', { id: 'pl-doc' });
       document.body.appendChild(root);
     }
+    // The edge between the two panes; while the panes open and close also the ground of the left one.
+    if (!document.querySelector('.pl-sheet')) document.body.appendChild(el('div', 'pl-sheet', { 'aria-hidden': 'true' }));
     state.root = root;
     if (!state.listenersBound) {
       root.addEventListener('mouseover', onOver);
@@ -873,9 +1046,16 @@
         if (menuEl && menuEl.contains(e.target)) return;
         setTimeout(onSelectionEnd, 0);
       });
-      document.addEventListener('mousedown', function (e) { clearActive(); if (!(menuEl && menuEl.contains(e.target))) hideMenu(); });
+      document.addEventListener('mousedown', function (e) {
+        clearActive();
+        if (menuEl && menuEl.contains(e.target)) return;
+        hideMenu();
+        holdSide(e);
+      });
       window.addEventListener('scroll', onScroll, { passive: true });
-      window.addEventListener('resize', function () { fitLine(); onScroll(); }, { passive: true });
+      window.addEventListener('resize', onResize, { passive: true });
+      state.pencil = Marks.pencil();
+      if (document.fonts) document.fonts.addEventListener('loadingdone', drawAllBands);
       state.listenersBound = true;
     }
     return root;
@@ -904,15 +1084,18 @@
       state.mathCache.clear();
       state.open = new Set();
       if (doc.paper.title && doc.paper.title.id) state.open.add(doc.paper.title.id);
+      state.root.textContent = '';
       applyMode(MODES.indexOf(o.mode) >= 0 ? o.mode : state.mode);
       if (o.fontSize != null) applyFontSize(o.fontSize); else applyFontSize(state.fontSize);
       applyTheme(THEMES.indexOf(o.theme) >= 0 ? o.theme : state.theme);
+      if (o.font != null) applyFont(o.font);
       const title = doc.paper.title && doc.paper.title.sentences ? doc.paper.title.sentences.map(function (s) { return s.text; }).join(' ') : '';
       document.title = title ? title.replace(PH_RE, '') : 'PaperLens';
       state.topId = null;
       state.bookmark = null;
       lineEl = null;
       build();
+      if (state.mode === 'compare') fillPairs();
       if (another) window.scrollTo(0, 0);
       checkTop();
       if (!state.readySent) {
@@ -954,17 +1137,12 @@
       if (before === null) return;
       const after = ko.getBoundingClientRect().left;
       html.style.setProperty('--pl-ko-dx', (before - after) + 'px');
-      if (mode === 'compare') {
-        const src = ref.querySelector(':scope > .pl-src');
-        // The original starts exactly under the translation column's old position.
-        html.style.setProperty('--pl-src-dx', (before - (src ? src.getBoundingClientRect().left : after)) + 'px');
-      }
       void html.offsetWidth; // restart the animation when modes are toggled quickly
       html.classList.add('pl-shift');
       state.shiftTimer = setTimeout(function () { html.classList.remove('pl-shift'); }, 650);
     },
 
-    /* marks: [{ id, kind: "memo"|"ask", paragraphID, sentenceIDs }] */
+    /* marks: [{ id, kind: "memo"|"ask", paragraphID, sentenceIDs, pieces: [{ paragraphID, side, text, before }] }] */
     setMarks: function (marks) {
       state.marks = typeof marks === 'string' ? JSON.parse(marks) : (marks || []);
       paintAllMarks();
@@ -976,13 +1154,13 @@
       preserveAnchor(paintBookmark);
       if (!lineEl) return;
       const y = lineEl.getBoundingClientRect().top;
-      if (go || (showWhenSet && (y < stickyOffset() || y > window.innerHeight - 24))) aimAt(lineEl);
+      if (go || (showWhenSet && (y < 0 || y > window.innerHeight - 24))) aimAt(lineEl);
       showWhenSet = false;
     },
 
     // The line goes where the middle of the window is, or away when it is there already.
     bookmarkHere: function () {
-      const want = window.innerHeight * 0.45, edge = stickyOffset() + 8;
+      const want = window.innerHeight * 0.45, edge = 8;
       let best = -1, off = Infinity, above = 1;
       for (let i = Math.max(1, state.rowList.indexOf(topRow()) - 1); i < state.rowList.length; i++) {
         if (state.rowList[i].getBoundingClientRect().top <= want) above = i;
@@ -999,18 +1177,27 @@
 
     showBookmark: function () { if (lineEl) aimAt(lineEl); },
 
-    scrollToSentence: function (pid, sids) {
+    /* token ("memo:<id>"): the words of that memo or question; without it the sentences themselves. */
+    scrollToSentence: function (pid, sids, token) {
       const entry = state.rows.get(pid);
       if (!entry) return;
-      const want = sids || [];
-      const cell = state.mode === 'compare' || entry.row.classList.contains('pl-open') ? entry.row : entry.ko;
-      const hits = Array.prototype.filter.call(cell.querySelectorAll('.pl-s'), function (n) {
-        return want.length === 0 || spanSids(n).some(function (id) { return want.indexOf(id) >= 0; });
-      });
-      const target = hits[0] || entry.row;
-      aimAt(target);
       clearActive();
-      hits.forEach(function (n) { n.classList.add('pl-mark-active'); });
+      if (token) {
+        const mine = function (list) { return list && list.split(' ').indexOf(token) >= 0; };
+        const all = Array.from(state.root.querySelectorAll('[data-marks], .pl-far')).filter(function (n) { return onScreen(n) && (mine(n.dataset.marks) || mine(n.dataset.far)); });
+        const target = all.find(function (n) { return mine(n.dataset.marks); }) || all[0];
+        if (target) {
+          state.active = token;
+          showActive(state.root);
+          aimAt(target);
+          return;
+        }
+      }
+      const cells = state.mode === 'compare' || entry.row.classList.contains('pl-open') ? [entry.ko, entry.src] : [entry.ko];
+      const hits = [];
+      cells.forEach(function (cell) { sentencesIn(cell, sids || []).forEach(function (n) { hits.push(n); }); });
+      aimAt(hits[0] || entry.row);
+      hits.forEach(function (n) { n.classList.add('pl-found'); });
     },
 
     setCrumb: function (parts) {
@@ -1019,8 +1206,11 @@
     },
 
     setFontSize: function (px) {
-      preserveAnchor(function () { applyFontSize(px); });
+      preserveAnchor(function () { applyFontSize(px); fitPairs(); drawAllBands(); state.pencil.again(); });
     },
+
+    /* 'serif' or 'sans' */
+    setFont: function (font) { preserveAnchor(function () { applyFont(font); fitPairs(); drawAllBands(); state.pencil.again(); }); },
 
     setTheme: function (theme) {
       if (THEMES.indexOf(theme) >= 0) applyTheme(theme);
@@ -1032,7 +1222,7 @@
       const target = entry ? entry.row : document.getElementById(id);
       if (!target) return false;
       stopAim();
-      const top = target.getBoundingClientRect().top + window.scrollY - stickyOffset() - (o.flash === false ? TOP_OFFSET : 24);
+      const top = target.getBoundingClientRect().top + window.scrollY - (o.flash === false ? TOP_OFFSET : 24);
       window.scrollTo({ top: Math.max(0, top), behavior: o.behavior || 'auto' });
       if (o.flash !== false) {
         target.classList.remove('pl-flash');
@@ -1047,7 +1237,7 @@
       const entry = state.rows.get(paragraphId);
       if (!entry) return false;
       const on = typeof force === 'boolean' ? force : !state.open.has(paragraphId);
-      if (on) state.open.add(paragraphId); else state.open.delete(paragraphId);
+      if (on) state.open.add(paragraphId); else { state.open.delete(paragraphId); if (state.mode !== 'compare') clearHighlight(); }
       entry.row.classList.toggle('pl-open', on);
       return on;
     },
@@ -1115,6 +1305,9 @@
       mine.forEach(function (id) { translations()[id] = map[id]; });
       return mine.length > 0;
     },
+
+    /* The next selection is a word that was searched for. */
+    searching: function () { if (state.pencil) state.pencil.found(); },
 
     getState: function () {
       const r = topRow();

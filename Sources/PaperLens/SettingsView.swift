@@ -70,6 +70,9 @@ struct SettingsView: View {
                 Stepper("글자 크기: \(store.settings.fontSize)px", value: Binding(
                     get: { store.settings.fontSize },
                     set: { store.settings.fontSize = $0; store.reader.setFontSize($0) }), in: 12...28)
+                Picker("본문 글꼴", selection: Binding(get: { store.settings.readerFont }, set: { store.setReaderFont($0) })) {
+                    Text("명조").tag("serif"); Text("고딕").tag("sans")
+                }
                 Picker("테마", selection: Binding(
                     get: { store.settings.theme },
                     set: { store.settings.theme = $0; store.applyTheme() })) {
@@ -82,9 +85,11 @@ struct SettingsView: View {
                     ForEach(AskAgent.allCases, id: \.rawValue) { Text($0.displayName).tag($0.rawValue) }
                 }
                 ModelPicker(title: "Claude 모델", account: .claude, model: $store.settings.askClaudeModel)
+                askEffortRow("Claude effort", .claude, $store.settings.askClaudeEffort)
                 ModelPicker(title: "Codex 모델", account: .gpt, model: $store.settings.askCodexModel)
+                askEffortRow("Codex effort", .codex, $store.settings.askCodexEffort)
                 ModelPicker(title: "Antigravity 모델", account: .gemini, model: $store.settings.askAntigravityModel)
-                Text("번역 엔진과 따로 고릅니다. 패널의 질문 칸에서도 에이전트를 바꿀 수 있습니다.")
+                Text("번역 엔진과 따로 고릅니다. 패널의 질문 칸에서도 모델과 effort를 바꿀 수 있습니다. Antigravity는 모델 이름에 effort가 들어 있습니다.")
                     .font(.callout).foregroundStyle(.secondary)
             }
 
@@ -100,6 +105,12 @@ struct SettingsView: View {
         .frame(width: 600)
         .padding(.vertical, 8)
         .onAppear { store.refreshModels(force: true); store.accounts.refresh() }
+    }
+
+    private func askEffortRow(_ title: String, _ agent: AskAgent, _ effort: Binding<String>) -> some View {
+        Picker(title, selection: effort) {
+            EffortChoices(list: store.modelLists[agent.account], model: store.askModel(of: agent), chosen: effort.wrappedValue)
+        }
     }
 
     @ViewBuilder

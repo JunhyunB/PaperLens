@@ -519,7 +519,7 @@ struct CLI {
                                       ChatMessage(role: .assistant, text: answer.text, agent: agent.rawValue)]
             conversation.sessionAgent = agent.rawValue
             conversation.sessionID = answer.sessionID
-            print("질문: \(question)\n답 (\(agent.displayName), 첫 글자 \(String(format: "%.1f", (first.at ?? Date()).timeIntervalSince(started)))초, 전체 \(String(format: "%.1f", Date().timeIntervalSince(started)))초, 갱신 \(first.updates)번): \(answer.text)\n")
+            print("질문: \(question)\n답 (\(answer.model ?? agent.displayName), 첫 글자 \(String(format: "%.1f", (first.at ?? Date()).timeIntervalSince(started)))초, 전체 \(String(format: "%.1f", Date().timeIntervalSince(started)))초, 갱신 \(first.updates)번): \(answer.text)\n")
         }
     }
 

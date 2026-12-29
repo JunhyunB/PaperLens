@@ -269,13 +269,19 @@ struct ViewMenu: View {
                 Text("다크").tag("dark")
             }
             .pickerStyle(.inline)
+            Picker("본문 글꼴", selection: Binding(get: { store.settings.readerFont }, set: { store.setReaderFont($0) })) {
+                Text("명조").tag("serif")
+                Text("고딕").tag("sans")
+            }
+            .pickerStyle(.inline)
+            .disabled(fixed)
         } label: {
             Label("글자와 화면", systemImage: "textformat.size")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(IconStyle())
-        .help("글자 크기 (⌘+, ⌘-)와 화면 색")
+        .help("글자 크기 (⌘+, ⌘-), 화면 색, 본문 글꼴")
     }
 }
 

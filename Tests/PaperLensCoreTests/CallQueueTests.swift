@@ -139,7 +139,11 @@ final class CallQueueTests: XCTestCase {
             try await group.waitForAll()
         }
         let calls = await script.calls, most = await script.most
-        XCTAssertEqual(calls, ["b", "b", "now", "a", "a", "a", "b", "b", "b"])
+        // Two places come free at the same moment, so the two calls that take them may note themselves in either order.
+        XCTAssertEqual(calls.count, 9)
+        XCTAssertEqual(calls.prefix(2), ["b", "b"])
+        XCTAssertEqual(calls.dropFirst(2).prefix(2).sorted(), ["a", "now"])
+        XCTAssertEqual(calls.dropFirst(4), ["a", "a", "b", "b", "b"])
         XCTAssertEqual(most, 2)
     }
 

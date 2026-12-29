@@ -19,7 +19,7 @@ struct NotesPanel: View {
             } else if panel.tab == .memo {
                 MemoList(panel: panel)
             } else {
-                AskView(panel: panel)
+                AskView(accounts: store.accounts, panel: panel)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -33,16 +33,15 @@ struct NotesPanel: View {
     }
 }
 
-/// The selected sentence a memo or a question belongs to; a click shows it in the text.
+/// The selected words a memo belongs to; a click shows them in the text.
 struct QuoteView: View {
-    @EnvironmentObject var store: AppStore
     let anchor: NoteAnchor
     let color: Color
-    var open: (() -> Void)? = nil
+    let open: () -> Void
     @State private var over = false
 
     var body: some View {
-        Button { open?() ?? store.jump(to: anchor) } label: {
+        Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 3)
                 VStack(alignment: .leading, spacing: 3) {
@@ -61,7 +60,7 @@ struct QuoteView: View {
         }
         .buttonStyle(.plain)
         .onHover { over = $0 }
-        .help("본문에서 이 문장 보기")
+        .help("본문에서 이 부분 보기")
     }
 }
 
@@ -114,23 +113,17 @@ struct MemoCard: View {
     @State private var text = ""
     @State private var over = false
     @FocusState private var editing: Bool
+    /// A kept answer: all of it is shown; its text is being edited.
+    @State private var open = false
+    @State private var raw = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if let anchor = memo.anchor { QuoteView(anchor: anchor, color: memo.agent == nil ? PL.memo : PL.accent) { store.openMemo(memo) } }
+            if let anchor = memo.anchor { QuoteView(anchor: anchor, color: PL.memo) { store.openMemo(memo) } }
             if let question = memo.question {
                 Text(question).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(PL.text).fixedSize(horizontal: false, vertical: true)
             }
-            TextField("", text: $text, prompt: Text("메모").foregroundStyle(PL.subtle), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
-                .lineSpacing(4)
-                .foregroundStyle(PL.text)
-                .lineLimit(1...40)
-                .focused($editing)
-                .onChange(of: editing) { _, now in
-                    if now { store.openMemo(memo) } else { store.updateMemo(memo.id, text: text) }
-                }
+            if drawn { answer } else { field }
             HStack(spacing: 7) {
                 if let agent = memo.agent.flatMap(AskAgent.init(rawValue:)) {
                     Text(agent.displayName + "의 답").font(.system(size: 11)).foregroundStyle(PL.text2)
@@ -139,6 +132,11 @@ struct MemoCard: View {
                 }
                 Text(memo.updatedAt.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11.5)).foregroundStyle(PL.subtle)
                 Spacer()
+                if drawn {
+                    Button { raw = true; DispatchQueue.main.async { editing = true } } label: { Label("메모 고치기", systemImage: "pencil") }
+                        .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help("메모 고치기")
+                        .opacity(over || active ? 1 : 0.45)
+                }
                 Button { store.deleteMemo(memo.id) } label: { Label("메모 삭제", systemImage: "trash") }
                     .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help("메모 삭제")
                     .opacity(over || active || editing ? 1 : 0.45)
@@ -160,63 +158,59 @@ struct MemoCard: View {
         .onChange(of: focused) { _, now in if now { editing = true; store.panel.focusMemoID = nil } }
         .onDisappear { store.updateMemo(memo.id, text: text) }
     }
+
+    private var field: some View {
+        TextField("", text: $text, prompt: Text("메모").foregroundStyle(PL.subtle), axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13.5))
+            .lineSpacing(4)
+            .foregroundStyle(PL.text)
+            .lineLimit(1...40)
+            .focused($editing)
+            .onChange(of: editing) { _, now in
+                if now { store.openMemo(memo) } else { store.updateMemo(memo.id, text: text); raw = false }
+            }
+    }
+
+    /// A kept answer is long and has marks in it: it is shown drawn and folded, and edited as it is written.
+    private var drawn: Bool { memo.agent != nil && !raw && (long || AnswerText.hasMarkup(text)) }
+    private var long: Bool { text.count > 420 || text.filter { $0 == "\n" }.count > 8 }
+
+    private var answer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(AnswerText.readable(text)).font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(PL.text)
+                .lineLimit(open || !long ? nil : 9).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if long {
+                Button(open ? "접기" : "모두 보기") { open.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(PL.accent)
+            }
+        }
+    }
 }
 
 struct AskView: View {
     @EnvironmentObject var store: AppStore
+    /// Says when a "로그인" button belongs under an error.
+    @ObservedObject var accounts: AccountsModel
     @ObservedObject var panel: PanelModel
     @FocusState private var inputFocused: Bool
+    @State private var barHeight: CGFloat = 0
 
     var body: some View {
-        let conversation = panel.conversation
-        let anchor = conversation?.anchor ?? panel.draftAnchor
         VStack(spacing: 0) {
-            header(conversation)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let anchor {
-                            QuoteView(anchor: anchor, color: PL.accent).padding(.horizontal, 14).padding(.vertical, 12).card()
-                        } else {
-                            Text("논문 전체에 대한 질문").font(.system(size: 12)).foregroundStyle(PL.subtle)
-                        }
-                        ForEach(conversation?.messages ?? []) { message in
-                            MessageView(accounts: store.accounts, message: message, isLast: message.id == conversation?.messages.last?.id,
-                                        saved: panel.notes.memos.contains { $0.messageID == message.id })
-                        }
-                        if let id = conversation?.id, panel.busyConversationID == id {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if !panel.streamText.isEmpty {
-                                    Text(panel.streamText).font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(PL.text)
-                                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                }
-                                HStack(spacing: 7) {
-                                    ProgressView().controlSize(.small)
-                                    Text(store.askAgent.displayName + "가 답하는 중").font(.system(size: 11.5)).foregroundStyle(PL.muted)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .card()
-                        }
-                        if conversation == nil {
-                            Text(anchor == nil ? "아래에 질문을 적으면 논문 내용을 바탕으로 답합니다."
-                                               : "고른 문장에 대해 궁금한 것을 아래에 적으세요.")
-                                .font(.system(size: 12.5)).foregroundStyle(PL.muted)
-                        }
-                        Color.clear.frame(height: 1).id("end")
-                    }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .onChange(of: panel.streamText) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
-                .onChange(of: conversation?.messages.count) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-            }
-            inputBar
+            header(panel.conversation)
+            ChatPageView(controller: store.chat, page: store.chatPage, text: panel.streamText)
+            inputBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
+        .overlay(alignment: .bottom) {
+            if panel.choosing {
+                AskPicker(panel: panel, accounts: accounts)
+                    .padding(.leading, 14).padding(.trailing, 12).padding(.bottom, barHeight - 2)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
+            }
+        }
+        .animation(.easeOut(duration: 0.13), value: panel.choosing)
+        .onDisappear { panel.choosing = false }
         .onChange(of: panel.focusInputToken) { _, _ in inputFocused = true }
         .onAppear { if panel.focusInputToken > 0 { inputFocused = true } }
     }
@@ -272,23 +266,8 @@ struct AskView: View {
                 .onSubmit { store.sendQuestion() }
                 .padding(.horizontal, 4)
             HStack {
-                Menu {
-                    Picker("답할 에이전트", selection: Binding(get: { store.askAgent }, set: { store.askAgent = $0 })) {
-                        ForEach(AskAgent.allCases) { Text($0.displayName).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(store.askAgent.displayName)
-                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(PL.subtle)
-                    }
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(PlainCardStyle(height: 26))
-                .fixedSize()
-                .help("답할 에이전트")
-                Spacer()
+                AskChoiceButton(panel: panel)
+                Spacer(minLength: 4)
                 if store.isAsking {
                     Button { store.stopAsking() } label: { Image(systemName: "stop.fill").font(.system(size: 10)).frame(width: 30) }
                         .buttonStyle(GlossyStyle(height: 30, radius: 15)).help("답 중단")
@@ -308,52 +287,5 @@ struct AskView: View {
         .padding(.trailing, 12)
         .padding(.top, 6)
         .padding(.bottom, 12)
-    }
-}
-
-struct MessageView: View {
-    @EnvironmentObject var store: AppStore
-    @ObservedObject var accounts: AccountsModel
-    let message: ChatMessage
-    let isLast: Bool
-    let saved: Bool
-
-    var body: some View {
-        if message.role == .user {
-            Text(message.text).font(.system(size: 13.5, weight: .semibold)).lineSpacing(3).foregroundStyle(PL.text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
-        } else {
-            VStack(alignment: .leading, spacing: 9) {
-                if !message.text.isEmpty {
-                    Text(message.text).font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(PL.text)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                }
-                if let error = message.error {
-                    Text(error).font(.system(size: 12.5)).foregroundStyle(PL.warn).fixedSize(horizontal: false, vertical: true)
-                    if isLast, let account = AskAgent(rawValue: message.agent)?.account, accounts.refused.contains(account) {
-                        Button("로그인") { store.openAccounts(signIn: account) }
-                            .buttonStyle(PlainCardStyle(height: 28))
-                    }
-                }
-                HStack(spacing: 8) {
-                    Text((AskAgent(rawValue: message.agent)?.displayName ?? message.agent) + "의 답")
-                        .font(.system(size: 11)).foregroundStyle(PL.text2)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(PL.pill, in: Capsule())
-                    Spacer()
-                    if !message.text.isEmpty {
-                        Button(saved ? "메모에 저장됨" : "메모로 저장") { store.saveAnswerAsMemo(message.id) }
-                            .buttonStyle(PlainCardStyle(height: 26)).disabled(saved)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 13)
-            .padding(.bottom, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card()
-        }
     }
 }

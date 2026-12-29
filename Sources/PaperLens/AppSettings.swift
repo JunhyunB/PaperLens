@@ -20,16 +20,20 @@ struct AppSettings: Codable, Equatable {
     var pdfLayoutMode = true
     var fontSize = 17
     var theme = "auto"
+    /// Letters of the reader page: "serif" or "sans".
+    var readerFont = "serif"
     /// Folders inside the vault (relative paths). Empty template = built-in note template.
     var inboxFolder = "10_INBOX"
     var papersFolder = "15_Papers"
     var translationsFolder = "11_Translations"
     var templatePath = "00_System/template/inbox 논문 템플릿.md"
-    /// Question panel: the agent picked last, and a model per agent (empty = that CLI's default).
+    /// Question panel: the agent picked last, and a model and effort per agent (empty = that CLI's default).
     var askAgent = "claude"
     var askClaudeModel = ""
     var askCodexModel = ""
     var askAntigravityModel = ""
+    var askClaudeEffort = ""
+    var askCodexEffort = "low"
     /// False until the first-run setup sheet is finished (or skipped).
     var setupDone = false
 

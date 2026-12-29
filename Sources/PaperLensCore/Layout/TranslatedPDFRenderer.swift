@@ -7,7 +7,7 @@ import AppKit
 /// painted over and refilled with the Korean text (shrunk until it fits), and writes the render
 /// index that maps sentences to rectangles on both sides.
 public enum TranslatedPDFRenderer {
-    public static let version = "render-1"
+    public static let version = "render-2"
     public static let pdfFileName = "translated.pdf"
 
     public struct Options: Sendable {
@@ -363,7 +363,8 @@ public enum TranslatedPDFRenderer {
 
     /// Rectangles of each translated sentence inside the frames (line origins are relative to the frame rect).
     static func targetRects(frames: [PlacedFrame], text: UnitText, unit: LayoutUnit, translated t: TranslatedParagraph) -> [LayoutRenderIndex.Target] {
-        var rectsByIndex: [Int: [PageRect]] = [:]
+        var rectsByIndex: [Int: [PageRect]] = [:], linesByIndex: [Int: [LayoutRenderIndex.Line]] = [:]
+        let string = text.attributed.string as NSString
         for f in frames {
             let lines = CTFrameGetLines(f.frame) as! [CTLine]
             var origins = [CGPoint](repeating: .zero, count: lines.count)
@@ -382,12 +383,21 @@ public enum TranslatedPDFRenderer {
                     guard x1 - x0 > 0.5 else { continue }
                     let rect = CGRect(x: origin.x + x0, y: origin.y - descent, width: x1 - x0, height: ascent + descent)
                     rectsByIndex[k, default: []].append(PageRect(page: f.page, rect: rect))
+                    // Where every character begins, for memos on single words.
+                    let words = string.substring(with: inter)
+                    var offset = inter.location, xs: [Double] = []
+                    for c in words {
+                        xs.append(Double(origin.x + CTLineGetOffsetForStringIndex(line, offset, nil)))
+                        offset += String(c).utf16.count
+                    }
+                    xs.append(Double(rect.maxX))
+                    linesByIndex[k, default: []].append(LayoutRenderIndex.Line(text: words, x: xs.map { ($0 * 10).rounded() / 10 }))
                 }
             }
         }
         return t.sentences.indices.compactMap { k in
             guard let rects = rectsByIndex[k] else { return nil }
-            return LayoutRenderIndex.Target(paragraphID: unit.paragraphID, index: k, src: t.sentences[k].src, rects: rects)
+            return LayoutRenderIndex.Target(paragraphID: unit.paragraphID, index: k, src: t.sentences[k].src, rects: rects, lines: linesByIndex[k])
         }
     }
 

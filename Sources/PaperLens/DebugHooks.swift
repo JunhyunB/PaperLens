@@ -26,6 +26,9 @@ enum DebugHooks {
         if env["PAPERLENS_UI_IMAGES"] == "1" { imagesTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_FIGURES"] == "1" { figuresTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_BOOKMARK"] == "1" { bookmarkTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_MARKS"] == "1" { marksTour(into: dir, store: store); return }
+        if let claude = env["PAPERLENS_UI_CHAT"] { chatTour(into: dir, claude: claude, store: store); return }
+        if let claude = env["PAPERLENS_UI_ASKCHOICE"] { askTour(into: dir, claude: claude, store: store); return }
         if let fakes = env["PAPERLENS_UI_ACCOUNTS"], !fakes.isEmpty { accountsTour(into: dir, fakes: URL(fileURLWithPath: fakes), store: store); return }
         after(1.5) {
             NSApp.windows.first { $0.isVisible && $0.contentView != nil }?.setContentSize(NSSize(width: 1500, height: 900))
@@ -104,7 +107,7 @@ enum DebugHooks {
                     MainActor.assumeIsolated {
                         if let memo = store.panel.notes.memos.last, memo.text.isEmpty { store.updateMemo(memo.id, text: "웹 페이지에서 고른 문장에 단 메모.") }
                         after(1.5) {
-                            web.evaluateJavaScript("JSON.stringify({memo: document.querySelectorAll('.pl-mk-memo').length, ask: document.querySelectorAll('.pl-mk-ask').length})") { v, _ in
+                            web.evaluateJavaScript("JSON.stringify({memo: document.querySelectorAll('[data-pl-mk~=memo]').length, ask: document.querySelectorAll('[data-pl-mk~=ask]').length})") { v, _ in
                                 NSLog("PLUI web marks %@", String(describing: v ?? "nil"))
                             }
                             web.takeSnapshot(with: nil) { image, _ in MainActor.assumeIsolated { if let image { write(image, to: dir.appendingPathComponent("web.png")) } } }
@@ -135,7 +138,7 @@ enum DebugHooks {
                 view.setCurrentSelection(line, animate: false)
                 view.go(to: line)
                 let b = view.convert(line.bounds(for: page), from: page)
-                view.onSelection?(line, NSPoint(x: b.midX, y: b.midY))
+                view.onSelection?(line, NSPoint(x: b.minX, y: b.midY), NSPoint(x: b.maxX, y: b.midY))
                 after(0.5) {
                     guard let bar = view.subviews.compactMap({ $0 as? SelectionBar }).first else { NSLog("PLUI pdf no bar (%@)", line.string ?? ""); return }
                     var buttons: [NSButton] = []
@@ -146,11 +149,11 @@ enum DebugHooks {
                     buttons.first { $0.identifier?.rawValue == "memo" }?.performClick(nil)
                     if let memo = store.panel.notes.memos.last, memo.text.isEmpty { store.updateMemo(memo.id, text: "PDF 대조 화면에서 고른 문장에 단 메모.") }
                     after(1) {
-                        let counts = views.map { v in (0..<(v.document?.pageCount ?? 0)).reduce(0) { $0 + (v.document?.page(at: $1)?.annotations.filter { $0.type == "Highlight" }.count ?? 0) } }
+                        let counts = views.map { v in (0..<(v.document?.pageCount ?? 0)).reduce(0) { $0 + (v.document?.page(at: $1)?.annotations.filter { $0 is WordMark }.count ?? 0) } }
                         for (i, v) in views.enumerated() {
                             guard let d = v.document else { continue }
                             for n in 0..<d.pageCount {
-                                guard let pg = d.page(at: n), pg.annotations.contains(where: { $0.type == "Highlight" }) else { continue }
+                                guard let pg = d.page(at: n), pg.annotations.contains(where: { $0 is WordMark }) else { continue }
                                 let b = pg.bounds(for: .mediaBox)
                                 write(pg.thumbnail(of: NSSize(width: b.width * 2, height: b.height * 2), for: .mediaBox), to: dir.appendingPathComponent("pdf-\(i)-p\(n).png"))
                                 break
@@ -217,10 +220,10 @@ enum DebugHooks {
             after(2) { shots() }
         }
         func shots() {
-            store.reader.webView.evaluateJavaScript("JSON.stringify({memo: document.querySelectorAll('.pl-mark-memo').length, ask: document.querySelectorAll('.pl-mark-ask').length, src: document.querySelectorAll('.pl-ko .pl-s[data-src]').length})") { value, _ in
+            store.reader.webView.evaluateJavaScript("JSON.stringify({memo: document.querySelectorAll('[data-pl-mk~=memo]').length, ask: document.querySelectorAll('[data-pl-mk~=ask]').length, src: document.querySelectorAll('.pl-ko .pl-s[data-src]').length})") { value, _ in
                 NSLog("PLUI reader marks %@", String(describing: value ?? "nil"))
             }
-            let probe = "(function(){var n=document.querySelector('.pl-mark-memo,.pl-mk-memo,.pl-mark-ask,.pl-mk-ask');if(!n)return 'none';var all=[...document.querySelectorAll('.pl-mark-memo,.pl-mk-memo,.pl-mark-ask,.pl-mk-ask')];return JSON.stringify(all.slice(0,4).map(function(n){var r=n.getBoundingClientRect();return {c:n.className,bg:getComputedStyle(n).backgroundColor,d:getComputedStyle(n).display,y:Math.round(r.top),h:Math.round(r.height),w:Math.round(r.width),t:n.textContent.slice(0,14)}}))+' active='+document.querySelectorAll('.pl-mark-active,.pl-mk-active').length+' iw='+innerWidth+' adopted='+document.adoptedStyleSheets.length+' sheets='+document.styleSheets.length+' ih='+innerHeight})()"
+            let probe = "(function(){var n=document.querySelector('[data-pl-mk]');if(!n)return 'none';var all=[...document.querySelectorAll('[data-pl-mk]')];return JSON.stringify(all.slice(0,4).map(function(n){var r=n.getBoundingClientRect();return {c:n.className,bg:getComputedStyle(n).backgroundColor,d:getComputedStyle(n).display,y:Math.round(r.top),h:Math.round(r.height),w:Math.round(r.width),t:n.textContent.slice(0,14)}}))+' active='+document.querySelectorAll('.pl-mk-on').length+' iw='+innerWidth+' adopted='+document.adoptedStyleSheets.length+' sheets='+document.styleSheets.length+' ih='+innerHeight})()"
             store.reader.webView.evaluateJavaScript(probe) { v, _ in NSLog("PLUI reader probe %@", String(describing: v ?? "nil")) }
             webViews().forEach { w in w.evaluateJavaScript(probe) { v, _ in NSLog("PLUI web probe %@", String(describing: v ?? "nil")) } }
             NSLog("PLUI webviews %d", webViews().count)
@@ -854,7 +857,7 @@ enum DebugHooks {
             for v in views {
                 guard let doc = v.document else { continue }
                 for n in 0..<doc.pageCount {
-                    guard let page = doc.page(at: n), let a = page.annotations.first(where: { $0.type == "Highlight" }) else { continue }
+                    guard let page = doc.page(at: n), let a = page.annotations.first(where: { $0 is WordMark }) else { continue }
                     let r = v.convert(a.bounds, from: page)
                     lines.append("   pdf page \(n + 1) at \(Int(r.midY)) of \(Int(v.bounds.height)): \((page.selection(for: a.bounds)?.string ?? "").prefix(60))")
                     break
@@ -896,7 +899,7 @@ enum DebugHooks {
             if let p = ProcessInfo.processInfo.environment["PAPERLENS_UI_CLICKS"] {
                 for pair in p.split(separator: ";") {
                     let xy = pair.split(separator: ",").compactMap { Double($0) }
-                    if xy.count == 2 { await press(xy[0], xy[1]); await shot("click-\(Int(xy[0]))-\(Int(xy[1]))"); await wait(1.5); await active(store.reader.webView, ".pl-mark-active") }
+                    if xy.count == 2 { await press(xy[0], xy[1]); await shot("click-\(Int(xy[0]))-\(Int(xy[1]))"); await wait(1.5); await active(store.reader.webView, ".pl-mk-on, .pl-found") }
                 }
                 NSApp.activate(ignoringOtherApps: true); store.openSearch(); await wait(0.4)
             }
@@ -923,7 +926,7 @@ enum DebugHooks {
                 store.open(m, at: hit); await wait(pick == "web" ? 12 : 3); await shot(name)
                 lines.append("   wanted \(hit.id) \(hit.sentenceIDs): \(hit.text.prefix(80))")
                 if pick == "web", let left = try? await webViews().first?.evaluateJavaScript("(function(){var u=JSON.parse(__paperlens.extract()).units;return __paperlens.stats()+' left '+u.length+': '+u.map(x=>x.key.slice(0,70)).join(' | ')})()") as? String { lines.append("   page \(left)") }
-                if pick == "pdf" { pdfPlace() } else { await active(pick == "web" ? webViews().first : store.reader.webView, pick == "web" ? ".pl-mk-active" : ".pl-mark-active") }
+                if pick == "pdf" { pdfPlace() } else { await active(pick == "web" ? webViews().first : store.reader.webView, ".pl-mk-on, .pl-found") }
             }
             if let id = store.selectedID, let p = store.document(for: id)?.paper.translatableParagraphs().dropFirst(8).first {
                 store.annotate(action: "memo", paragraphID: p.id, sentenceIDs: [p.sentences[0].id], quote: "")
@@ -941,6 +944,318 @@ enum DebugHooks {
         }
         func finish() {
             try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("search.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_MARKS=1 (+ PAPERLENS_UI_PICK, PAPERLENS_UI_THEME, PAPERLENS_UI_WIDTH): side by side, drags over some words
+    /// on the left and on the right, makes a memo and a question of them, and writes down which words are coloured.
+    /// The events go straight to the views, so the window can stay behind others. A page then only takes the first
+    /// press or drag: PAPERLENS_UI_DO=left | right | click (on a memo that is there already) does one of them;
+    /// overlap adds a question on some of the memo's words and clicks on them.
+    private static func marksTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        let env = ProcessInfo.processInfo.environment
+        var lines: [String] = []
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) { _ = captureWindow(window, to: dir.appendingPathComponent("marks-\(name).png")) }
+        func all<T: NSView>(_ type: T.Type, in v: NSView?) -> [T] { (v as? T).map { [$0] } ?? (v?.subviews ?? []).flatMap { all(type, in: $0) } }
+        func event(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        Task { @MainActor in
+            store.settings.theme = env["PAPERLENS_UI_THEME"] ?? "light"
+            store.settings.setupDone = true; store.showSetup = false
+            store.applyTheme()
+            window.setContentSize(NSSize(width: env["PAPERLENS_UI_WIDTH"].flatMap(Double.init) ?? 1300, height: 860))
+            store.sidebarVisible = false
+            store.setReaderFont(env["PAPERLENS_UI_FONT"] ?? "serif")
+            // Drawn although the window is behind others.
+            func draw(_ w: WKWebView) { if w.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) { w.setValue(false, forKey: "windowOcclusionDetectionEnabled") } }
+            draw(store.reader.webView)
+            store.selectedID = store.library.first { $0.id.contains(env["PAPERLENS_UI_PICK"] ?? "") }?.id
+            let id = store.selectedID ?? "", isWeb = store.isWeb(id), isPDF = store.hasLayout(id)
+            store.setMode(isPDF ? .layoutPDF : env["PAPERLENS_UI_MODE"] == "translation" ? .translation : .compare)
+            if isWeb { await wait(1); all(PageWebView.self, in: window.contentView).forEach(draw) }
+            await wait(isWeb ? 13 : 4)
+            if isPDF { for _ in 0..<40 where store.layoutIndex(for: id)?.knowsWords != true { await wait(0.5) }; await wait(1) }
+            shot("0-open")
+            @MainActor func pages() -> [WKWebView] { isWeb ? all(PageWebView.self, in: window.contentView) : [store.reader.webView] }
+            /// What is coloured on the two sides.
+            @MainActor func note(_ what: String) async {
+                var seen: [String] = []
+                if isPDF {
+                    for v in all(SentencePDFView.self, in: window.contentView) {
+                        guard let doc = v.document else { continue }
+                        seen.append((0..<doc.pageCount).flatMap { n in (doc.page(at: n)?.annotations.compactMap { $0 as? WordMark } ?? []).map { "p\(n + 1) \($0.look) \(Int($0.words.minX))-\(Int($0.words.maxX)),\(Int($0.words.minY))" } }.joined(separator: " | "))
+                    }
+                } else {
+                    let js = "JSON.stringify([...document.querySelectorAll('[data-pl-mk],.pl-far')].slice(0,12).map(n=>(n.dataset.plMk||'line')+(n.matches('.pl-mk-on,.pl-far-on')?'*':'')+(n.closest('.pl-src')?' src':'')+' '+n.textContent.slice(0,60)))"
+                    for w in pages() { seen.append((try? await w.evaluateJavaScript(js)) as? String ?? "?") }
+                }
+                lines.append("\(what): memos \(store.panel.notes.memos.count)\n   left  \(seen.first ?? "-")\n   right \(seen.dropFirst().first ?? "-")")
+            }
+            /// Presses at one point, drags to the other, and takes the item of the menu.
+            @MainActor func drag(_ a: NSPoint, _ b: NSPoint, on v: NSView, take: String) async {
+                if let pdf = v as? SentencePDFView {
+                    // It follows the mouse inside mouseDown: what comes next has to be waiting.
+                    let steps = (1...8).map { NSPoint(x: a.x + (b.x - a.x) * CGFloat($0) / 8, y: a.y + (b.y - a.y) * CGFloat($0) / 8) }
+                    for p in steps { event(.leftMouseDragged, p).map { NSApp.postEvent($0, atStart: false) } }
+                    event(.leftMouseUp, b).map { NSApp.postEvent($0, atStart: false) }
+                    event(.leftMouseDown, a).map { pdf.mouseDown(with: $0) }
+                    await wait(0.6)
+                    lines.append("  PDF selected: \((pdf.currentSelection?.string ?? "-").replacingOccurrences(of: "\n", with: " / ").prefix(160))")
+                    shot("\(take)-menu")
+                    if env["PAPERLENS_UI_DO"] == "overlap" {   // the pencil lines go along with another zoom
+                        pdf.scaleFactor *= 1.5; await wait(0.6); shot("\(take)-zoomed")
+                        pdf.autoScales = true; await wait(0.6); shot("\(take)-back")
+                    }
+                    guard let bar = pdf.subviews.compactMap({ $0 as? SelectionBar }).first else { lines.append("  no menu"); return }
+                    all(NSButton.self, in: bar).first { $0.identifier?.rawValue == take }?.performClick(nil)
+                } else {
+                    window.makeFirstResponder(v); await wait(0.2)
+                    event(.leftMouseDown, a).map { v.mouseDown(with: $0) }
+                    for i in 1...8 { event(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 8, y: a.y + (b.y - a.y) * CGFloat(i) / 8)).map { v.mouseDragged(with: $0) }; await wait(0.03) }
+                    event(.leftMouseUp, b).map { v.mouseUp(with: $0) }
+                    await wait(0.6)
+                    shot("\(take)-menu")
+                    let js = "(()=>{const t=getSelection().toString(), m=document.querySelector('.pl-menu,#paperlens-menu'); if(!m||getComputedStyle(m).display==='none')return t+' | no menu'; m.querySelector('.pl-menu-\(take),[data-a=\(take)]').click(); return t})()"
+                    lines.append("  selected: \((try? await (v as? WKWebView)?.evaluateJavaScript(js)) as? String ?? "?")")
+                }
+                await wait(0.8)
+            }
+            /// Two points around words of the nth good paragraph, in the window.
+            @MainActor func words(_ n: Int, right: Bool) async -> (NSPoint, NSPoint, NSView)? {
+                if isPDF {
+                    let views = all(SentencePDFView.self, in: window.contentView)
+                    guard let index = store.layoutIndex(for: id), views.count == 2 else { return nil }
+                    let v = views[right ? 1 : 0]
+                    let targets = index.targets.filter { $0.rects.count >= 2 && ($0.lines?.first?.text.count ?? 0) > 12 }
+                    guard targets.count > n else { return nil }
+                    let t = targets[n], rects = right ? index.sources.first { $0.id == t.src.first }?.rects ?? [] : t.rects
+                    guard rects.count >= 2, let p = v.document?.page(at: rects[0].page) else { return nil }
+                    v.go(to: rects[0].rect.insetBy(dx: 0, dy: -120), on: p); await wait(0.6)
+                    let one = rects[0].rect, two = rects[1].rect
+                    func at(_ q: CGPoint) -> NSPoint { v.convert(v.convert(q, from: p), to: nil) }
+                    return (at(CGPoint(x: one.minX + one.width * 0.4, y: one.midY)), at(CGPoint(x: two.minX + two.width * 0.5, y: two.midY)), v)
+                }
+                let ws = pages()
+                guard let w = isWeb ? ws.dropFirst(right ? 1 : 0).first : ws.first else { return nil }
+                let js = """
+                (()=>{ const cells=\(isWeb ? "[...document.querySelectorAll('p[data-pl-id]')]" : "[...document.querySelectorAll('.pl-k-p .\(right ? "pl-src" : "pl-ko") .pl-text')]").filter(e=>e.textContent.length>180&&e.getBoundingClientRect().height>40);
+                  const e=cells[Math.min(\(n),cells.length-1)]; if(!e)return null; window.scrollTo({top:scrollY+e.getBoundingClientRect().top-260,behavior:'instant'});
+                  const w=document.createTreeWalker(e,4),texts=[];while(w.nextNode())if(w.currentNode.data.trim().length>30&&!w.currentNode.parentElement.closest('.pl-math,a'))texts.push(w.currentNode);
+                  const t=texts[0],spot=(i,end)=>{const r=document.createRange();r.setStart(t,i);r.setEnd(t,i+1);const b=r.getBoundingClientRect();return [end?b.right-1:b.left+1,b.top+b.height/2]};
+                  return [...spot(6,false),...spot(24,true)] })()
+                """
+                guard let r = (try? await w.evaluateJavaScript(js)) as? [Double] else { return nil }
+                await wait(0.5)
+                return (w.convert(NSPoint(x: r[0], y: r[1]), to: nil), w.convert(NSPoint(x: r[2], y: r[3]), to: nil), w)
+            }
+            store.panelVisible = false
+            let only = env["PAPERLENS_UI_DO"]
+            let markSpot = "(()=>{const e=document.querySelector('[data-pl-mk=\"memo ask\"]')||document.querySelector('[data-pl-mk]');if(!e)return null;window.scrollTo({top:scrollY+e.getBoundingClientRect().top-260,behavior:'instant'});const r=e.getClientRects()[0];return [r.left+r.width/2,r.top+r.height/2]})()"
+            await note("opened")
+            if only == "click", let w = pages().first {
+                guard let r = (try? await w.evaluateJavaScript(markSpot)) as? [Double] else { lines.append("no marks"); finish(); return }
+                await wait(0.4)
+                let p = w.convert(NSPoint(x: r[0], y: r[1]), to: nil)
+                event(.leftMouseDown, p).map { w.mouseDown(with: $0) }; event(.leftMouseUp, p).map { w.mouseUp(with: $0) }
+                await wait(1)
+                lines.append("clicked the words: panel \(store.panelVisible), memo \(store.panel.notes.memos.first { $0.id == store.panel.activeMemoID }?.text ?? "none")")
+                let now = (try? await w.evaluateJavaScript("Math.round(document.querySelector('[data-pl-mk]').getBoundingClientRect().top)")) as? Int
+                lines.append("the words were 260 below the top, now \(now ?? -1)")
+                shot("clicked")
+                // A web page behind other windows is not in the picture of the window.
+                if isWeb { for (i, page) in pages().enumerated() { if let image = try? await page.takeSnapshot(configuration: nil) { write(image, to: dir.appendingPathComponent("marks-clicked-\(i).png")) } } }
+                finish(); return
+            }
+            if only == "right" {
+                guard let other = await words(3, right: true) else { lines.append("no words on the right"); finish(); return }
+                await drag(other.0, other.1, on: other.2, take: "ask")
+                store.panel.input = "이게 무슨 뜻이야?"
+                lines.append("  question about: \(store.panel.draftAnchor?.quote ?? "-") | \(store.panel.draftAnchor?.pieces.map { "\($0)" } ?? "no pieces")")
+                shot("asked"); finish(); return
+            }
+            guard let left = await words(2, right: false) else { lines.append("no words on the left"); finish(); return }
+            await drag(left.0, left.1, on: left.2, take: "memo")
+            if let memo = store.panel.notes.memos.last { store.updateMemo(memo.id, text: "왼쪽(번역)에서 고른 말"); lines.append("  kept: \(memo.anchor?.quote ?? "-") | \(memo.anchor?.pieces.map { $0.map { "\($0.paragraphID) \($0.side?.rawValue ?? "-") …\($0.before)" }.joined(separator: ", ") } ?? "no pieces")") }
+            await note("memo on the left"); shot("1-left")
+            if only == "overlap" {
+                // A question on the second half of the memo's words; then two clicks on what both have.
+                guard let anchor = store.panel.notes.memos.last?.anchor, let piece = anchor.pieces?.first else { lines.append("no pieces"); finish(); return }
+                var half = piece
+                half.text = String(piece.text.dropFirst(piece.text.count / 2)); half.before = String((piece.before + piece.text.prefix(piece.text.count / 2)).suffix(24))
+                var asked = anchor
+                asked.pieces = [half]; asked.quote = half.text
+                store.changeNotes(id) { $0.conversations.append(Conversation(anchor: asked, messages: [ChatMessage(role: .user, text: "이게 무슨 뜻이야?", agent: "claude")])) }
+                store.panelVisible = false
+                await wait(1); await note("question on the same words"); shot("overlap")
+                guard let v = left.2 as? SentencePDFView else {
+                    guard let w = left.2 as? WKWebView else { finish(); return }
+                    for _ in 1...3 {
+                        guard let r = (try? await w.evaluateJavaScript("(()=>{const r=document.querySelector('[data-pl-mk=\"memo ask\"]').getClientRects()[0];return [r.left+r.width/2,r.top+r.height/2]})()")) as? [Double] else { lines.append("nothing shared"); break }
+                        let p = w.convert(NSPoint(x: r[0], y: r[1]), to: nil)
+                        event(.leftMouseDown, p).map { w.mouseDown(with: $0) }; event(.leftMouseUp, p).map { w.mouseUp(with: $0) }
+                        await wait(1.2); await note("clicked: \(store.panel.tab)")
+                    }
+                    shot("overlap-clicked"); finish(); return
+                }
+                for _ in 1...3 {
+                    let bands = (v.document?.page(at: v.document?.index(for: v.currentPage ?? PDFPage()) ?? 0)?.annotations ?? []).compactMap { $0 as? WordMark }
+                    guard let b = bands.first(where: { $0.band?.part == .upper }), let page = b.page else { lines.append("nothing shared"); break }
+                    let p = v.convert(v.convert(CGPoint(x: b.words.midX, y: b.words.midY), from: page), to: nil)
+                    event(.leftMouseUp, p).map { NSApp.postEvent($0, atStart: false) }
+                    event(.leftMouseDown, p).map { v.mouseDown(with: $0) }
+                    await wait(1.2); await note("clicked: \(store.panel.tab)")
+                }
+                shot("overlap-clicked"); finish(); return
+            }
+            store.panelVisible = false; await wait(0.6)
+            guard let other = await words(3, right: true) else { lines.append("no words on the right"); finish(); return }
+            await drag(other.0, other.1, on: other.2, take: "memo")
+            if let memo = store.panel.notes.memos.last { store.updateMemo(memo.id, text: "오른쪽(원본)에서 고른 말"); lines.append("  kept: \(memo.anchor?.quote ?? "-") | \(memo.anchor?.pieces.map { $0.map { "\($0.paragraphID) \($0.side?.rawValue ?? "-") …\($0.before)" }.joined(separator: ", ") } ?? "no pieces")") }
+            await note("memo on the right"); shot("2-right")
+            if let memo = store.panel.notes.memos.dropLast().last { store.openMemo(memo) }
+            await wait(1.6); await note("opened from the panel"); shot("3-opened")
+            store.panel.activeMemoID = nil; store.panelVisible = false; await wait(0.6)
+            // A click on the coloured words opens the memo.
+            if var left = await words(2, right: false) {
+                // The marks cut the text into pieces: on the page the mark itself says where it is.
+                if let w = left.2 as? WKWebView, let r = (try? await w.evaluateJavaScript(markSpot)) as? [Double] { await wait(0.4); left.0 = w.convert(NSPoint(x: r[0], y: r[1]), to: nil) }
+                let p = NSPoint(x: left.0.x + (left.2 is WKWebView ? 0 : 14), y: left.0.y)
+                if let pdf = left.2 as? SentencePDFView {
+                    event(.leftMouseUp, p).map { NSApp.postEvent($0, atStart: false) }
+                    event(.leftMouseDown, p).map { pdf.mouseDown(with: $0) }
+                } else { window.makeFirstResponder(left.2); await wait(0.2); event(.leftMouseDown, p).map { left.2.mouseDown(with: $0) }; event(.leftMouseUp, p).map { left.2.mouseUp(with: $0) } }
+                await wait(0.8)
+                lines.append("clicked the words: panel \(store.panelVisible), memo \(store.panel.notes.memos.first { $0.id == store.panel.activeMemoID }?.text ?? "none")")
+            }
+            if !isWeb, !isPDF {
+                store.panelVisible = false
+                store.setMode(.translation); await wait(1.2); await note("translation alone"); shot("4-alone")
+                store.setMode(.compare); await wait(0.22); shot("5-opening"); await wait(0.8)
+                store.setReaderFont("sans"); await wait(0.5); shot("6-sans"); store.setReaderFont("serif")
+            }
+            // The paper is opened anew.
+            let other2 = store.library.first { $0.id != id }?.id
+            store.selectedID = other2; await wait(2); store.selectedID = id; if !isWeb { store.setMode(isPDF ? .layoutPDF : .compare) }
+            await wait(isWeb ? 14 : 3); await note("opened anew")
+            finish()
+        }
+        func finish() {
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("marks.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_ASKCHOICE=<stand-in claude>: opens the card with models and effort, writes down what it offers,
+    /// picks by mouse and by keys, and asks the stand-in, which writes down how it was called. The other tools only list their models.
+    private static func askTour(into dir: URL, claude: String, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        var lines: [String] = []
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) { _ = captureWindow(window, to: dir.appendingPathComponent("ask-\(name).png")) }
+        func note(_ what: String) {
+            lines.append("\(what): \(store.askAgent.displayName) | \(store.askModelName(store.askAgent)) [\(store.askModel(of: store.askAgent))] | \(store.askEffortToSend(store.askAgent) ?? "-")")
+        }
+        func card() -> NSRect? {
+            func find(_ v: NSView) -> NSView? { v is PickerEvents.Catcher ? v : v.subviews.lazy.compactMap(find).first }
+            return window.contentView.flatMap(find).map { $0.convert($0.bounds, to: nil) }
+        }
+        /// A click by mouse at a place in the window counted from the top left.
+        func click(_ x: CGFloat, _ y: CGFloat) async {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: (window.contentView?.frame.height ?? 0) - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(e) }
+            }
+            await wait(0.35)
+        }
+        func clickChip() async { let f = store.panel.chipFrame; await click(f.midX, f.midY) }
+        /// In the card: `x`, `y` from its top left corner.
+        func clickCard(_ x: CGFloat, _ y: CGFloat) async {
+            guard let c = card() else { lines.append("the card is not open"); return }
+            await click((x < 0 ? c.maxX : c.minX) + x, (window.contentView?.frame.height ?? 0) - c.maxY + y)
+        }
+        func key(_ code: UInt16) async {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+            await wait(0.25)
+        }
+        func type(_ text: String) async { (window.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)); await wait(0.35) }
+        Task { @MainActor in
+            store.settings.vaultPath = ""; store.settings.claudePath = claude; store.settings.setupDone = true; store.showSetup = false
+            store.settings.theme = ProcessInfo.processInfo.environment["PAPERLENS_UI_THEME"] ?? "light"; store.applyTheme()
+            window.setContentSize(NSSize(width: 1300, height: 860)); store.sidebarVisible = false
+            store.selectedID = store.library.first?.id
+            store.refreshModels(force: true)
+            await wait(1); store.panelVisible = true; store.startQuestion(anchor: nil)
+            for _ in 0..<40 where !store.readingModels.isEmpty { await wait(0.5) }
+            await wait(1); note("start"); shot("0-start")
+            for agent in AskAgent.allCases {
+                lines += ["\(agent.displayName):"] + store.askSections(agent).flatMap { g in ["  [\(g.title ?? "-")]"] + g.items.map { "    " + $0.label } }
+            }
+            await clickChip(); shot("1-card"); lines.append("open: \(store.panel.choosing), keyboard: \(window.firstResponder.map { "\(Swift.type(of: $0))" } ?? "-")")
+            await clickCard(100, 37 + 5 + 30 * 3 + 15); note("fourth row"); await clickCard(-40, 37 + 5 + 30 * 4 + 15); note("fifth level"); shot("2-picked")
+            await clickCard(22, 5 + 17 + 38); note("second tool"); shot("3-codex"); await clickCard(22, 5 + 17 + 76); note("third tool"); shot("4-antigravity")
+            await clickCard(-40, 37 + 5 + 15); note("first level there")
+            await clickCard(110, 18); await type("5.5"); shot("5-search"); await key(125); await key(36); note("second match, by keys"); lines.append("open: \(store.panel.choosing)")
+            await clickChip(); await type("made-up-9"); shot("6-unknown"); await key(53); lines.append("after esc open: \(store.panel.choosing)"); note("esc")
+            await clickChip(); lines.append("open: \(store.panel.choosing)"); await clickChip(); lines.append("chip again: \(store.panel.choosing)")
+            await clickChip(); await click(300, 500); lines.append("click in the paper: \(store.panel.choosing)")
+            store.chooseToAsk(.claude, model: "claude-mythos-5-2"); store.chooseAskEffort("xhigh", of: .claude)
+            store.panel.input = "이 논문의 핵심은?"; store.sendQuestion(); await wait(0.7); shot("7-busy"); while store.isAsking { await wait(0.3) }; await wait(0.5); shot("8-answered")
+            store.chooseToAsk(.claude, model: "claude-haiku-4-5-20251001"); note("no levels"); await clickChip(); shot("9-no-levels"); await key(53)
+            store.panel.input = "한 번 더"; store.sendQuestion(); while store.isAsking { await wait(0.3) }
+            AppSettings.defaults.set(290.0, forKey: "paperlens.panelWidth"); store.chooseToAsk(.codex, model: ""); await wait(0.8); await clickChip(); await wait(0.3); shot("10-narrow"); await key(53)
+            store.chooseToAsk(.claude, model: ""); store.chooseAskEffort("", of: .claude); note("back"); AppSettings.defaults.set(368.0, forKey: "paperlens.panelWidth")
+            lines.append("kept: " + store.panel.notes.conversations.flatMap(\.messages).map { "\($0.role.rawValue) \($0.model ?? "-") \($0.effort ?? "-") \($0.text.prefix(30)) \($0.error ?? "")" }.joined(separator: " / "))
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("ask.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_CHAT=<stand-in claude that streams a long answer>: how answers are drawn, kept as memos, and edited.
+    private static func chatTour(into dir: URL, claude: String, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        var lines: [String] = []
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) { _ = captureWindow(window, to: dir.appendingPathComponent("chat-\(name).png")) }
+        func js(_ code: String) async -> String { (try? await store.chat.webView.callAsyncJavaScript(code, contentWorld: .page)).flatMap { $0.map { "\($0)" } } ?? "nil" }
+        func state(_ what: String) async {
+            lines.append(what + ": " + (await js("var e=document.scrollingElement; return JSON.stringify({top:Math.round(e.scrollTop),height:e.scrollHeight,window:innerHeight,wide:e.scrollWidth-innerWidth,answers:document.querySelectorAll('.md').length,formulas:document.querySelectorAll('.md .katex').length,raw:(document.querySelector('.md')||{innerText:''}).innerText.includes('**'),tables:document.querySelectorAll('.md table').length,buttons:[...document.querySelectorAll('.btn')].map(b=>b.textContent+(b.disabled?' (off)':'')),busy:(document.querySelector('.busy')||{}).textContent||''})")))
+        }
+        Task { @MainActor in
+            store.settings.vaultPath = ""; store.settings.claudePath = claude; store.settings.setupDone = true; store.showSetup = false
+            store.settings.theme = ProcessInfo.processInfo.environment["PAPERLENS_UI_THEME"] ?? "light"; store.applyTheme()
+            window.setContentSize(NSSize(width: 1300, height: 900)); store.sidebarVisible = false
+            store.chooseToAsk(.claude, model: "")
+            store.selectedID = store.library.first { $0.id.contains(ProcessInfo.processInfo.environment["PAPERLENS_UI_PICK"] ?? "") }?.id
+            await wait(1.5)
+            guard let id = store.selectedID, let doc = store.document(for: id), let p = doc.paper.translatableParagraphs().first(where: { $0.sentences.count > 2 }) else { exit(1) }
+            store.annotate(action: "ask", paragraphID: p.id, sentenceIDs: [p.sentences[1].id], quote: PaperText.plain(p.sentences[1].text, inlineMath: doc.paper.inlineMath))
+            await wait(1); shot("0-new"); await state("new")
+            store.panel.input = "이 논문에서 제일 중요한 실험이 뭐고, 그 결과를 얼마나 믿을 수 있어?"; store.sendQuestion()
+            await wait(0.8); shot("1-waiting"); await state("waiting")
+            await wait(2); shot("2-arriving"); await state("arriving")
+            _ = await js("document.scrollingElement.scrollTop = 0"); await wait(0.8); await state("reader scrolled up while it arrives")
+            while store.isAsking { await wait(0.3) }
+            await wait(0.6); await state("done"); shot("3-top")
+            _ = await js("document.querySelector('.md table').scrollIntoView({block:'center'})"); await wait(0.4); shot("4-table")
+            _ = await js("scrollTo(0, document.scrollingElement.scrollHeight)"); await wait(0.4); shot("5-end")
+            lines.append("selection: " + (await js("var r=document.createRange(); r.selectNodeContents(document.querySelector('.md p')); getSelection().removeAllRanges(); getSelection().addRange(r); return getSelection().toString().length")))
+            _ = await js("[...document.querySelectorAll('.btn')].find(b=>b.textContent==='메모로 저장').click()"); await wait(0.6)
+            await state("saved"); lines.append("selection after: " + (await js("return getSelection().toString().length")))
+            lines.append("memos: \(store.panel.notes.memos.count)")
+            _ = await js("document.querySelector('.quote').click()"); await wait(1); shot("6-quote")
+            store.panel.tab = .memo; await wait(0.8); shot("7-memo")
+            AppSettings.defaults.set(290.0, forKey: "paperlens.panelWidth"); store.panel.tab = .ask; await wait(1); await state("narrow, back on the tab"); shot("8-narrow")
+            AppSettings.defaults.set(368.0, forKey: "paperlens.panelWidth")
+            store.panel.input = "짧은 질문 하나 더"; store.sendQuestion(); await wait(1.6); await state("second"); store.stopAsking(); await wait(0.8); await state("stopped"); shot("9-stopped")
+            store.chat.webView.reload(); await wait(1); await state("page loaded again")
+            store.startQuestion(anchor: nil); await wait(0.5); await state("whole paper"); shot("10-whole")
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("chat.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
     }

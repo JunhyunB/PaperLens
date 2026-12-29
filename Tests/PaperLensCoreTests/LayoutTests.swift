@@ -219,4 +219,73 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(back.id, source.id)
         XCTAssertEqual(index.translationStamp, doc.translationStamp)
     }
+
+    /// Memos on exactly the selected words, in both PDFs.
+    func testSelectedWordsInBothPDFs() throws {
+        let url = try Self.makePDF()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("layout-words-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: dir) }
+        var (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        for p in doc.paper.translatableParagraphs() {
+            let sentences = p.sentences.enumerated().map { TranslatedSentence(src: [$0.element.id], ko: "문장 \($0.offset + 1)은 여러 줄에 걸치도록 길게 쓴 한국어 번역이며 같은 말이 다시 나온다.") }
+            doc.translation.paragraphs[p.id] = TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done,
+                                                                   alignment: .sentence, sentences: sentences, provider: "test", model: nil,
+                                                                   promptVersion: TranslationPrompt.version)
+        }
+        _ = try TranslatedPDFRenderer.render(document: doc, layout: layout, pdfURL: dir.appendingPathComponent("paper.pdf"), directory: dir)
+        let index = try LayoutRenderIndex.load(from: dir)
+        XCTAssertTrue(index.knowsWords)
+        XCTAssertLessThan(index.units.values.filter(\.overflow).count, 2)
+        for t in index.targets {
+            let lines = try XCTUnwrap(t.lines)
+            XCTAssertEqual(lines.count, t.rects.count)
+            for (line, place) in zip(lines, t.rects) {
+                XCTAssertEqual(line.x.count, line.text.count + 1)
+                XCTAssertEqual(line.x, line.x.sorted())
+                XCTAssertGreaterThan(line.x[0], place.x - 2); XCTAssertLessThan(line.x.last ?? .infinity, place.x + place.w + 2)
+            }
+            let drawn = NotePiece.key(lines.map(\.text).joined()), whole = NotePiece.key(doc.translation.paragraphs[t.paragraphID]!.sentences[t.index].ko)
+            // The title has one line only: what does not fit is not drawn.
+            if index.units[t.paragraphID]?.overflow == true { XCTAssertTrue(whole.starts(with: drawn)) } else { XCTAssertEqual(drawn, whole) }
+        }
+
+        // A drag over "한국어 번역" of the second sentence of a paragraph, though the first has the same words.
+        let t = try XCTUnwrap(index.targets.first { $0.paragraphID == "p2" && $0.index == 1 } ?? index.targets.first { $0.index == 1 }), id = t.paragraphID
+        let l = try XCTUnwrap(t.lines?.firstIndex { $0.text.contains("한국어") }), line = t.lines![l]
+        let start = line.text.distance(from: line.text.startIndex, to: line.text.range(of: "한국어")!.lowerBound)
+        let y = t.rects[l].y + t.rects[l].h / 2, page = t.rects[l].page
+        let from = CGPoint(x: line.x[start] + 0.5, y: y), to = CGPoint(x: line.x[start + 3] + 0.5, y: y)
+        for (a, b) in [(from, to), (to, from)] {
+            let picked = index.selection(from: (page, a), to: (page, b))
+            XCTAssertEqual(picked.pieces.map(\.text), ["한국어"])
+            XCTAssertEqual(picked.pieces.first?.paragraphID, id)
+            XCTAssertEqual(picked.pieces.first?.side, .ko)
+            XCTAssertEqual(picked.sentenceIDs, t.src)
+            let places = index.places(of: try XCTUnwrap(picked.pieces.first))
+            XCTAssertEqual(places.count, 1)
+            XCTAssertEqual(places[0].x, line.x[start], accuracy: 0.01)
+            XCTAssertEqual(places[0].w, line.x[start + 3] - line.x[start], accuracy: 0.01)
+        }
+        XCTAssertEqual(index.selection(from: (page, from), to: (page, from)).pieces, [], "a click is not a selection")
+        XCTAssertEqual(index.places(of: NotePiece(paragraphID: id, side: .ko, text: "없는 말")), [])
+
+        // The original: words over a line break.
+        let original = try XCTUnwrap(PDFDocument(url: url)), words = PDFWords(original)
+        let found = try XCTUnwrap(original.findString("retain set, where", withOptions: []).first ?? original.findString("typically define", withOptions: []).first)
+        let pieces = words.pieces(of: found, in: index)
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(pieces.first?.side, .src)
+        XCTAssertEqual(pieces.first.map { String(NotePiece.key($0.text)) }, String(NotePiece.key(found.string ?? "")))
+        let rects = words.places(of: try XCTUnwrap(pieces.first), in: index)
+        XCTAssertFalse(rects.isEmpty)
+        let bounds = found.bounds(for: original.page(at: 0)!)
+        XCTAssertTrue(rects.allSatisfy { bounds.insetBy(dx: -2, dy: -3).contains($0.rect) })
+        XCTAssertEqual(words.places(of: NotePiece(paragraphID: "nowhere", side: .src, text: "retain set"), in: index), [])
+
+        // A PDF from before 0.0.6 has no words: it is written again.
+        var older = index
+        for i in older.targets.indices { older.targets[i].lines = nil }
+        XCTAssertFalse(older.knowsWords)
+        XCTAssertEqual(older.selection(from: (page, from), to: (page, to)).pieces, [])
+    }
 }

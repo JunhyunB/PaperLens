@@ -14,8 +14,8 @@ protocol ReaderControllerDelegate: AnyObject {
     /// "다시 받기" on a figure whose file is missing.
     func readerDidAskForImages()
     /// The reader chose "메모" or "질문" for a selection.
-    func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String)
-    /// A click on a highlighted sentence; `marks` are "memo:<id>" / "ask:<id>".
+    func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece])
+    /// A click on coloured words; `marks` are "memo:<id>" / "ask:<id>".
     func readerDidClickMarks(_ marks: [String])
     /// "여기까지 읽음" under a paragraph; nil takes the line away.
     func readerDidBookmark(_ paragraphID: String?)
@@ -54,7 +54,7 @@ final class ReaderController: NSObject, ObservableObject {
 
     // MARK: JS API
 
-    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String, crumb: [String] = [], marks: String = "[]",
+    func load(document: PaperDocument, basePath: URL, mode: String, fontSize: Int, theme: String, font: String, crumb: [String] = [], marks: String = "[]",
               bookmark: BookmarkLine? = nil) {
         marksJSON = marks
         self.bookmark = bookmark
@@ -62,7 +62,7 @@ final class ReaderController: NSObject, ObservableObject {
         let json = String(decoding: data, as: UTF8.self)
         var base = basePath.absoluteString
         if !base.hasSuffix("/") { base += "/" }
-        let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)), crumb: \(jsArray(crumb)) }"
+        let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)), font: \(jsString(font)), crumb: \(jsArray(crumb)) }"
         let js = "window.PaperLens.load(\(json), \(options)); window.PaperLens.setMarks(\(marksJSON));"
             // A paper opens where it was left.
             + " window.PaperLens.setBookmark(\(BookmarkLine.json(bookmark)), \(bookmark?.finished == false));"
@@ -78,6 +78,7 @@ final class ReaderController: NSObject, ObservableObject {
 
     func setMode(_ mode: String) { run("window.PaperLens.setMode(\(jsString(mode)));") }
     func setFontSize(_ px: Int) { run("window.PaperLens.setFontSize(\(px));") }
+    func setFont(_ font: String) { run("window.PaperLens.setFont(\(jsString(font)));") }
     func setTheme(_ theme: String) { run("window.PaperLens.setTheme(\(jsString(theme)));") }
     func setImagesComing(_ on: Bool) { run("window.PaperLens.setImagesComing(\(on));") }
     func setMarks(_ json: String) { marksJSON = json; run("window.PaperLens.setMarks(\(json));") }
@@ -89,14 +90,19 @@ final class ReaderController: NSObject, ObservableObject {
     func bookmarkHere() { run("window.PaperLens.bookmarkHere();") }
     func showBookmark() { run("window.PaperLens.showBookmark();") }
     func setCrumb(_ parts: [String]) { run("window.PaperLens.setCrumb(\(jsArray(parts)));") }
-    func scrollToSentence(_ paragraphID: String, _ sentenceIDs: [String]) {
-        run("window.PaperLens.scrollToSentence(\(jsString(paragraphID)), \(jsArray(sentenceIDs)));")
+    /// `note` ("memo:<id>"): the words it was made on; nil = the sentences themselves.
+    func scrollToSentence(_ paragraphID: String, _ sentenceIDs: [String], note: String? = nil) {
+        run("window.PaperLens.scrollToSentence(\(jsString(paragraphID)), \(jsArray(sentenceIDs)), \(jsString(note ?? "")));")
     }
     func rest(_ on: Bool) { webView.rest(on) }
     func scrollToParagraph(_ id: String) { run("window.PaperLens.scrollToParagraph(\(jsString(id)));") }
 
     private func run(_ js: String) {
-        guard pageLoaded else { return }
+        guard pageLoaded else {
+            // Something was changed before the page is there: it follows the paper that waits.
+            if let waiting = pendingLoad { pendingLoad = waiting + " " + js }
+            return
+        }
         webView.evaluateJavaScript(js) { _, error in
             if let error { NSLog("reader js error: \(error.localizedDescription)") }
         }
@@ -127,7 +133,7 @@ final class ReaderController: NSObject, ObservableObject {
         case "annotate":
             if let id = dict["id"] as? String, let action = dict["action"] as? String {
                 delegate?.readerDidAnnotate(action: action, paragraphID: id, sentenceIDs: dict["sids"] as? [String] ?? [],
-                                            quote: dict["quote"] as? String ?? "")
+                                            quote: dict["quote"] as? String ?? "", pieces: NotePiece.list(dict["pieces"]))
             }
         case "markClick": delegate?.readerDidClickMarks(dict["marks"] as? [String] ?? [])
         case "bookmark": delegate?.readerDidBookmark(dict["id"] as? String)

@@ -42,35 +42,58 @@ extension AppSettings {
 }
 
 /// The entries of a model menu: what the tool offers now, and the chosen model even when the tool does not list it.
-struct ModelChoices: View {
-    let list: ModelList?
-    let chosen: String
-    /// Whether "no model named" is offered.
-    var allowsDefault = true
-    /// Codex can also list models of other providers.
-    var otherProviders = false
+struct ModelSection: Identifiable {
+    struct Item: Identifiable {
+        let id: String, name: String
+        /// What "CLI 기본값" or a moving name means right now.
+        var detail: String? = nil
+        var label: String { detail.map { id.isEmpty ? "\(name) (\($0))" : "\(name) · 지금 \($0)" } ?? name }
+    }
+    enum Kind { case standard, moving, fixed, other }
+    let id: Int
+    let kind: Kind
+    var title: String?
+    let items: [Item]
 
-    var body: some View {
+    /// - allowsDefault: whether "no model named" is offered. otherProviders: Codex can also list models of other providers.
+    /// - entry: puts the levels of one model (Antigravity) into one entry, and says which level that entry picks.
+    static func all(of list: ModelList?, chosen: String, allowsDefault: Bool = true, otherProviders: Bool = false,
+                    entry: (([ModelOption]) -> ModelOption?)? = nil) -> [ModelSection] {
         let models = (list?.models ?? []).filter { $0.group == nil || otherProviders || $0.id == chosen }
         let moving = models.filter { $0.current != nil }
         let fixed = models.filter { $0.current == nil && $0.group == nil }
+        var out: [ModelSection] = []
+        func add(_ kind: Kind, _ title: String?, _ items: [Item]) { if !items.isEmpty { out.append(ModelSection(id: out.count, kind: kind, title: title, items: items)) } }
         if allowsDefault || chosen.isEmpty {
-            Text("CLI 기본값" + (allowsDefault ? list?.defaultModel.map { " (\($0))" } ?? "" : "")).tag("")
+            add(.standard, nil, [Item(id: "", name: "CLI 기본값", detail: allowsDefault ? list?.defaultModel : nil)])
         }
-        if !moving.isEmpty {
-            Section("항상 최신") { ForEach(moving) { Text("\($0.id) · 지금 \($0.current ?? "")").tag($0.id) } }
-        }
-        if moving.isEmpty {
-            Divider()
-            ForEach(fixed) { Text($0.displayName).tag($0.id) }
-        } else {
-            Section("버전 고정") { ForEach(fixed) { Text($0.displayName).tag($0.id) } }
-        }
-        ForEach(Array(Set(models.compactMap(\.group))).sorted(), id: \.self) { group in
-            Section(group) { ForEach(models.filter { $0.group == group }) { Text($0.id).tag($0.id) } }
-        }
-        if !chosen.isEmpty, !models.contains(where: { $0.id == chosen }) {
-            Section("직접 입력") { Text(chosen).tag(chosen) }
+        add(.moving, "항상 최신", moving.map { Item(id: $0.id, name: $0.id, detail: $0.current) })
+        var seen = Set<String>()
+        add(.fixed, moving.isEmpty ? nil : "버전 고정", fixed.compactMap { m in
+            guard let entry, let family = m.family else { return Item(id: m.id, name: m.displayName) }
+            guard seen.insert(family).inserted, let pick = entry(fixed.filter { $0.family == family }) else { return nil }
+            return Item(id: pick.id, name: family)
+        })
+        for group in Set(models.compactMap(\.group)).sorted() { add(.other, group, models.filter { $0.group == group }.map { Item(id: $0.id, name: $0.id) }) }
+        if !chosen.isEmpty, !models.contains(where: { $0.id == chosen }) { add(.other, "직접 입력", [Item(id: chosen, name: chosen)]) }
+        return out
+    }
+}
+
+struct ModelChoices: View {
+    let list: ModelList?
+    let chosen: String
+    var allowsDefault = true
+    var otherProviders = false
+
+    var body: some View {
+        ForEach(ModelSection.all(of: list, chosen: chosen, allowsDefault: allowsDefault, otherProviders: otherProviders)) { section in
+            if let title = section.title {
+                Section(title) { ForEach(section.items) { Text($0.label).tag($0.id) } }
+            } else {
+                if section.id > 0 { Divider() }
+                ForEach(section.items) { Text($0.label).tag($0.id) }
+            }
         }
     }
 }
@@ -82,12 +105,11 @@ struct EffortChoices: View {
     let chosen: String
 
     var body: some View {
-        let known = list?.option(model)?.efforts ?? []
-        let efforts = known.isEmpty ? list?.models.first { !$0.efforts.isEmpty }?.efforts ?? [] : known
+        let efforts = list?.efforts(for: model) ?? []
         Text("CLI 기본값" + (list?.defaultEffort.map { " (\($0))" } ?? "")).tag("")
         ForEach(efforts, id: \.self) { Text($0).tag($0) }
         if !chosen.isEmpty, !efforts.contains(chosen) {
-            Text(known.isEmpty ? chosen : "\(chosen) (이 모델에는 없음)").tag(chosen)
+            Text(list?.option(model) == nil ? chosen : "\(chosen) (이 모델에는 없음)").tag(chosen)
         }
     }
 }

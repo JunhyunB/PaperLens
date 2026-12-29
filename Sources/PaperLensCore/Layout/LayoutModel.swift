@@ -162,10 +162,20 @@ public struct LayoutRenderIndex: Codable, Hashable, Sendable {
         public var index: Int
         public var src: [String]
         public var rects: [PageRect]
+        /// What is drawn in each rectangle (see LayoutWords.swift). nil in PDFs from before 0.0.6.
+        public var lines: [Line]?
 
-        public init(paragraphID: String, index: Int, src: [String], rects: [PageRect]) {
-            self.paragraphID = paragraphID; self.index = index; self.src = src; self.rects = rects
+        public init(paragraphID: String, index: Int, src: [String], rects: [PageRect], lines: [Line]? = nil) {
+            self.paragraphID = paragraphID; self.index = index; self.src = src; self.rects = rects; self.lines = lines
         }
+    }
+
+    /// The characters of a line and where each begins on the page, plus the end of the last one.
+    public struct Line: Codable, Hashable, Sendable {
+        public var text: String
+        public var x: [Double]
+
+        public init(text: String, x: [Double]) { self.text = text; self.x = x }
     }
 
     public struct UnitInfo: Codable, Hashable, Sendable {

@@ -17,7 +17,8 @@ public enum ReaderBundle {
     public static func version() throws -> String {
         let root = try resourceURL()
         var data = Data()
-        for name in ["reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css"] {
+        for name in ["marks.js", "reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css",
+                     "chat.js", "chat.css", "chat.html", "marked/marked.umd.js"] {
             data.append((try? Data(contentsOf: root.appendingPathComponent(name))) ?? Data())
         }
         return String(Hashing.sha256(data).prefix(12))
@@ -63,6 +64,7 @@ public enum ReaderBundle {
         <link rel="stylesheet" href="\(readerHref)/drawing.css">
         <script src="\(readerHref)/katex/katex.min.js"></script>
         <script>window.__PAPERLENS_BOOT__ = { document: \(jsonText), options: { basePath: "./", mode: "\(mode)", embedded: false } };</script>
+        <script src="\(readerHref)/marks.js"></script>
         <script src="\(readerHref)/reader.js"></script>
         </head>
         <body>
