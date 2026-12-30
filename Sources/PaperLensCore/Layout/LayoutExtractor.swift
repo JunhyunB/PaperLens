@@ -81,7 +81,7 @@ public enum LayoutExtractor {
             if !vertical, b.width > 0.08 * box.width, location >= 0, text.contains(" ") {
                 // Words separated by big gaps: a table row, or a body line with a margin line number
                 // (review drafts). Drop margin numbers; what is left decides.
-                var segments = wordSegments(page: page, start: location, text: text)
+                var segments = wordSegments(page: page, start: location, text: text, gap: max(14, 1.3 * size))
                 if segments.count >= 2 {
                     func isMarginNumber(_ seg: Segment) -> Bool {
                         seg.text.count <= 4 && seg.text.allSatisfy(\.isNumber) && seg.rect.width < 3 * size
@@ -115,8 +115,9 @@ public enum LayoutExtractor {
         var range: NSRange
     }
 
-    /// Words of a line grouped into segments; a new segment starts after a horizontal gap over 14pt.
-    static func wordSegments(page: PDFPage, start: Int, text: String) -> [Segment] {
+    /// Words of a line grouped into segments; a new segment starts after a horizontal gap over `gap`. In a large heading
+    /// the space after the number ("A  Proofs") is wider than 14pt already.
+    static func wordSegments(page: PDFPage, start: Int, text: String, gap: CGFloat = 14) -> [Segment] {
         var segments: [Segment] = []
         var offset = 0
         for word in text.split(separator: " ", omittingEmptySubsequences: false) {
@@ -126,7 +127,7 @@ public enum LayoutExtractor {
             let wb = sel.bounds(for: page)
             guard wb.width > 0 else { continue }
             let range = NSRange(location: start + offset, length: length)
-            if var last = segments.last, wb.minX - last.rect.maxX <= 14 {
+            if var last = segments.last, wb.minX - last.rect.maxX <= gap {
                 last.text += " " + word
                 last.rect = last.rect.union(wb)
                 last.range = NSRange(location: last.range.location, length: range.location + range.length - last.range.location)
@@ -281,6 +282,8 @@ public enum LayoutExtractor {
 
     static let referencesHeading = try! NSRegularExpression(pattern: "^(references|bibliography)\\s*$", options: [.caseInsensitive])
     static let referenceEntry = try! NSRegularExpression(pattern: "^(\\[\\d+\\]|\\d+\\.)\\s")
+    /// "Appendix", "6 APPENDIX", "A PROOFS", "B.1 SETUP"; not "A. VASWANI, N. SHAZEER".
+    static let appendixHeading = try! NSRegularExpression(pattern: "^(\\d+\\.?\\s+)?(?i:appendix|appendices|supplementary|supplemental)\\b|^[A-Z](\\.\\d+)*\\s+\\S|^[A-Z](\\.\\d+)*\\.\\s+[^,]+$")
     static let pageNumber = try! NSRegularExpression(pattern: "^(page\\s+)?\\d{1,4}(\\s*(of|/)\\s*\\d{1,4})?$", options: [.caseInsensitive])
 
     /// Tokens that read as words: three or more letters, or a lowercase two-letter word ("is", "of").
@@ -297,6 +300,38 @@ public enum LayoutExtractor {
         let chars = text.filter { !$0.isWhitespace }
         guard !chars.isEmpty else { return 0 }
         return Double(chars.filter { $0.isLetter }.count) / Double(chars.count)
+    }
+
+    /// "A PROOFS" or a bold "B.1 Setup". Small capitals (ICLR) count with their small size, so size alone does not tell.
+    static func isAppendixHeading(_ b: LayoutBlock) -> Bool {
+        let capitals = !b.text.contains(where: \.isLowercase) && b.text.split(separator: " ").contains { $0.filter(\.isLetter).count >= 3 }
+        return (b.bold || capitals) && appendixHeading.firstMatch(in: b.text, range: NSRange(b.text.startIndex..., in: b.text)) != nil
+    }
+
+    static func endsReferences(_ b: LayoutBlock, words: Int, bodyFontSize: Double) -> Bool {
+        guard b.lines.count <= 2, !b.text.contains("("), !b.text.lowercased().contains("et al"),
+              referenceEntry.firstMatch(in: b.text, range: NSRange(b.text.startIndex..., in: b.text)) == nil else { return false }
+        return b.fontSize > bodyFontSize + 0.8 && words <= 10 || words <= 16 && isAppendixHeading(b)
+    }
+
+    /// The line at the top of a page that comes back on other pages ("Published as a conference paper at ...").
+    static func runningHeads(in blocks: [LayoutBlock], pages: [LayoutPage]) -> [Int: LayoutBlock] {
+        func bare(_ s: String) -> String { s.filter { !$0.isNumber && !$0.isWhitespace } }
+        let heights = Dictionary(pages.map { ($0.index, $0.height) }, uniquingKeysWith: { a, _ in a })
+        var tops: [Int: LayoutBlock] = [:]
+        for b in blocks where b.lines.count == 1 && b.rect.minY > 0.9 * (heights[b.page] ?? .infinity) {
+            if tops[b.page].map({ $0.rect.minY < b.rect.minY }) ?? true { tops[b.page] = b }
+        }
+        let seen = Dictionary(grouping: tops.values, by: { bare($0.text) }).filter { $0.key.count > 3 && $0.value.count >= 3 }
+        var out = tops.filter { seen[bare($0.value.text)] != nil }
+        // PDFKit sometimes gives the head of a page the bounds of a picture below it. The words tell, the place is that of the others.
+        for b in blocks where b.lines.count == 1 && out[b.page] == nil && b.rect.height > 3 * b.fontSize {
+            guard let other = seen[bare(b.text)]?.first else { continue }
+            var head = b
+            head.rect = other.rect
+            out[b.page] = head
+        }
+        return out
     }
 
     /// Assigns roles and the translate flag. `bodyFontSize` is the document's dominant size.
@@ -321,10 +356,8 @@ public enum LayoutExtractor {
                 continue
             }
             if inReferences {
-                // Leave the bibliography alone until an appendix heading in a larger font shows up.
-                let isHeading = b.fontSize > bodyFontSize + 0.8 && words <= 10 && b.lines.count <= 2
-                    && referenceEntry.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil
-                if isHeading, !lower.contains("et al"), !text.contains("(") {
+                // Leave the bibliography alone until a larger heading or an appendix shows up.
+                if endsReferences(b, words: words, bodyFontSize: bodyFontSize) {
                     inReferences = false
                 } else {
                     b.role = .reference; b.translate = false
@@ -373,6 +406,17 @@ public enum LayoutExtractor {
         frontMatter(&blocks)
     }
 
+    /// Text beside a caption goes on beside its figure or table (one that text flows around). What is left of the region.
+    static func besideText(_ region: CGRect, caption: LayoutBlock, blocks: [LayoutBlock]) -> CGRect {
+        var left = region.minX, right = region.maxX
+        for b in blocks where b.page == caption.page && b.id != caption.id && [.body, .caption, .figure].contains(b.role) && realWords(b.text) >= 5
+            && b.rect.minY < caption.rect.maxY && b.rect.maxY > caption.rect.minY {
+            if b.rect.maxX < caption.rect.minX { left = max(left, b.rect.maxX + 4) }
+            if b.rect.minX > caption.rect.maxX { right = min(right, b.rect.minX - 4) }
+        }
+        return right - left > 20 ? CGRect(x: left, y: region.minY, width: right - left, height: region.height) : region
+    }
+
     /// Text that lies inside a figure region (above a "Figure N" caption) or a table region
     /// (below a "Table N" caption) is part of the graphic and stays as it is. The region runs from
     /// the caption to the nearest real paragraph in the caption's column, or to the page margin.
@@ -388,7 +432,7 @@ public enum LayoutExtractor {
                 $0.page == caption.page && $0.id != caption.id && $0.role == .body && rows(of: $0.lines.map(\.rect)).count >= 3
                     && $0.rect.width > 0.7 * col.width && $0.rect.midX >= col.minX - 4 && $0.rect.midX <= col.maxX + 4
             }
-            let region: CGRect
+            var region: CGRect
             switch info.0 {
             case .figure:
                 let top = stops.filter { $0.rect.minY >= caption.rect.maxY - 1 }.map(\.rect.minY).min() ?? (box.maxY - 20)
@@ -398,6 +442,9 @@ public enum LayoutExtractor {
                 region = CGRect(x: col.minX - 2, y: bottom + 2, width: col.width + 4, height: caption.rect.minY - bottom - 4)
             }
             guard region.height >= 20 else { continue }
+            // Beside another caption stands a figure or a table, too, and no running text.
+            let paired = blocks.contains { $0.role == .caption && $0.page == caption.page && $0.id != caption.id && $0.rect.minY < caption.rect.maxY && $0.rect.maxY > caption.rect.minY }
+            if !paired { region = besideText(region, caption: caption, blocks: blocks) }
             if ProcessInfo.processInfo.environment["PAPERLENS_LAYOUTDEBUG"] != nil {
                 print("figure region p\(caption.page) \(caption.id) '\(caption.text.prefix(30))' kind=\(info.0) region=[\(Int(region.minX))..\(Int(region.maxX)) x \(Int(region.minY))..\(Int(region.maxY))]")
             }
@@ -493,6 +540,9 @@ public enum LayoutExtractor {
             pageColumns[index] = cols
             allBlocks.append(contentsOf: blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID))
         }
+        // Before the roles are given: a head read as text ends up in the sentence that goes on below it.
+        let heads = Set(runningHeads(in: allBlocks, pages: pages).values.map(\.id))
+        for i in allBlocks.indices where heads.contains(allBlocks[i].id) { allBlocks[i].role = .meta; allBlocks[i].translate = false }
         let titleNorm = PDFImporter.titleGuess(document: document).map(NormalizedText.normalizeQuery)
         classify(&allBlocks, bodyFontSize: bodyFontSize, titleNorm: titleNorm)
         markFigureText(&allBlocks, pageBoxes: pageBoxes, pageColumns: pageColumns)

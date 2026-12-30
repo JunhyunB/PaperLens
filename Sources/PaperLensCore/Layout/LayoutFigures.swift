@@ -16,7 +16,7 @@ public struct LayoutFigure: Hashable, Sendable {
 public enum LayoutFigures {
     public static func find(in model: LayoutModel, pdf: PDFDocument) -> [LayoutFigure] {
         let units = Dictionary(model.units.flatMap { u in u.blockIDs.map { ($0, u.paragraphID) } }, uniquingKeysWith: { a, _ in a })
-        let heads = runningHeads(model)
+        let heads = LayoutExtractor.runningHeads(in: model.blocks, pages: model.pages)
         var out: [LayoutFigure] = []
         for (index, blocks) in Dictionary(grouping: model.blocks, by: \.page).sorted(by: { $0.key < $1.key }) {
             let captions = blocks.compactMap { b in b.role == .caption ? PDFFigureExtractor.captionInfo(b.text).map { (b, $0.0, $0.1) } : nil }
@@ -25,14 +25,18 @@ public enum LayoutFigures {
             // Other captions end a figure, too, and so do the tables between them.
             var taken = captions.map(\.0.rect) + captions.filter { $0.1 == .table }.compactMap { layout.figureRegion(for: $0.0.rect, kind: .table) }
             for (block, kind, number) in captions.sorted(by: { $0.0.rect.maxY < $1.0.rect.maxY }) where kind == .figure {
-                guard let captionID = units[block.id], var region = layout.figureRegion(for: block.rect, kind: .figure, taken: taken.filter { $0 != block.rect }) else { continue }
-                if let head = heads[index], head.minY > region.midY { region.size.height = min(region.maxY, head.minY - 8) - region.minY }
+                guard let captionID = units[block.id], var region = layout.figureRegion(for: block.rect, kind: .figure, taken: taken.filter { $0 != block.rect }, toPageTop: true) else { continue }
                 // A caption as wide as its column says where the column ends: nothing of the other one gets in.
                 if block.rect.width > 0.8 * region.width {
                     region = region.intersection(CGRect(x: block.rect.minX - 10, y: region.minY, width: block.rect.width + 20, height: region.height))
                 }
-                guard let raster = Raster(region, of: page) else { continue }
-                region = belowText(region, blocks: blocks.filter { $0.id != block.id }, column: block.rect, raster: raster)
+                region = LayoutExtractor.besideText(region, caption: block, blocks: blocks)
+                let head = heads[index], ceiling = head.map { $0.rect.minY - 8 } ?? page.bounds(for: .mediaBox).maxY - 20
+                guard ceiling > region.minY, let raster = Raster(CGRect(x: region.minX, y: region.minY, width: region.width, height: ceiling - region.minY), of: page) else { continue }
+                region.size.height = raster.boxTop(at: min(region.maxY, ceiling)) - region.minY
+                guard let top = raster.ink(in: region)?.maxY else { continue }
+                region.size.height = min(region.maxY, top + 8) - region.minY
+                region = belowText(region, blocks: blocks.filter { $0.id != block.id && $0.id != head?.id }, column: block.rect, raster: raster)
                 guard region.height >= 30, let inked = raster.ink(in: region) else { continue }
                 taken.append(inked)
                 out.append(LayoutFigure(id: "pdf\(out.count + 1)", label: "Figure " + number, page: index, rect: inked, captionID: captionID))
@@ -48,7 +52,7 @@ public enum LayoutFigures {
     }
 
     /// Takes headings, authors and short paragraphs off the top of a region: text that stands on white, begins at the
-    /// edge of the column, and has nothing of the figure above it.
+    /// edge of the column, and has nothing of the figure above or beside it.
     private static func belowText(_ region: CGRect, blocks: [LayoutBlock], column: CGRect, raster: Raster) -> CGRect {
         var out = region
         let inside = blocks.filter { $0.rect.midY > region.minY && $0.rect.minY < region.maxY && $0.rect.maxX > region.minX && $0.rect.minX < region.maxX }
@@ -60,24 +64,13 @@ public enum LayoutFigures {
             case .meta: isText = true
             case .heading: isText = atEdge
             case .body: isText = atEdge && shared > 0.35 * region.width
-            case .figure: isText = atEdge && words >= 4 && shared > 0.35 * region.width
+            case .figure: isText = atEdge && (words >= 4 && shared > 0.35 * region.width || LayoutExtractor.isAppendixHeading(b))
             default: isText = false
             }
-            guard isText, out.maxY - b.rect.maxY < 45, raster.isWhite(around: b.rect) else { break }
+            guard isText, out.maxY - b.rect.maxY < 45, raster.isWhite(around: b.rect), raster.onlyText(beside: b.rect, inside.map(\.rect)) else { break }
             out.size.height = max(0, min(out.maxY, b.rect.minY - 2) - out.minY)
         }
         return out
-    }
-
-    /// The line at the top of a page that comes back on other pages.
-    private static func runningHeads(_ model: LayoutModel) -> [Int: CGRect] {
-        func bare(_ s: String) -> String { s.filter { !$0.isNumber && !$0.isWhitespace } }
-        var tops: [Int: LayoutBlock] = [:]
-        for b in model.blocks where b.lines.count == 1 && b.rect.minY > 0.9 * (model.pages.first { $0.index == b.page }?.height ?? .infinity) {
-            if tops[b.page].map({ $0.rect.minY < b.rect.minY }) ?? true { tops[b.page] = b }
-        }
-        let seen = Dictionary(grouping: tops.values, by: { bare($0.text) }).filter { $0.key.count > 3 && $0.value.count >= 3 }
-        return tops.filter { seen[bare($0.value.text)] != nil }.mapValues(\.rect)
     }
 
     /// A region of a page in grey, for telling ink from paper.
@@ -114,10 +107,30 @@ public enum LayoutFigures {
             }
         }
 
+        /// Lines that run through the top of a region are the sides of a box around it (a prompt, an example). Where they end.
+        func boxTop(at y: CGFloat) -> CGFloat {
+            var r = row(y)
+            let sides = (0..<w).filter { x in (r..<min(h, r + 6)).allSatisfy { pixels[$0 * w + x] < 245 } }
+            guard !sides.isEmpty, sides.count < w / 10 else { return y }
+            while r > 0, sides.contains(where: { pixels[(r - 1) * w + $0] < 245 }) { r -= 1 }
+            return region.maxY - CGFloat(r) / scale
+        }
+
+        /// Nothing but text stands left and right of a line: no axis, bar or side of a box. What has one belongs to the figure.
+        func onlyText(beside rect: CGRect, _ texts: [CGRect]) -> Bool {
+            let rows = row(rect.maxY)...row(rect.minY)
+            let near = texts.filter { $0.minY < rect.maxY && $0.maxY > rect.minY }.map { column($0.minX - 3)...column($0.maxX + 3) }
+            return (0..<w).allSatisfy { x in near.contains { $0.contains(x) } || !rows.contains { pixels[$0 * w + x] < 245 } }
+        }
+
         /// The part of `rect` that is not white, with a little room around it.
         func ink(in rect: CGRect) -> CGRect? {
             var minX = w, maxX = -1, minY = h, maxY = -1
-            let rows = row(rect.maxY)...row(rect.minY)
+            var rows = row(rect.maxY)...row(rect.minY)
+            // A thin line alone at the top is the rule of the page head.
+            func isBlank(_ y: Int) -> Bool { !(0..<w).contains { pixels[y * w + $0] < 245 } }
+            if let from = rows.first(where: { !isBlank($0) }), let below = (from...rows.upperBound).first(where: isBlank), below - from <= Int(3 * scale),
+               (below...min(rows.upperBound, below + Int(8 * scale))).allSatisfy(isBlank) { rows = below...rows.upperBound }
             // A narrow strip cut off by the edge, with a gap after it, belongs to the other column.
             let used = (0..<w).map { x in rows.contains { pixels[$0 * w + x] < 245 } }
             func strip(_ columns: [Bool]) -> Int {

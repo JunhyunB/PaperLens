@@ -28,7 +28,8 @@ public enum PDFFigureExtractor {
     public static func captionInfo(_ text: String) -> (Kind, String)? {
         guard let m = captionAtStart.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let kr = Range(m.range(at: 1), in: text), let nr = Range(m.range(at: 2), in: text) else { return nil }
-        if text.split(separator: " ").count > 160 { return nil }
+        // "Figure 2. ..." may also be the end of a sentence and the rest of its paragraph; "Figure 2: ..." is a caption of any length.
+        if text[nr.upperBound...].drop(while: \.isWhitespace).first == ".", text.split(separator: " ").count > 160 { return nil }
         let kind: Kind = text[kr].lowercased().hasPrefix("tab") ? .table : .figure
         return (kind, String(text[nr]))
     }
@@ -355,10 +356,11 @@ public enum PDFFigureExtractor {
         }
 
         /// Region above a figure caption (or below a table caption) up to the nearest body-text line.
-        /// Widens to the full text width when the other column is empty beside it.
-        func figureRegion(for caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect] = []) -> CGRect? {
+        /// Widens to the full text width when the other column is empty beside it. `toPageTop`: with no text above, a figure
+        /// has the whole page above its caption; else it ends where the wide lines of the page end, which may be its own words.
+        func figureRegion(for caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect] = [], toPageTop: Bool = false) -> CGRect? {
             var col = column(for: caption)
-            var region = regionInColumn(col, caption: caption, kind: kind, taken: taken)
+            var region = regionInColumn(col, caption: caption, kind: kind, taken: taken, toPageTop: toPageTop)
             guard var r = region else { return nil }
             // A full-width figure with a short caption: the caption is centered on the page (not on
             // its column) and no body text sits beside the region in the other column.
@@ -371,7 +373,7 @@ public enum PDFFigureExtractor {
                 let besides = bodyLines(in: other).filter { $0.maxY > r.minY && $0.minY < r.maxY }
                 if besides.isEmpty {
                     col = textArea
-                    region = regionInColumn(col, caption: caption, kind: kind, taken: taken)
+                    region = regionInColumn(col, caption: caption, kind: kind, taken: taken, toPageTop: toPageTop)
                     if let full = region, full.height >= r.height * 0.8 { r = full }
                 }
             }
@@ -391,7 +393,7 @@ public enum PDFFigureExtractor {
             return "caption=\(r(caption)) col=\(r(col)) twoCol=\(twoColumn) tabularLines=\(tab)/\(lines.count) nearRuns=\(near)"
         }
 
-        private func regionInColumn(_ col: CGRect, caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect]) -> CGRect? {
+        private func regionInColumn(_ col: CGRect, caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect], toPageTop: Bool) -> CGRect? {
             // Paragraph runs and regions already cut out on this page both end a region.
             let overlapping = taken.filter { min($0.maxX, col.maxX) - max($0.minX, col.minX) > 12 }
             let body = stopLines(for: col) + overlapping
@@ -399,7 +401,7 @@ public enum PDFFigureExtractor {
             switch kind {
             case .figure:
                 let above = body.filter { $0.minY >= caption.maxY - 1 }
-                let top = above.map(\.minY).min() ?? min(box.maxY - 20, textArea.maxY + 8)
+                let top = above.map(\.minY).min() ?? (toPageTop ? box.maxY - 20 : min(box.maxY - 20, textArea.maxY + 8))
                 let region = CGRect(x: col.minX - 2, y: caption.maxY + pad, width: col.width + 4, height: top - caption.maxY - 2 * pad)
                 return region.height >= 40 ? region : nil
             case .table:

@@ -116,6 +116,136 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(LayoutFigures.find(in: LayoutExtractor.extract(document: pdf), pdf: pdf), [])
     }
 
+    // MARK: Appendices, page heads, more figures
+
+    private func block(_ text: String, size: Double = 10, bold: Bool = false) -> LayoutBlock {
+        let rect = CGRect(x: 72, y: 400, width: 400, height: 10)
+        let line = LayoutLine(rect: rect, text: text, location: 0, length: text.utf16.count, fontSize: size, bold: bold)
+        return LayoutBlock(id: text, page: 1, rect: rect, lines: [line], role: .body, translate: true, fontSize: size, linePitch: 12, centered: false, bold: bold, text: text)
+    }
+
+    func testAppendixEndsTheBibliography() {
+        func translatesAfter(_ heading: LayoutBlock) -> Bool {
+            var blocks = [block("References"), block("Ashish Vaswani, Noam Shazeer, and Niki Parmar. Attention is all you need. In NeurIPS, 2017."), heading,
+                          block("The model keeps the sum of both numbers as a rotation and reads it off again in its last layer.")]
+            LayoutExtractor.classify(&blocks, bodyFontSize: 10)
+            XCTAssertEqual(blocks[1].role, .reference)
+            return blocks[3].translate
+        }
+        // Small capitals come with the size of the small ones, below that of the text.
+        for text in ["A MATHEMATICAL STRUCTURE OF THE TRANSFORMER", "B.1 SETUP", "6 APPENDIX"] { XCTAssertTrue(translatesAfter(block(text, size: 9.5)), text) }
+        XCTAssertTrue(translatesAfter(block("C Proofs", bold: true)))
+        XCTAssertTrue(translatesAfter(block("Further Results", size: 12)))
+        for text in ["A. VASWANI, N. SHAZEER, AND N. PARMAR.", "A Mathematical Framework for Transformer Circuits.", "K V", "NEURIPS"] { XCTAssertFalse(translatesAfter(block(text, size: 9.5)), text) }
+    }
+
+    /// Pages of one column. `draw` gets the number of the page and sets text of a size into a rectangle.
+    private static func makePages(_ count: Int, _ draw: (Int, CGContext, (String, CGFloat, CGRect) -> Void) -> Void) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-pages-\(UUID().uuidString).pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGDataConsumer(url: url as CFURL).flatMap { CGContext(consumer: $0, mediaBox: &box, nil) })
+        for n in 0..<count {
+            ctx.beginPDFPage(nil)
+            draw(n, ctx) { text, size, rect in
+                let attr = NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("TimesNewRomanPSMT" as CFString, size, nil)])
+                ctx.textMatrix = .identity
+                CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(attr), CFRange(location: 0, length: 0), CGPath(rect: rect, transform: nil), nil), ctx)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return url
+    }
+
+    func testPageHeadsStayOutOfTheText() throws {
+        let words = Self.paragraphs[0].split(separator: " "), half = words.count / 2, head = "Published as a conference paper at TEST 2026"
+        let url = try Self.makePages(3) { n, _, text in
+            text(head, 10, CGRect(x: 72, y: 748, width: 468, height: 14))
+            // One sentence goes on from page to page.
+            text(n == 0 ? words[..<half].joined(separator: " ") : n == 1 ? words[half...].joined(separator: " ") : Self.paragraphs[1], 10, CGRect(x: 72, y: 600, width: 468, height: 120))
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try XCTUnwrap(PDFDocument(url: url)), layout = LayoutExtractor.extract(document: pdf)
+        XCTAssertEqual(layout.blocks.filter { $0.text == head }.map(\.translate), [false, false, false])
+        XCTAssertEqual(layout.units.map(\.blockIDs.count), [2, 1])
+        let paper = LayoutExtractor.buildPaper(layout: layout, document: pdf, id: "t", sourceURL: url)
+        XCTAssertFalse(paper.translatableParagraphs().contains { $0.id != paper.title.id && $0.text.contains("Published as") })
+    }
+
+    /// ICML puts the title of the paper on every page but the first, where it is the title.
+    func testTitleIsNoPageHead() throws {
+        let title = "The Hypothesis of This Test"
+        let url = try Self.makePages(4) { n, _, text in
+            text(title, n == 0 ? 14 : 9, CGRect(x: 72, y: n == 0 ? 680 : 748, width: 468, height: 20))
+            text(Self.paragraphs[n % 3], 10, CGRect(x: 72, y: 560, width: 468, height: 80))
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let heads = LayoutExtractor.extract(document: try XCTUnwrap(PDFDocument(url: url))).blocks.filter { $0.text == title }
+        XCTAssertEqual(heads.map(\.translate), [true, false, false, false])
+    }
+
+    /// A paragraph runs over two pages, its translation is done on the first: nothing of the English is left on the second.
+    func testShortTranslationsCoverTheWholeParagraph() throws {
+        let words = Self.paragraphs[0].split(separator: " "), half = words.count / 2, place = CGRect(x: 72, y: 600, width: 468, height: 120)
+        let url = try Self.makePages(2) { n, _, text in text((n == 0 ? words[..<half] : words[half...]).joined(separator: " "), 10, place) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("layout-short-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: dir) }
+        var (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        XCTAssertEqual(layout.units.map(\.blockIDs.count), [2])
+        let p = try XCTUnwrap(doc.paper.translatableParagraphs().last)
+        doc.translation.paragraphs[p.id] = TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done, alignment: .sentence,
+                                                               sentences: [TranslatedSentence(src: p.sentences.map(\.id), ko: "짧은 번역이다.")], provider: "test", model: nil, promptVersion: "t")
+        _ = try TranslatedPDFRenderer.render(document: doc, layout: layout, pdfURL: dir.appendingPathComponent("paper.pdf"), directory: dir)
+        let out = try XCTUnwrap(PDFDocument(url: dir.appendingPathComponent(TranslatedPDFRenderer.pdfFileName)))
+        func ink(_ page: Int) throws -> Int {
+            let c = try XCTUnwrap(CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8, bytesPerRow: 612, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            c.setFillColor(gray: 1, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: 612, height: 792))
+            try XCTUnwrap(out.page(at: page)).draw(with: .mediaBox, to: c)
+            return UnsafeBufferPointer(start: try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self), count: 612 * 792).count { $0 < 200 }
+        }
+        XCTAssertGreaterThan(try ink(0), 20)
+        XCTAssertEqual(try ink(1), 0)
+    }
+
+    /// The space after the number of a large heading is no gap between two cells.
+    func testNumberedHeadingsAreNoTableRows() throws {
+        let url = try Self.makePages(1) { _, _, text in
+            text("4", 14.4, CGRect(x: 72, y: 700, width: 20, height: 20))
+            text("Evaluation", 14.4, CGRect(x: 94.4, y: 700, width: 200, height: 20))
+            text(Self.paragraphs[0], 10, CGRect(x: 72, y: 600, width: 468, height: 90))
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let heading = try XCTUnwrap(LayoutExtractor.extract(document: try XCTUnwrap(PDFDocument(url: url))).blocks.first { $0.text.hasSuffix("Evaluation") })
+        XCTAssertEqual(heading.role, .heading)
+        XCTAssertTrue(heading.translate)
+    }
+
+    func testLongCaptions() {
+        let long = Array(repeating: "word", count: 170).joined(separator: " ")
+        XCTAssertNotNil(PDFFigureExtractor.captionInfo("Figure 1: " + long))
+        XCTAssertNil(PDFFigureExtractor.captionInfo("Figure 1. " + long), "may be the rest of a paragraph")
+        XCTAssertNotNil(PDFFigureExtractor.captionInfo("Figure 1. A short one"))
+    }
+
+    /// Nothing but the rule of the page head above it, a number on its axis at the edge of the column, text beside another one.
+    func testFiguresAtTheTopAndBesideText() throws {
+        let bars = [CGRect(x: 110, y: 560, width: 60, height: 150), CGRect(x: 300, y: 560, width: 60, height: 90)], small = CGRect(x: 340, y: 330, width: 150, height: 90)
+        let url = try Self.makePages(1) { _, ctx, text in
+            ctx.fill([CGRect(x: 72, y: 745, width: 468, height: 0.5)] + bars + [small])
+            text("100", 8, CGRect(x: 74, y: 698, width: 20, height: 12))
+            text("Figure 1: Two bars, explained in a caption that is about as wide as the whole column of the page it stands on.", 10, CGRect(x: 72, y: 520, width: 468, height: 26))
+            text(Self.paragraphs.joined(separator: " "), 10, CGRect(x: 72, y: 250, width: 230, height: 190))
+            text("Figure 2: A box beside the text.", 10, CGRect(x: 340, y: 300, width: 200, height: 14))
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try XCTUnwrap(PDFDocument(url: url)), layout = LayoutExtractor.extract(document: pdf), found = LayoutFigures.find(in: layout, pdf: pdf)
+        XCTAssertEqual(found.map(\.label), ["Figure 1", "Figure 2"])
+        XCTAssertEqual(layout.blocks.first { $0.text.hasPrefix("Large language models") }?.translate, true, "text beside a figure is no part of it")
+        let top = try XCTUnwrap(found.first).rect, beside = try XCTUnwrap(found.last).rect
+        XCTAssertTrue(bars.allSatisfy(top.contains) && top.minX < 80 && top.maxY < 740 && top.minY > 545, "\(top)")
+        XCTAssertTrue(beside.contains(small) && beside.minX > 302 && beside.maxY < 440, "\(beside)")
+    }
+
     // MARK: Titles in small caps (ICLR style): capitals in two font sizes
 
     private func runs(_ pairs: [(CGFloat, String)]) -> [PDFImporter.FontRun] { pairs.map { .init(size: $0.0, text: $0.1) } }

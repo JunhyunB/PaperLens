@@ -7,7 +7,7 @@ import AppKit
 /// painted over and refilled with the translation (shrunk until it fits), and writes the render
 /// index that maps sentences to rectangles on both sides.
 public enum TranslatedPDFRenderer {
-    public static let version = "render-3"
+    public static let version = "render-4"
     public static let pdfFileName = "translated.pdf"
 
     public struct Options: Sendable {
@@ -226,10 +226,11 @@ public enum TranslatedPDFRenderer {
                     rect.origin.y -= 0.5; rect.size.height += 1
                     if i == segment.blocks.count - 1, extended { rect.origin.y -= extensions[si]; rect.size.height += extensions[si] }
                     let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: start, length: 0), CGPath(rect: rect, transform: nil), nil)
-                    let visible = CTFrameGetVisibleStringRange(frame)
                     allFrames.append(PlacedFrame(block: block, page: block.page, rect: rect, cover: block.rect.insetBy(dx: -1.5, dy: -1.5), frame: frame))
+                    // Blocks after the end of the translation stay empty, but their English is painted over all the same.
+                    guard start < total else { continue }
+                    let visible = CTFrameGetVisibleStringRange(frame)
                     start = visible.location + visible.length
-                    if start >= total { break }
                 }
                 if start < total { allFit = false }
             }
