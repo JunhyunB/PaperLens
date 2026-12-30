@@ -242,7 +242,8 @@ extension AppStore {
     }
 
     func updateMemo(_ memoID: String, text: String) {
-        guard let id = panel.paperID, notes(for: id).memos.first(where: { $0.id == memoID })?.text != text else { return }
+        // A card hands its words over when it loses the keyboard, and by then another paper may be open.
+        guard let id = notesCache.first(where: { $0.value.memos.contains { $0.id == memoID } })?.key, notes(for: id).memos.first(where: { $0.id == memoID })?.text != text else { return }
         changeNotes(id) { n in
             guard let i = n.memos.firstIndex(where: { $0.id == memoID }) else { return }
             n.memos[i].text = text
