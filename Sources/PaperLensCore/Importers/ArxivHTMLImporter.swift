@@ -37,7 +37,7 @@ public struct ArxivHTMLImporter: Sendable {
                     continue
                 }
                 guard html.contains("ltx_document"), html.contains("ltx_para") || html.contains("ltx_p") else {
-                    errors.append("\(url.host ?? ""): LaTeXML 문서가 아님")
+                    errors.append(L("\(url.host ?? ""): not a LaTeXML document"))
                     continue
                 }
                 return Fetched(html: html, finalURL: http.url ?? url, source: source)
@@ -51,13 +51,13 @@ public struct ArxivHTMLImporter: Sendable {
     /// Full import: fetch, parse, download images, write files. Returns the document.
     public func importPaper(id: ArxivID, into directory: URL, options: Options = Options(),
                             log: (@Sendable (String) -> Void)? = nil) async throws -> PaperDocument {
-        log?("HTML 가져오는 중: \(id)")
+        log?(L("Getting the HTML: \(id)"))
         let fetched = try await fetchHTML(for: id)
-        log?("소스: \(fetched.source.rawValue) (\(fetched.finalURL.absoluteString))")
+        log?(L("Source: \(fetched.source.rawValue) (\(fetched.finalURL.absoluteString))"))
 
         let result = try LaTeXMLParser().parse(html: fetched.html, baseURL: fetched.finalURL, source: fetched.source, arxivId: id)
         var paper = result.paper
-        for w in result.warnings { log?("경고: \(w)") }
+        for w in result.warnings { log?(L("Warning: \(w)")) }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
@@ -68,10 +68,10 @@ public struct ArxivHTMLImporter: Sendable {
         }
 
         if options.downloadImages, !result.downloads.isEmpty {
-            log?("그림 \(result.downloads.count)개 다운로드")
+            log?(L("Downloaded \(result.downloads.count, "figure")"))
             let failed = await images.fetch(result.downloads, into: directory)
             try Task.checkCancellation()
-            for f in failed { log?("경고: 그림 실패 \(f.url.lastPathComponent): \(f.reason)") }
+            for f in failed { log?(L("Warning: figure failed \(f.url.lastPathComponent): \(f.reason)")) }
             if !failed.isEmpty { options.onMissingImages?(failed) }
         }
 
@@ -82,12 +82,12 @@ public struct ArxivHTMLImporter: Sendable {
                 paper.meta.primaryCategory = meta.primaryCategory
                 paper.meta.journalRef = meta.journalRef
             } else {
-                log?("경고: arXiv API 메타데이터를 받지 못함")
+                log?(L("Warning: no metadata from the arXiv API"))
             }
         }
 
         if options.downloadPDF {
-            log?("PDF 다운로드")
+            log?(L("Downloading the PDF"))
             do {
                 let (data, response) = try await data(from: id.pdfURL)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {
@@ -95,7 +95,7 @@ public struct ArxivHTMLImporter: Sendable {
                     paper.meta.pdfPath = "paper.pdf"
                 }
             } catch {
-                log?("경고: PDF 다운로드 실패: \(error.localizedDescription)")
+                log?(L("Warning: PDF download failed: \(error.localizedDescription)"))
             }
         }
 
@@ -106,7 +106,7 @@ public struct ArxivHTMLImporter: Sendable {
         }
         let document = PaperDocument(paper: paper, translation: translation)
         try document.save(to: directory)
-        log?("저장: \(directory.appendingPathComponent(PaperDocument.fileName).path)")
+        log?(L("Saved: \(directory.appendingPathComponent(PaperDocument.fileName).path)"))
         return document
     }
 
@@ -127,7 +127,7 @@ public struct ArxivHTMLImporter: Sendable {
         let missing = Set(paper.missingImages(in: directory))
         guard !missing.isEmpty else { return MissingImages() }
         guard let id = paper.arxivId.flatMap(ArxivID.init(parsing:)), [.arxivHTML, .ar5iv].contains(paper.source) else {
-            throw ImportError.unsupportedInput("arXiv 논문이 아님")
+            throw ImportError.unsupportedInput(L("not an arXiv paper"))
         }
         let page = try await fetchHTML(for: id, from: paper.source)
         let parsed = try LaTeXMLParser().parse(html: page.html, baseURL: page.finalURL, source: page.source, arxivId: id)

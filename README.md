@@ -1,255 +1,276 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/head-dark.svg"><img src="docs/readme/head-light.svg" width="100%" alt="PaperLens. You Are Already Using It: A README That Translates Itself. 영어 문단을 누르면 번역이 열립니다."></picture></p>
+<p align="right">English · <a href="README.ko.md">한국어</a></p>
 
-<details open>
-<summary><b>Abstract.</b> PaperLens turns English papers and web articles into Korean on your Mac and leaves the equations, figures and tables in place. This page is its demo. It is written in English, and every paragraph opens into Korean when you click it.</summary>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/head-dark.svg"><img src="docs/readme/head-light.svg" width="100%" alt="PaperLens. You Are Already Using It: A README That Translates Itself. Click the abstract and read it in seven languages."></picture></p>
 
-> **초록.** PaperLens는 맥에서 영어 논문과 웹 글을 한국어로 바꾸고, 수식과 그림, 표는 있던 자리에 둡니다. 이 페이지가 곧 시연입니다. 영어로 쓰여 있고, 문단을 누르면 한국어가 열립니다.
+<details>
+<summary><b>Abstract.</b> PaperLens turns English papers and web articles into your language on your Mac and leaves the equations, figures and tables in place. This paragraph is its demo: click it, and it opens in seven languages.</summary>
+
+> **한국어.** PaperLens는 맥에서 영어 논문과 웹 글을 여러분의 언어로 바꾸고, 수식과 그림, 표는 있던 자리에 둡니다. 이 문단이 곧 시연입니다. 누르면 7개 언어로 열립니다.
+>
+> **日本語.** PaperLensは、英語の論文やウェブ記事をMac上であなたの言語に翻訳し、数式、図、表は元の位置に残します。この段落がそのデモです。クリックすると7つの言語で開きます。
+>
+> **简体中文.** PaperLens 在你的 Mac 上把英文论文和网页文章译成你的语言，公式、图和表格都留在原处。这一段就是演示：点一下，就会以七种语言展开。
+>
+> **繁體中文.** PaperLens 在你的 Mac 上把英文論文和網頁文章譯成你的語言，公式、圖和表格都留在原處。這一段就是示範：點一下，就會以七種語言展開。
+>
+> **Español.** PaperLens traduce a tu idioma artículos científicos y páginas web en inglés, en tu Mac, y deja las ecuaciones, las figuras y las tablas en su sitio. Este párrafo es la demostración: haz clic y se abre en siete idiomas.
+>
+> **Français.** PaperLens traduit dans votre langue, sur votre Mac, les articles scientifiques et les pages web en anglais, et laisse les équations, les figures et les tableaux à leur place. Ce paragraphe en est la démonstration : cliquez, et il s'ouvre en sept langues.
+>
+> **Deutsch.** PaperLens übersetzt englische Fachartikel und Webseiten auf deinem Mac in deine Sprache und lässt Formeln, Abbildungen und Tabellen an ihrem Platz. Dieser Absatz ist die Vorführung: Ein Klick, und er öffnet sich in sieben Sprachen.
 
 </details>
 
-<p align="center"><br><a href="https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/btn-dark.svg"><img src="docs/readme/btn-light.svg" width="270" alt="PaperLens.dmg 받기"></picture></a></p>
+<p align="center"><br><a href="https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/btn-dark.svg"><img src="docs/readme/btn-light.svg" width="270" alt="Download PaperLens.dmg"></picture></a></p>
 
 ## 1&ensp;Introduction
 
-<details>
-<summary>Reading a paper in a second language usually means two windows, one for the paper and one for the translator. PaperLens keeps both in one page. You read the Korean, and the English sentence behind it is always one glance away.</summary>
+Reading a paper in a second language usually means two windows, one for the paper and one for the translator. PaperLens keeps both in one page. You read the translation, and the English sentence behind it is always one glance away.
 
-> 외국어 논문을 읽을 때는 보통 논문 창과 번역기 창을 따로 띄웁니다. PaperLens는 둘을 한 화면에 둡니다. 한국어로 읽다가, 그 문장의 영어 원문을 언제든 바로 볼 수 있습니다.
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/fig-dark.svg"><img src="docs/readme/fig-light.svg" width="100%" alt="The Compare view. The original slides out from behind the translation, and the sentence under the pointer lights up together with its pair."></picture></p>
 
-</details>
+**Figure 1.** The original slides out from behind the translation, here in Korean. Point at a sentence and its pair lights up. Equations stand on both sides.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/fig-dark.svg"><img src="docs/readme/fig-light.svg" width="100%" alt="대조 화면. 번역 뒤에서 원문이 옆으로 열려 나오고, 가리킨 문장의 짝이 함께 밝아진다."></picture></p>
+Three kinds of input are read (Section 4).
 
-<details>
-<summary><b>Figure 1.</b> The original slides out from behind the translation. Point at a sentence and its pair lights up. Equations stand on both sides.</summary>
+- **arXiv papers** keep their structure: sections, equations, figures and tables.
+- **PDF files** keep their layout: the translation is set into the places where the English stood.
+- **Web pages** stay as they are, with their links and motion. Only the words change.
 
-> **그림 1.** 번역 뒤에 있던 원문이 옆으로 열려 나옵니다. 문장을 가리키면 짝이 되는 문장이 함께 밝아집니다. 수식은 양쪽에 똑같이 놓입니다.
-
-</details>
-
-<details>
-<summary>Three kinds of input are read. arXiv papers keep their structure, PDFs keep their layout, and web pages keep their links and motion (Section 4).</summary>
-
-> 세 가지를 읽습니다. 자세한 내용은 4절에 있습니다.
->
-> - **arXiv 논문**: 절, 수식, 그림, 표의 구조를 그대로 가져옵니다.
-> - **PDF 파일**: 원본 배치 위에 한국어를 채운 번역 PDF를 만듭니다.
-> - **웹 페이지**: 페이지를 그대로 띄우고 글자만 한국어로 바꿉니다.
-
-</details>
-
-<details>
-<summary>The translating is done by the <code>claude</code> or <code>codex</code> command on your own Mac, under your own subscription. No API key is involved.</summary>
-
-> 번역은 내 맥에 설치된 `claude` 또는 `codex` 명령이 하고, 각자의 구독 로그인을 씁니다. API 키는 필요 없습니다.
-
-</details>
+The translating is done by the `claude` or `codex` command on your own Mac, under your own subscription. No API key is involved.
 
 ## 2&ensp;Installation
 
 <details>
 <summary><b>Requirements.</b> A Mac with Apple Silicon, macOS 15 or later, and either Claude Code or the Codex CLI.</summary>
 
-> **필요한 것.**
->
-> - macOS 15 이상, Apple Silicon Mac
-> - 번역 엔진 하나: Claude Code(`claude`) 또는 Codex CLI(`codex`). 없으면 논문을 가져올 수는 있지만 번역이 되지 않습니다. 질문에는 Antigravity CLI(`agy`, Gemini)도 쓸 수 있습니다.
-> - 로그인은 앱 안에서 합니다. 처음 설정 창, 설정(<kbd>⌘,</kbd>)의 "계정", 위 막대 엔진 메뉴의 "계정 로그인..." 어디서든 단추를 누르면 브라우저에 로그인 페이지가 열립니다. 비밀번호는 앱에 저장되지 않습니다.
+> - One of the two translates: Claude Code (`claude`) or the Codex CLI (`codex`). Without either, papers can be added but not translated. Questions can also go to the Antigravity CLI (`agy`, Gemini).
+> - You sign in from the app. Press "Sign in" on the card of the AI you want, in the setup window or in the settings (<kbd>⌘,</kbd>), and the sign-in page opens in your browser. PaperLens never sees or stores your password.
 
 </details>
 
 <details>
-<summary><b>From the DMG.</b> Open it and drag PaperLens to Applications. If macOS blocks the first launch, choose Open Anyway in System Settings, under Privacy &amp; Security.</summary>
+<summary><b>From the DMG.</b> Open it and drag PaperLens to Applications. macOS blocks the first launch once.</summary>
 
-> **DMG로 설치.**
->
-> 1. [PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg)를 받습니다. GitHub 계정은 필요 없습니다.
-> 2. DMG를 열고 PaperLens를 Applications 폴더로 끌어 넣습니다.
-> 3. Apple 서명이 없는 앱이라 처음 열 때 macOS가 한 번 막습니다. 시스템 설정의 "개인정보 보호 및 보안" 맨 아래에서 "그래도 열기"를 누르거나, 터미널에서 `xattr -dr com.apple.quarantine /Applications/PaperLens.app`을 한 번 실행합니다.
+> 1. Download [PaperLens.dmg](https://github.com/ddoch11/PaperLens/releases/latest/download/PaperLens.dmg).
+> 2. Open it and drag PaperLens to the Applications folder.
+> 3. The app is not signed by Apple, so macOS blocks it the first time. Open System Settings, go to Privacy & Security, scroll to the bottom and press "Open Anyway". Or run `xattr -dr com.apple.quarantine /Applications/PaperLens.app` once in Terminal.
 
 </details>
 
 <details>
 <summary><b>From source.</b> Clone the repository and run one script. An app you build yourself is not blocked.</summary>
 
-> **소스에서 빌드.** Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요합니다. 직접 빌드한 앱은 macOS가 막지 않습니다.
+> You need Xcode or the Command Line Tools (`xcode-select --install`).
 >
 > ```bash
 > git clone https://github.com/ddoch11/PaperLens.git
 > cd PaperLens
-> scripts/build_app.sh --install      # /Applications/PaperLens.app 설치
+> scripts/build_app.sh --install      # installs /Applications/PaperLens.app
 > ```
 >
-> `scripts/make_dmg.sh`는 배포용 DMG를 `build/`에 만듭니다.
+> `scripts/make_dmg.sh` makes the DMG in `build/`.
 
 </details>
 
 <details>
-<summary><b>First launch.</b> Pick an engine, pick where translations are kept, then press <kbd>⌘N</kbd> and paste a link.</summary>
+<summary><b>First launch.</b> One window asks for your language, the AI that translates and a place for the files. Then press <kbd>⌘N</kbd> and paste a link.</summary>
 
-> **처음 실행.** "PaperLens 시작하기" 창이 뜹니다.
+> Everything in it can be changed later in the settings (<kbd>⌘,</kbd>).
 >
-> 1. 번역 엔진(Claude 또는 Codex)을 고릅니다. 설치와 로그인 여부가 바로 표시됩니다.
-> 2. 번역본을 둘 곳을 고릅니다. "Obsidian vault에 노트로 정리"를 고르면 vault 폴더, 새 논문 노트 폴더, 번역본 폴더, 읽은 논문 노트 폴더, 노트 템플릿을 정합니다. "Obsidian 안 씀"을 고르면 앱 안에서만 읽습니다.
-> 3. <kbd>⌘N</kbd>을 누르고 arXiv 링크나 번호, 웹 페이지 링크, PDF 링크나 파일을 넣습니다.
+> 1. Pick the language of the app (English or Korean) and the language to translate into.
+> 2. Pick who translates, Claude or Codex. Each card shows whether it is installed and signed in.
+> 3. Pick where paper files are kept (Section 6).
+> 4. Press <kbd>⌘N</kbd> and give it an arXiv link or ID, a web page link, a PDF link or a PDF file.
 >
-> 이 창은 PaperLens 메뉴의 "처음 설정 다시 열기..."로 다시 열 수 있고, 같은 항목이 설정(<kbd>⌘,</kbd>)에도 있습니다.
+> "Show Setup Again..." in the PaperLens menu brings the window back.
+
+</details>
+
+<details>
+<summary><b>Languages.</b> English is translated into Korean, Japanese, Chinese, Spanish, French or German. All but Korean are in beta.</summary>
+
+> - Chinese comes in Simplified and Traditional.
+> - "Translation language" is the first line of the settings (<kbd>⌘,</kbd>). A change applies to papers you translate from then on. Papers that are translated already stay as they are.
+> - To turn a translated paper into another language, choose "Translate Again..." in the Paper menu and pick the language there. It replaces the translation and counts toward your usage limit again.
+> - Answers to your questions come in the language of the paper's translation.
+> - The app itself speaks English and Korean. After a change, the menu items that macOS adds, such as Hide and Copy, follow when the app is opened again.
+> - Papers in other languages than English are not translated.
 
 </details>
 
 <details>
 <summary><b>Updates.</b> The app tells you when a new version is out and replaces itself.</summary>
 
-> **업데이트.** 새 버전이 있으면 앱을 열 때 알림이 뜹니다. "지금 업데이트"를 누르면 앱이 새 버전을 받아 스스로 바뀐 뒤 다시 열리고, 라이브러리와 번역은 그대로 남습니다. PaperLens 메뉴의 "업데이트 확인..."으로 직접 확인할 수도 있습니다. 지금 버전은 그 메뉴 항목 옆과 설정 맨 아래에 나옵니다.
+> A new version is announced when you open the app. "Update Now" downloads it, replaces the app and opens it again. Your library and translations stay. "Check for Updates..." in the PaperLens menu looks right away. The version you have is written next to that menu item and at the lower left of the settings.
 >
-> - 2.0.x를 쓰고 있다면 DMG를 한 번 직접 받아야 합니다. 2026년 12월 26일에 번호를 0.0.5부터 새로 매겨서, 2.0.x 앱은 새 버전을 알아채지 못합니다.
-> - 새 버전을 내는 쪽은 `scripts/release.sh <버전> "<바뀐 점>"` 한 줄입니다.
+> If you still have a version called 2.0.x, download the DMG once by hand. The numbers started again at 0.0.5 on December 26, 2026, so 2.0.x does not notice newer versions.
 
 </details>
 
 ## 3&ensp;Reading
 
-<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/line-dark.svg"><img src="docs/readme/line-light.svg" width="100%" alt="여기까지 읽음"></picture></p>
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/line-dark.svg"><img src="docs/readme/line-light.svg" width="100%" alt="Read up to here"></picture></p>
 
 <details>
 <summary><b>Bookmark.</b> The red line above is one. Click between two paragraphs and it lands there, and the paper opens at that line next time.</summary>
 
-> **책갈피.** 바로 위의 빨간 선이 책갈피입니다. 문단과 문단 사이에 마우스를 올리면 점선이 보이고, 누르면 "여기까지 읽음" 선이 그어집니다. 읽은 글은 조금 흐려지고, 논문을 다시 열면 그 자리에서 시작합니다. 논문마다 하나이고, 다른 곳을 누르면 옮겨 오며, 선을 누르면 지워집니다.
+> A dotted line shows between two paragraphs when the pointer is there. Click, and it becomes the "Read up to here" line. What you have read fades a little. Each paper has one line: click somewhere else to move it, or click the line to take it away.
 >
-> - <kbd>⌘D</kbd>: 지금 보는 곳에 긋거나 지웁니다. PDF에서는 마우스가 놓인 문단에 긋습니다.
-> - <kbd>⇧⌘D</kbd>: 선이 있는 곳으로 갑니다.
-> - 왼쪽 목록에는 어디까지 읽었는지가 "49% · 절 이름"과 막대로 나옵니다.
-> - PDF는 문단 사이가 좁아 글자가 옆 여백에 나옵니다.
+> - <kbd>⌘D</kbd> draws or removes it where you are. In a PDF it goes to the paragraph under the pointer.
+> - <kbd>⇧⌘D</kbd> goes to the line.
+> - The list on the left shows how far you are, such as "49% · Method", with a small bar.
 
 </details>
 
 <details>
 <summary><b>Side by side.</b> <kbd>⇧⌘O</kbd> opens the original next to the translation. Both scroll together.</summary>
 
-> **대조.** 위쪽 보기 전환이나 <kbd>⇧⌘O</kbd>로 번역 화면과 대조 화면을 오갑니다. 번역이 왼쪽, 원문이 오른쪽이고 같이 스크롤됩니다.
+> The translation stands on the left and the original on the right.
 >
-> - arXiv 논문은 <kbd>⇧⌘P</kbd>로 원본 PDF 패널을 엽니다. 문단을 누르면 PDF의 그 자리로 이동합니다.
-> - PDF 파일은 <kbd>⇧⌘L</kbd>로 번역 PDF와 원본 PDF를 나란히 봅니다.
-> - 본문 글꼴(명조, 고딕)과 글자 크기, 어두운 화면은 위 막대의 "가가" 단추에서 바꿉니다.
+> - arXiv papers: <kbd>⇧⌘P</kbd> opens the original PDF in a panel. Click a paragraph and the PDF goes to it.
+> - PDF files: <kbd>⇧⌘L</kbd> puts the translated PDF and the original PDF next to each other.
+> - Typeface, text size and dark mode are under the "aA" button at the top and in the settings under Display.
 
 </details>
 
 <details>
-<summary><b>Memos and questions.</b> Drag over any words, in either language, and write a memo or ask about them. Only the words you picked are coloured.</summary>
+<summary><b>Notes and questions.</b> Drag over any words, in either language, and write a note or ask about them. Only the words you picked are coloured.</summary>
 
-> **메모와 질문.** 번역이든 원문이든 글을 끌어서 고르면 "메모"와 "질문"이 나옵니다. 끌어서 고른 글에는 연필 밑줄이 그어지고, 메모는 살구색, 질문은 연보라색 형광펜으로 고른 글자에만 칠해집니다. 색이 든 글자를 누르면 그 메모가 열리고(같은 글자에 여럿이면 누를 때마다 다음 것), 오른쪽 패널에서 메모를 누르면 본문의 그 자리로 갑니다. 질문은 Claude, Codex, Gemini 가운데 하나에게 하고, 질문 칸 아래에서 모델과 effort(얼마나 오래 생각할지)를 고릅니다. 답의 길이와 형식은 모델이 정하고, 표와 수식도 그대로 그려집니다. 목록에는 로그인한 계정으로 쓸 수 있다고 각 CLI가 알려 준 모델이 나옵니다.
+> - Notes are marked in apricot and questions in light purple. Click the coloured words to open what you wrote (again for the next one, when there are several). Click a note in the right panel to go to its place in the text.
+> - Questions go to Claude, Codex or Gemini. The model and the effort (how long it thinks) are chosen under the question box. The lists show what each CLI says your account can use.
+> - How long an answer is and how it looks is up to the model. Tables and formulas are drawn as they are.
 
 </details>
 
 <details>
 <summary><b>Figures.</b> Click a figure and it fills the window, with its translated caption below.</summary>
 
-> **그림 크게 보기.** 그림을 누르면 창이 어두워지면서 크게 뜹니다. 아래에 번역된 설명이 나오고 "원문 보기"로 영어 설명도 봅니다.
->
-> - 확대와 축소: 트랙패드에서 두 손가락 벌리기, 두 번 누르기, <kbd>⌘+</kbd>, <kbd>⌘-</kbd>. <kbd>⌘0</kbd>은 화면에 맞춤. 확대한 그림은 끌어서 옮깁니다.
-> - 앞뒤 그림: 왼쪽, 오른쪽 화살표 키 또는 두 손가락으로 옆으로 쓸기.
-> - 복사는 <kbd>⌘C</kbd>, 저장은 <kbd>⌘S</kbd>. 선으로 그린 그림은 PNG나 PDF로, arXiv 논문은 SVG로도 저장합니다. 오른쪽 클릭 메뉴에서 설명만 복사할 수도 있습니다.
-> - "따로 띄우기"는 그림만 작은 창으로 띄워 글과 나란히 봅니다. 여러 개 띄울 수 있습니다.
-> - 닫기: esc, <kbd>⌘W</kbd>, 또는 그림 바깥 누르기.
-> - PDF에서는 번역본과 원본 어느 쪽의 그림을 눌러도 됩니다. "Figure N" 설명이 붙은 그림만 찾습니다.
-> - 웹 페이지에서 누르면 스스로 반응하는 그림(누르면 바뀌는 도표 등)은 원래 동작을 그대로 둡니다. 그런 그림은 오른쪽 클릭하고 "그림 크게 보기"를 고릅니다.
+> - "Show original" adds the English caption.
+> - Zoom by pinching, double-clicking, <kbd>⌘+</kbd> or <kbd>⌘-</kbd>. <kbd>⌘0</kbd> fits it to the window. Drag to move around.
+> - The arrow keys, or a swipe with two fingers, go to the next and the previous figure.
+> - <kbd>⌘C</kbd> copies and <kbd>⌘S</kbd> saves. Line drawings are saved as PNG or PDF, and as SVG for arXiv papers. The right-click menu copies the caption alone.
+> - "Own window" puts the figure in a small window beside the text. You can open several.
+> - Close it with esc, <kbd>⌘W</kbd> or a click outside the figure.
+> - In PDFs, figures with a "Figure N" caption are found, in the translation and in the original.
+> - On web pages, figures that react to a click themselves keep doing so. Right-click them and choose "View Figure".
 
 </details>
 
 <details>
-<summary><b>Search.</b> <kbd>⇧⌘F</kbd> looks through every paper, your memos and your questions. <kbd>⌘F</kbd> stays in the paper you are reading.</summary>
+<summary><b>Search.</b> <kbd>⇧⌘F</kbd> looks through every paper, your notes and your questions. <kbd>⌘F</kbd> stays in the paper you are reading.</summary>
 
-> **찾기.** 모든 논문에서 찾을 때는 왼쪽 목록 맨 위의 검색 칸(<kbd>⇧⌘F</kbd>)을 씁니다. 먼저 어디서 찾을지 고릅니다.
+> In the search field at the top of the list, first choose where to look.
 >
-> - "내용"(기본): 번역문과 원문, 내가 쓴 메모, 질문과 답. 나온 곳이 많은 논문부터 보이고, 메모나 질문에 있는 논문이 맨 앞입니다. "본문 12곳"을 누르면 나온 문장이 모두 펼쳐집니다.
-> - "제목": 영어와 한국어 제목, 저자, arXiv 번호.
+> - **Text**: translations, originals, your notes, questions and answers. Papers with your own notes come first, then those with the most places. "12 in the text" opens the sentences.
+> - **Titles**: titles in both languages, authors and arXiv IDs.
 >
-> 결과를 누르면 그 논문의 그 문장으로 가서 표시합니다. 위아래 화살표와 Return으로도 고르고, esc로 지웁니다. 한글은 쓰는 도중에도 찾습니다("언런"까지만 써도 "언러닝"이 나옵니다). 낱말 여러 개는 한 문단에 모두 있으면 순서와 상관없이 찾습니다. arXiv 논문의 표 안과 참고문헌, 코드는 찾지 않습니다.
+> Click a result, or use the arrow keys and Return, to go to the sentence. Several words are found in any order as long as they are in one paragraph. Tables and references of arXiv papers and code are not searched.
 >
-> 지금 보는 논문에서는 <kbd>⌘F</kbd>로 찾기 막대를 열고 Return 또는 <kbd>⌘G</kbd>로 다음, <kbd>⇧⌘G</kbd>로 이전 결과로 갑니다. 읽기 화면, 웹 페이지, PDF 대조에서 동작하고, 대조 화면에서는 양쪽을 함께 찾습니다.
+> Inside a paper, Return or <kbd>⌘G</kbd> goes to the next place and <kbd>⇧⌘G</kbd> to the previous one, on both sides when you compare.
 
 </details>
 
 ## 4&ensp;Inputs
 
 <details>
-<summary><b>arXiv.</b> A link or a number is enough. Sections, equations, figures and tables come from the HTML edition, and you can start reading while the rest is still being translated.</summary>
+<summary><b>arXiv.</b> A link or an ID is enough. Sections, equations, figures and tables come from the HTML edition, and you can start reading while the rest is still being translated.</summary>
 
-> **arXiv 논문.** <kbd>⌘N</kbd>을 누르고 링크나 번호를 넣습니다. arXiv HTML에서 절, 수식, 그림, 표를 그대로 가져옵니다. 가져오기가 끝나면 번역이 자동으로 시작되고, 번역된 문단부터 읽을 수 있습니다.
+> Press <kbd>⌘N</kbd> and paste it. The translation starts by itself, and each paragraph appears as soon as it is done.
 
 </details>
 
 <details>
-<summary><b>PDF.</b> Drop a file on the sidebar. Korean is set into the places where the English stood, and the two PDFs are linked sentence by sentence.</summary>
+<summary><b>PDF.</b> Drop a file on the sidebar. The translation is set into the places where the English stood, and the two PDFs are linked sentence by sentence.</summary>
 
-> **PDF 파일.** 사이드바에 떨어뜨리거나 <kbd>⌘N</kbd>의 "PDF 파일 선택..."으로 넣습니다. 원본 PDF의 글 자리에 한국어를 채운 `translated.pdf`를 만들고, 원본과 문장끼리 연결합니다. 번역이 끝나면 "PDF 대조" 화면이 열립니다. 번역하는 동안에도 25초마다 번역 PDF를 새로 만들고, 논문 메뉴의 "번역 PDF 다시 만들기"로 직접 갱신할 수도 있습니다.
+> "Choose PDF files..." under <kbd>⌘N</kbd> does the same. The original look is kept in a new PDF, which is drawn again every 25 seconds while the translation runs. "Make Translated PDF Again" in the Paper menu does it right away. Tables, equations and references stay in English.
 
 </details>
 
 <details>
 <summary><b>Web pages.</b> The page itself stays, with its layout, links and hover effects. Only the words change.</summary>
 
-> **웹 페이지.** arXiv가 아닌 웹 링크를 넣으면 원본 페이지를 그대로 띄우고 글자만 한국어로 바꿉니다. 번역 문장에 마우스를 올리면 원문이 뜨고, 보기 전환의 "원문"을 누르면 번역을 걷어 낸 원래 페이지가 됩니다. "대조"는 번역 페이지와 원문 페이지를 나란히 놓고 스크롤과 문장 강조를 서로 맞춥니다.
+> Hold the pointer over a sentence to see the original. "Original" at the top takes the translation off, and "Compare" puts both pages next to each other.
 >
-> - `.pdf`로 끝나는 링크는 내려받아 PDF로 가져옵니다.
-> - 그림과 캔버스 안의 글자, 코드, 참고문헌은 번역하지 않습니다.
-> - 사이트 글이 바뀌면 논문 메뉴의 "웹 페이지 다시 읽기"(<kbd>⇧⌘R</kbd>)로 바뀐 문단만 다시 번역합니다.
-> - 페이지를 매번 사이트에서 불러오므로 인터넷 연결이 필요하고, vault 내보내기는 아직 없습니다.
+> - A link that ends in `.pdf` is downloaded and added as a PDF.
+> - Words inside pictures and canvases, code and references are not translated.
+> - When the site has changed, "Read Web Page Again" (<kbd>⇧⌘R</kbd>) translates only the paragraphs that changed.
+> - The page is loaded from the site each time, so you need to be online. Web pages can't be saved to a folder or to Obsidian yet.
 
 </details>
 
 ## 5&ensp;Long Runs
 
 <details>
-<summary>Add as many papers as you like at once. They wait in line, and when a usage limit is reached the app sleeps until it lifts and goes on by itself.</summary>
+<summary>Add as many papers as you like at once. They wait in line, and when a usage limit is reached the app waits until it lifts and goes on by itself.</summary>
 
-> 논문은 한꺼번에 여러 편 넣어도 됩니다. 먼저 시작한 논문부터 차례로, 모두 합쳐 9개까지 동시에 호출합니다. 사용 한도를 다 쓰면 풀리는 시각까지, 서버가 붐비면 잠시 기다렸다가 스스로 이어서 합니다(앱을 켜 두어야 합니다). 언제 이어지는지는 위 막대에 나오고, "지금 시도"로 바로 불러 볼 수 있습니다.
+> The paper that started first goes first, with up to nine calls at once over all papers. When your limit is used up, the app waits until it resets, and when the servers are busy it waits a moment. Leave the app open. The bar at the top says when it goes on, and "Try now" tries right away.
 >
-> - 번역하지 못한 문단에는 이유가 함께 나옵니다. 위 막대의 "실패 이유"에서 모아 보고 다시 번역합니다. 지난 실패와 기다림은 라이브러리 폴더의 `failures.log`에 남습니다.
-> - 엔진, 모델, 논문 하나당 동시 호출 수, 호출 제한 시간은 설정(<kbd>⌘,</kbd>)에서 바꿉니다. 모델 목록은 설치된 CLI(`claude`, `codex`, `agy`)에 직접 물어본 것이라 CLI를 업데이트하면 따라 바뀝니다. "항상 최신"의 `opus` 같은 이름을 고르면 새 버전이 나와도 다시 고를 필요가 없습니다.
-> - 라이브러리와 번역은 `~/Library/Application Support/PaperLens/`에 저장됩니다.
+> - A paragraph that could not be translated says why. "Why it failed" at the top lists all of them and translates them again. Earlier failures and waits are in `failures.log` in the library folder.
+> - The AI, the model and the effort are in the settings under Translation. The number of calls per paper and the time limit are under Advanced. The model lists come from the CLIs themselves, so they follow when you update a CLI. With a name under "Always the latest", such as `opus`, there is nothing to change when a new version comes out.
 
 </details>
 
-## 6&ensp;Obsidian
+## 6&ensp;Your Files
 
 <details>
-<summary>Give the app a vault and each finished translation is filed there with a note of its own. A note you have already written only gains the links.</summary>
+<summary><b>A plain folder.</b> Each finished translation is copied to Documents/PaperLens, in folders that follow the sidebar.</summary>
 
-> 설정에 vault 경로를 넣으면 번역이 끝날 때 자동으로 내보냅니다. vault에는 두 가지가 생깁니다.
+> Every paper gets a folder named after its title.
 >
-> - `11_Translations/<논문 제목>/`: translation.json, 번역.md, figures/, paper.pdf. 레이아웃을 유지한 PDF라면 translated.pdf와 색인도 들어갑니다.
-> - `10_INBOX/<논문 제목>.md`: `번역:`과 `PDF:` 링크가 든 노트.
+> - `Translation.md`: the translation, with formulas in LaTeX and links to the pictures in `figures/`.
+> - `paper.pdf`: the original PDF. For a paper you added as a PDF there is also `Translation.pdf`, with the original look.
 >
-> 같은 arXiv 번호의 노트가 이미 있으면 본문은 건드리지 않고 frontmatter에 링크만 더합니다. 폴더 이름(위 이름은 기본값)과 노트 템플릿은 처음 설정이나 설정(<kbd>⌘,</kbd>)에서 바꿉니다. 없는 폴더는 처음 내보낼 때 만듭니다.
+> Move a paper to another folder in the app, or rename a folder, and the same happens on disk. Deleting a paper in the app leaves its copy where it is. You can choose another place in the settings under Files.
+
+</details>
+
+<details>
+<summary><b>Obsidian.</b> Give the app a vault and each finished translation is filed there with a note of its own. A note you have already written only gains the links.</summary>
+
+> Two things appear in the vault. Their names are in Korean where a name is needed, for now.
+>
+> - `11_Translations/<title>/` holds translation.json, 번역.md (the translation), figures/ and paper.pdf, and for PDFs with their original look also translated.pdf.
+> - `10_INBOX/<title>.md` is a note that links to them.
+>
+> When there is a note with the same arXiv ID, its text is left alone and only the links are added to its properties. The folder names and the note template can be changed in the settings under Files.
+
+</details>
+
+<details>
+<summary><b>Only in PaperLens.</b> Nothing is written outside the app.</summary>
+
+> Whatever you choose, the originals are in `~/Library/Application Support/PaperLens/`.
 
 </details>
 
 ## Appendix A&ensp;Command Line
 
 <details>
-<summary>Importing, translating and exporting also run in a terminal.</summary>
+<summary>Papers can be added from a terminal, or by an AI agent that uses one.</summary>
 
-> 가져오기, 번역, 내보내기는 터미널에서도 돌릴 수 있습니다.
+> `scripts/install_command.sh /Applications/PaperLens.app`, run in a clone of this repository, installs the `paperlens` command and teaches Claude Code and Codex when to use it.
 >
 > ```bash
-> swift run paperlens-cli import 2404.16130 -o out/2404.16130     # arXiv HTML -> translation.json (+figures)
-> swift run paperlens-cli import paper.pdf -o out/paper           # PDF: arXiv 스탬프 있으면 HTML 경로, 없으면 구조 폴백
-> swift run paperlens-cli layout-import paper.pdf -o out/paper    # PDF 레이아웃 유지 모드: layout.json + translation.json
-> swift run paperlens-cli layout-debug out/paper --page 0 -o p0.png   # 블록 추출 결과 확인 (역할별 색 상자)
-> swift run paperlens-cli render-pdf out/paper                    # 번역된 문단으로 translated.pdf + layout-index.json 생성
-> swift run paperlens-cli translate out/2404.16130 --provider codex-cli --limit 10
-> swift run paperlens-cli show out/2404.16130                     # 원문/번역 문장 대응 확인
-> swift run paperlens-cli render out/2404.16130                   # preview.html 생성 (브라우저로 확인)
-> swift run paperlens-cli export-vault out/2404.16130 --vault /path/to/vault
-> swift run paperlens-cli health                                  # CLI 설치·인증 상태
+> paperlens add 2404.16130                        # an arXiv ID, a link or a PDF file
+> paperlens add 2404.16130 --folder Unlearning    # into a folder of the sidebar
+> paperlens list                                  # papers and how far they are
+> ```
+>
+> The steps behind the app also run on their own, for testing.
+>
+> ```bash
+> swift run paperlens-cli import 2404.16130 -o out/2404.16130          # arXiv HTML to translation.json and figures
+> swift run paperlens-cli layout-import paper.pdf -o out/paper         # a PDF, keeping its layout
+> swift run paperlens-cli translate out/2404.16130 --lang ja --limit 10
+> swift run paperlens-cli render-pdf out/paper                         # makes translated.pdf
+> swift run paperlens-cli show out/2404.16130                          # sentence by sentence
+> swift run paperlens-cli health                                       # are the CLIs installed and signed in?
 > ```
 
 </details>
 
 ## References
 
-[1] [Rules of the code and how it is put together](./CLAUDE.md), 코드 구조와 규칙<br>
-[2] [What changed, day by day](./PROJECT_UPDATES.md), 변경 기록<br>
-[3] The earlier Next.js version, `legacy-web` 브랜치 (GitHub에는 올리지 않음)<br>
-[4] 방향과 설계의 정본은 vault의 `35_Projects/PaperLens/PaperLens v2 방향성.md`, 데이터 계약은 `PaperLens v2 구현 계획.md`
+[1] [How the code is put together, and its rules](./CLAUDE.md) (in Korean)<br>
+[2] [What changed, day by day](./PROJECT_UPDATES.md) (in Korean)

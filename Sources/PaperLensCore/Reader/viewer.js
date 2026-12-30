@@ -3,6 +3,7 @@
 (function () {
   'use strict';
 
+  const T = window.PLText;
   const $ = function (id) { return document.getElementById(id); };
   const stage = $('stage'), pic = $('pic'), cap = $('cap'), ttl = $('ttl');
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -47,6 +48,14 @@
     const b = $(k);
     if (b) (b.querySelector('i') || b).innerHTML = icon(k);
   });
+
+  // The words of the buttons (viewer.html has them in English), with their keys.
+  document.querySelectorAll('[data-t]').forEach(function (b) {
+    const name = T(b.dataset.t);
+    b.setAttribute('aria-label', name);
+    b.title = name + (b.dataset.k ? ' (' + b.dataset.k + ')' : '');
+  });
+  document.querySelectorAll('[data-w]').forEach(function (e) { e.textContent = T(e.dataset.w); });
 
   /* ---------- size and place ---------- */
 
@@ -165,7 +174,7 @@
     if (!c.ko || !c.en) return;
     const more = document.createElement('button');
     more.type = 'button';
-    more.textContent = showOriginal ? '원문 접기' : '원문 보기';
+    more.textContent = showOriginal ? T('Hide original') : T('Show original');
     more.addEventListener('click', function () {
       showOriginal = !showOriginal;
       caption(f);
@@ -186,8 +195,9 @@
     if (n < 0 || n >= items.length) return;
     at = n;
     const it = items[n], f = figures[it.f], mine = ++turn;
-    ttl.querySelector('b').textContent = f.label || '그림';
-    ttl.querySelector('span').textContent = (f.images.length > 1 ? f.images.length + '장 중 ' + (it.i + 1) + ' · ' : '') + (f.label ? '전체 그림 ' + figures.length + '개' : figures.length + '개 중 ' + (it.f + 1) + '번째');
+    ttl.querySelector('b').textContent = f.label || T('Figure');
+    ttl.querySelector('span').textContent = (f.images.length > 1 ? T('%1 of %2', it.i + 1, f.images.length) + ' · ' : '')
+      + (f.label ? T('%1 figures in all', figures.length) : T('figure %1 of %2', it.f + 1, figures.length));
     $('prev').hidden = $('next').hidden = items.length < 2;
     $('prev').disabled = n === 0;
     $('next').disabled = n === items.length - 1;
@@ -225,7 +235,7 @@
       img.alt = f.label || '';
       img.draggable = false;
       img.addEventListener('load', function () { place(img, img.naturalWidth || 600, img.naturalHeight || 400, /\.(svgz?|pdf)(\?|$)/i.test(image.url)); });
-      img.addEventListener('error', function () { if (mine === turn) gone('그림 파일을 열지 못했습니다'); });
+      img.addEventListener('error', function () { if (mine === turn) gone(T("Couldn't open the figure file")); });
       img.src = image.url;
     }
     // The next ones are ready when they are asked for.
@@ -437,9 +447,9 @@
     copied: function () {
       const b = $('copy');
       b.querySelector('i').innerHTML = icon('done');
-      b.querySelector('span').textContent = '복사됨';
+      b.querySelector('span').textContent = T('Copied');
       clearTimeout(copied);
-      copied = setTimeout(function () { b.querySelector('i').innerHTML = icon('copy'); b.querySelector('span').textContent = '복사'; }, 1600);
+      copied = setTimeout(function () { b.querySelector('i').innerHTML = icon('copy'); b.querySelector('span').textContent = T('Copy'); }, 1600);
     },
     toast: function (text) {
       $('toast').textContent = text;

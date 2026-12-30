@@ -34,10 +34,10 @@ final class AccountsModel: ObservableObject {
     func signInAsked(_ a: CLIAccount, then done: (() -> Void)? = nil) {
         if a.signInDropsOldLogin, status[a]?.signedIn == true, !refused.contains(a) {
             let alert = NSAlert()
-            alert.messageText = "\(a.displayName)에 다시 로그인할까요?"
-            alert.informativeText = "지금 로그인이 살아 있습니다. 다시 로그인을 시작하면 이 로그인이 먼저 지워져서, 브라우저에서 끝까지 마치지 않으면 로그아웃된 상태로 남을 수 있습니다. \(a.toolName)를 쓰는 다른 앱과 터미널에도 똑같이 적용됩니다."
-            alert.addButton(withTitle: "다시 로그인")
-            alert.addButton(withTitle: "취소")
+            alert.messageText = L("Sign in to \(a.displayName) again?")
+            alert.informativeText = L("You are still signed in. Signing in again removes this login first, so if you don't finish in the browser you will be left signed out. The same goes for other apps and terminals that use \(a.toolName).")
+            alert.addButton(withTitle: L("Sign in again"))
+            alert.addButton(withTitle: L("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         after[a] = done
@@ -71,7 +71,7 @@ final class AccountsModel: ObservableObject {
             logins[a] = nil
             signingIn.remove(a)
             status[a] = now
-            if finished, now.signedIn == false { failure = "로그인이 끝나지 않았습니다. 다시 눌러 주세요." }
+            if finished, now.signedIn == false { failure = L("The sign-in did not finish. Please try again.") }
             problem[a] = failure
             NSLog("PaperLens sign-in %@: %@", a.rawValue, failure ?? (finished ? "done" : "cancelled"))
             guard finished, failure == nil else { return }
@@ -79,7 +79,7 @@ final class AccountsModel: ObservableObject {
             AppStore.shared.refreshModels([a], force: true)
             // The person is still in the browser: bring them back to what they were doing.
             NSApp.activate(ignoringOtherApps: true)
-            AppStore.shared.flash("\(a.displayName) 로그인 완료")
+            AppStore.shared.flash(L("Signed in to \(a.displayName)"))
             after.removeValue(forKey: a)?()
         })
     }
@@ -92,11 +92,11 @@ final class AccountsModel: ObservableObject {
 extension AppStore {
     var engineAccount: CLIAccount { CLIAccount(providerID: settings.providerID) }
 
-    /// The accounts window; with an account, its sign-in starts right away and the window closes when it is done.
+    /// The settings where this account is chosen. Its sign-in starts right away, and the paper is back when it is done.
     func openAccounts(signIn account: CLIAccount? = nil) {
-        showAccounts = true
-        guard let account else { return }
-        accounts.signInAsked(account) { [weak self] in self?.showAccounts = false }
+        guard let account else { return openSettings(.translation) }
+        openSettings(account == engineAccount ? .translation : .agent)
+        accounts.signInAsked(account) { [weak self] in self?.showSettings = false }
     }
 
     /// Notes a call that failed because nobody is signed in. Returns whether it was one.
@@ -107,125 +107,95 @@ extension AppStore {
     }
 }
 
-/// One account: what it is for, whether it is signed in, and the button.
-struct AccountRow: View {
+/// The state of one sign-in, with the button that fits it.
+struct SignInLine: View {
     @ObservedObject var accounts: AccountsModel
     let account: CLIAccount
+    @Environment(\.overCard) private var over
+
+    private enum State { case busy, checking, missing, problem(String), out, expired, unknown, ending(Date), signedIn }
+
+    private var state: State {
+        if accounts.signingIn.contains(account) { return .busy }
+        guard let s = accounts.status[account] else { return .checking }
+        if !s.installed { return .missing }
+        if let p = accounts.problem[account] { return .problem(p) }
+        if s.signedIn == false { return .out }
+        if accounts.refused.contains(account) { return .expired }
+        guard s.signedIn == true else { return .unknown }
+        // Three days before the login runs out, it is worth renewing.
+        if let d = s.expiresAt, d.timeIntervalSinceNow < 3 * 86400 { return .ending(d) }
+        return .signedIn
+    }
 
     var body: some View {
-        let status = accounts.status[account]
-        let busy = accounts.signingIn.contains(account)
-        HStack(spacing: 12) {
-            Group {
-                if busy || (status == nil && accounts.checking.contains(account)) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Circle().fill(color).frame(width: 8, height: 8)
-                }
+        let state = state
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { status(state).fixedSize(); Spacer(minLength: 4); buttons(state) }
+            if case .signedIn = state {
+                // A narrow card: the button takes the place of the words.
+                ZStack(alignment: .leading) { status(state).opacity(over ? 0 : 1); buttons(state) }
+            } else {
+                VStack(alignment: .leading, spacing: 4) { status(state); HStack(spacing: 10) { buttons(state) } }
             }
-            .frame(width: 16)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(account.displayName).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(PL.text)
-                    Text(use).font(.system(size: 11.5)).foregroundStyle(PL.subtle)
-                }
-                Text(line).font(.system(size: 12)).foregroundStyle(warns ? PL.warn : PL.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(line)
-            }
-            Spacer(minLength: 8)
-            HStack(spacing: 6) {
-                if busy {
-                    Button("다시 열기") { accounts.signIn(account) }.help("로그인 페이지를 브라우저에 다시 엽니다")
-                    Button("취소") { accounts.cancel(account) }
-                } else if status?.installed == false {
-                    Button("설치 안내") { NSWorkspace.shared.open(account.installGuide) }
-                        .help(account.installGuide.absoluteString)
-                } else {
-                    Button(status?.signedIn == true ? "다시 로그인" : "로그인") { accounts.signInAsked(account) }
-                        .disabled(status == nil)
-                        .help("브라우저에서 로그인합니다")
-                }
-            }
-            .buttonStyle(PlainCardStyle(height: 28))
-            .fixedSize()
         }
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(account.displayName) 계정")
+        .font(.system(size: 11.5))
+        .help(tip)
     }
 
-    private var use: String { (account == .gemini ? "질문" : "번역과 질문") + " · " + account.toolName }
-
-    /// Three days before the login runs out, it is worth renewing.
-    private var expiresSoon: Bool {
-        accounts.status[account]?.expiresAt.map { $0.timeIntervalSinceNow < 3 * 86400 } ?? false
-    }
-
-    private var warns: Bool {
-        if accounts.signingIn.contains(account) { return false }
-        guard let s = accounts.status[account] else { return false }
-        return accounts.problem[account] != nil || !s.installed || s.signedIn == false || accounts.refused.contains(account) || expiresSoon
-    }
-
-    private var color: Color {
-        guard let s = accounts.status[account] else { return PL.subtle }
-        return warns ? PL.warn : s.signedIn == true ? PL.good : PL.subtle
-    }
-
-    private var line: String {
-        if accounts.signingIn.contains(account) { return "브라우저에서 로그인을 마쳐 주세요" }
-        guard let s = accounts.status[account] else { return "확인 중..." }
-        if !s.installed { return "이 Mac에 \(account.command) 명령이 없습니다" }
-        if let p = accounts.problem[account] { return p }
-        if s.signedIn == false { return "로그인이 필요합니다" }
-        if accounts.refused.contains(account) { return "로그인이 만료됐습니다. 다시 로그인해 주세요" }
-        guard s.signedIn == true else { return "로그인 상태를 알 수 없습니다" }
-        var parts = ["로그인됨"]
-        if let who = s.email ?? s.plan { parts.append(who) }
-        if let d = s.expiresAt { parts.append(Self.day.string(from: d) + "에 만료") }
-        return parts.joined(separator: " · ")
-    }
-
-    private static let day: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ko_KR")
-        f.dateFormat = "M월 d일 HH:mm"
-        return f
-    }()
-}
-
-/// All three accounts, opened from the engine menu or from a call that found nobody signed in.
-struct AccountsSheet: View {
-    @EnvironmentObject var store: AppStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("계정 로그인").font(.system(size: 17, weight: .semibold)).tracking(-0.3).foregroundStyle(PL.text)
-            Text("단추를 누르면 브라우저에 로그인 페이지가 열립니다. 비밀번호는 PaperLens에 저장되지 않습니다.")
-                .font(.system(size: 12.5)).foregroundStyle(PL.muted).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 5)
-            VStack(spacing: 0) {
-                ForEach(CLIAccount.allCases) { a in
-                    if a != CLIAccount.allCases.first { PL.line.frame(height: 1).padding(.leading, 42) }
-                    AccountRow(accounts: store.accounts, account: a).padding(.horizontal, 14).padding(.vertical, 9)
-                }
+    @ViewBuilder
+    private func status(_ state: State) -> some View {
+        HStack(spacing: 6) {
+            switch state {
+            case .busy, .checking: ProgressView().controlSize(.mini).scaleEffect(0.8).frame(width: 8, height: 8)
+            case .problem, .expired, .ending: Circle().fill(PL.warn).frame(width: 7, height: 7)
+            case .signedIn: Circle().fill(PL.good).frame(width: 7, height: 7)
+            default: Circle().fill(PL.subtle).frame(width: 7, height: 7)
             }
-            .card()
-            .padding(.top, 16)
-            HStack {
-                Button("상태 다시 확인") { store.accounts.refresh() }.buttonStyle(PlainCardStyle())
-                Spacer()
-                Button { store.showAccounts = false } label: { Text("닫기").padding(.horizontal, 18) }
-                    .buttonStyle(GlossyStyle(height: 32))
-                    .keyboardShortcut(.cancelAction)
+            switch state {
+            case .busy: Text(L("Finish in your browser")).foregroundStyle(PL.muted)
+            case .checking: Text(L("Checking...")).foregroundStyle(PL.muted)
+            case .missing: Text(L("Not installed")).foregroundStyle(PL.muted)
+            case .problem(let p): Text(p).foregroundStyle(PL.warn).fixedSize(horizontal: false, vertical: true)
+            case .out: Text(L("Not signed in")).foregroundStyle(PL.muted)
+            case .expired: Text(L("Session expired")).fontWeight(.semibold).foregroundStyle(PL.warn)
+            case .unknown: Text(L("Sign-in unknown")).foregroundStyle(PL.muted)
+            case .ending(let d): Text(L("Expires \(d.formatted(Self.day))")).fontWeight(.semibold).foregroundStyle(PL.warn)
+            case .signedIn: Text(L("Signed in")).foregroundStyle(PL.muted)
             }
-            .padding(.top, 20)
         }
-        .frame(width: 520)
-        .padding(22)
-        .background(PL.chrome)
-        .onAppear { store.accounts.refresh() }
+    }
+
+    @ViewBuilder
+    private func buttons(_ state: State) -> some View {
+        switch state {
+        case .busy:
+            button(L("Open again")) { accounts.signIn(account) }.help(L("Open the sign-in page in the browser again"))
+            button(L("Cancel")) { accounts.cancel(account) }
+        case .checking: EmptyView()
+        case .missing: button(L("How to install")) { NSWorkspace.shared.open(account.installGuide) }.help(account.installGuide.absoluteString)
+        case .problem, .expired, .ending: signIn(L("Sign in again"))
+        case .out, .unknown: signIn(L("Sign in"))
+        case .signedIn: signIn(L("Sign in again"), quiet: true).opacity(over ? 1 : 0)
+        }
+    }
+
+    private func signIn(_ title: String, quiet: Bool = false) -> some View {
+        button(title, quiet: quiet) { accounts.signInAsked(account) }
+            .help(L("Opens the sign-in page in your browser. PaperLens never sees or stores your password."))
+    }
+
+    private func button(_ title: String, quiet: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).fontWeight(quiet ? .regular : .semibold).contentShape(Rectangle()) }
+            .buttonStyle(PressStyle()).foregroundStyle(quiet ? PL.muted : PL.accent).fixedSize()
+    }
+
+    private static var day: Date.FormatStyle { Date.FormatStyle(locale: UILanguage.current.locale).month(.abbreviated).day() }
+
+    /// Whose login it is, and until when.
+    private var tip: String {
+        guard let s = accounts.status[account], s.signedIn == true else { return "" }
+        return [s.email ?? s.plan, s.expiresAt.map { L("Expires \($0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: UILanguage.current.locale)))") }]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 }

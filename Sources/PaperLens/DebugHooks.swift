@@ -23,6 +23,8 @@ enum DebugHooks {
         if let tool = env["PAPERLENS_UI_MODELS"], !tool.isEmpty { modelsTour(into: dir, claude: tool, store: store); return }
         if let tool = env["PAPERLENS_UI_WAITS"], !tool.isEmpty { waitsTour(into: dir, claude: tool, store: store); return }
         if env["PAPERLENS_UI_SEARCH"] == "1" { searchTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_SETTINGS"] == "1" { settingsTour(into: dir, store: store); return }
+        if let claude = env["PAPERLENS_UI_FILES"], !claude.isEmpty { filesTour(into: dir, claude: claude, store: store); return }
         if env["PAPERLENS_UI_IMAGES"] == "1" { imagesTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_FIGURES"] == "1" { figuresTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_BOOKMARK"] == "1" { bookmarkTour(into: dir, store: store); return }
@@ -756,12 +758,18 @@ enum DebugHooks {
         }
         func shot(_ name: String) {
             if let sheet = window.attachedSheet { _ = captureWindow(sheet, to: dir.appendingPathComponent("acc-\(name)-sheet.png")) }
-            _ = captureWindow(window, to: dir.appendingPathComponent("acc-\(name).png"))
+            // Nothing of an app that stays out of sight is on the screen to be copied: let the window draw itself.
+            if !captureWindow(window, to: dir.appendingPathComponent("acc-\(name).png")), let v = window.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("acc-\(name).png"))
+            }
             note(name)
         }
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         Task { @MainActor in
             for (name, on) in [("in-claude", false), ("in-codex", true), ("in-agy", false), ("go-claude", false), ("go-codex", false), ("fail-codex", false)] { set(name, on) }
+            // Never in front of what the person is doing.
+            NSApp.setActivationPolicy(.prohibited)
             store.settings.providerID = "claude-cli"
             store.settings.claudePath = fakes.appendingPathComponent("claude").path
             store.settings.codexPath = fakes.appendingPathComponent("codex").path
@@ -775,14 +783,9 @@ enum DebugHooks {
             store.openAccounts(signIn: .claude); await wait(2); shot("waiting")
             store.accounts.signIn(.claude); await wait(2); note("opened again")
             store.accounts.cancel(.claude); await wait(2); shot("cancelled")
-            store.showAccounts = false; await wait(1)
-            // The button in the status line, by mouse.
-            NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); await wait(0.5)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: 637, y: window.frame.height - 28), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
-            }
-            await wait(1.5); note("clicked 로그인"); set("go-claude", true); await wait(2); shot("done")
+            store.showSettings = false; await wait(1)
+            store.openAccounts(signIn: .claude)
+            await wait(1.5); note("signing in from the status line"); set("go-claude", true); await wait(2); shot("done")
             await wait(5); shot("after")
             store.translateSelected(); await wait(2); note("translating again"); store.cancelSelected(); await wait(1)
             store.panelVisible = true
@@ -808,13 +811,9 @@ enum DebugHooks {
             store.accounts.signIn(.gpt); await wait(1.5); store.accounts.cancel(.gpt); await wait(1.5); note("gpt cancelled")
             set("fail-codex", true); store.accounts.signIn(.gpt); await wait(1.5); shot("failed"); set("fail-codex", false)
             set("in-claude", true, ISO8601DateFormatter().string(from: Date().addingTimeInterval(86400))); store.accounts.refresh(); await wait(1.5); shot("soon")
-            store.showAccounts = false; await wait(1)
+            store.showSettings = false; await wait(1)
             store.showSetup = true; await wait(2); shot("setup"); store.showSetup = false; await wait(1)
-            let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
-            settings.contentView = NSHostingView(rootView: SettingsView().environmentObject(store))
-            settings.isReleasedWhenClosed = false
-            settings.makeKeyAndOrderFront(nil); await wait(2)
-            _ = captureWindow(settings, to: dir.appendingPathComponent("acc-settings.png")); note("settings")
+            store.openSettings(.agent); await wait(2); shot("settings")
             try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("accounts.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
@@ -1318,20 +1317,114 @@ enum DebugHooks {
         }
     }
 
+    /// PAPERLENS_UI_SETTINGS=1: the settings, the first-run screen and the main window in each of the app's languages.
+    private static func settingsTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        let env = ProcessInfo.processInfo.environment
+        var lines: [String] = []
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) {
+            _ = captureWindow(window.attachedSheet ?? window, to: dir.appendingPathComponent("set-\(name).png"))
+            func titles(_ menu: NSMenu) -> [String] { menu.items.flatMap { i -> [String] in i.isSeparatorItem ? [] : [i.title + (i.submenu == nil ? "" : ": " + titles(i.submenu!).joined(separator: ", "))] } }
+            lines.append("## \(name): ui=\(store.settings.uiLanguage) to=\(store.settings.targetLanguage) keep=\(store.settings.keepFiles) settings=\(store.showSettings)")
+            if name.hasPrefix("main") { lines += NSApp.mainMenu.map(titles) ?? [] }
+        }
+        Task { @MainActor in
+            store.settings.setupDone = true; store.showSetup = false
+            store.settings.theme = env["PAPERLENS_UI_THEME"] ?? "light"
+            store.applyTheme()
+            await wait(1.5)
+            window.setContentSize(NSSize(width: env["PAPERLENS_UI_WIDTH"].flatMap(Double.init) ?? 1200, height: 860))
+            store.selectedID = store.library.first { !store.isWeb($0.id) && !store.hasLayout($0.id) }?.id
+            for lang in UILanguage.allCases {
+                let l = lang.rawValue
+                store.settings.uiLanguage = l
+                store.showSettings = false; store.panelVisible = true
+                await wait(4)
+                for m in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] { m.delegate?.menuNeedsUpdate?(m) }
+                await wait(0.3); shot("main-\(l)")
+                let state = try? await store.reader.webView.evaluateJavaScript("[document.documentElement.lang, document.querySelectorAll('.pl-ko').length, document.visibilityState, document.body.scrollHeight, (document.querySelector('.pl-ko')||{}).lang].join(' ')")
+                lines.append("reader: \(state ?? "none")")
+                if let image = try? await store.reader.webView.takeSnapshot(configuration: nil) { write(image, to: dir.appendingPathComponent("set-reader-\(l).png")) }
+                store.panelVisible = false; store.showSetup = true; await wait(1.5); shot("setup-\(l)"); store.showSetup = false; await wait(0.8)
+                store.settings.keepFiles = "folder"
+                store.openSettings(.translation); await wait(2.5); shot("1-translation-\(l)")
+                store.accounts.refused.insert(.claude)
+                store.openSettings(.agent); await wait(1); shot("2-agent-\(l)")
+                store.accounts.refused.remove(.claude)
+                store.openSettings(.display); await wait(1); shot("3-display-\(l)")
+                store.setFontSize(28); store.settings.targetLanguage = "ja"; await wait(0.4); shot("3-display-28-\(l)")
+                store.setFontSize(17); store.setReaderFont("sans"); store.settings.targetLanguage = "de"; await wait(0.4); shot("3-display-de-\(l)")
+                store.setReaderFont("serif"); store.settings.targetLanguage = "ko"
+                store.openSettings(.files); await wait(1); shot("4-files-\(l)")
+                store.settings.keepFiles = "obsidian"; await wait(0.5); shot("4-files-obsidian-\(l)")
+                store.settings.keepFiles = "folder"
+                store.openSettings(.advanced); await wait(1.5); shot("5-advanced-\(l)")
+            }
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("settings.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_FILES=<path of a stand-in claude>: saves papers to the plain folder, changes the sidebar's folders,
+    /// then translates a paper again into Japanese through the dialog. Writes what stands in the folder after each step.
+    private static func filesTour(into dir: URL, claude: String, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }), let root = store.settings.plainFolder else { return }
+        var lines: [String] = []
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func note(_ what: String) {
+            let all = (FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String] ?? []).filter { $0.components(separatedBy: "/").count < 4 && !$0.contains("/figures/") }.sorted()
+            lines.append("## \(what): \(store.statusMessage ?? "")\n  " + all.joined(separator: "\n  "))
+            lines.append("  remembered: \(store.library.compactMap(\.filesPath))")
+        }
+        Task { @MainActor in
+            store.settings.claudePath = claude; store.settings.setupDone = true; store.showSetup = false
+            await wait(1.5)
+            window.setContentSize(NSSize(width: 1200, height: 860))
+            for e in store.library { store.selectedID = e.id; await wait(1); store.saveSelected(); note("saved \(e.id)") }
+            guard let paper = store.library.first(where: { !store.isWeb($0.id) && !store.hasLayout($0.id) })?.id else { return }
+            store.selectedID = paper; await wait(2)
+            _ = captureWindow(window, to: dir.appendingPathComponent("files-saved.png"))
+            store.changeFolders { $0.addFolder(name: "Attention/Heads", papers: [paper]) }; note("into a new folder")
+            store.changeFolders { f in f.rename(f.folders[0].id, to: "Circuits") }; note("folder renamed")
+            store.changeFolders { f in f.removeFolder(f.folders[0].id) }; note("folder removed")
+            let press = Timer(timeInterval: 1.5, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    guard let alert = NSApp.modalWindow, let content = alert.contentView else { return }
+                    func find<T: NSView>(_ v: NSView, _ type: T.Type) -> [T] { (v as? T).map { [$0] } ?? v.subviews.flatMap { find($0, type) } }
+                    if let choice = find(content, NSPopUpButton.self).first { lines.append("languages: \(choice.itemTitles), now \(choice.titleOfSelectedItem ?? "")"); choice.selectItem(at: 1) }
+                    alert.orderFrontRegardless(); alert.displayIfNeeded()
+                    if !captureWindow(alert, to: dir.appendingPathComponent("files-again.png")), let frame = content.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+                        frame.cacheDisplay(in: frame.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("files-again.png"))
+                    }
+                    lines.append("dialog: \(find(content, NSTextField.self).map(\.stringValue)) \(find(content, NSButton.self).map(\.title))")
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                }
+            }
+            RunLoop.main.add(press, forMode: .modalPanel)
+            store.retranslateSelected()
+            for _ in 0..<120 { await wait(0.5); if !store.isTranslatingSelected { break } }
+            await wait(2); note("translated again")
+            lines.append("language: \(store.document(for: paper)?.translation.targetLanguage ?? "") \(store.selectedEntry.map { "\($0.done)/\($0.total) failed \($0.failed)" } ?? "")")
+            _ = captureWindow(window, to: dir.appendingPathComponent("files-japanese.png"))
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("files.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
     /// PAPERLENS_UI_MODELS=<path of a claude, or "real">: writes what the model menus offer and pictures of the settings.
     /// With `<path>.next` beside it, that file then takes its place, as an update would while the app is open.
     private static func modelsTour(into dir: URL, claude: String, store: AppStore) {
         var lines: [String] = []
-        @MainActor func items(_ menu: NSMenu, _ indent: String = "  ") -> [String] {
-            menu.delegate?.menuNeedsUpdate?(menu)
-            menu.update()
-            return menu.items.flatMap { i -> [String] in
-                i.isSeparatorItem ? [indent + "---"] : [indent + (i.state == .on ? "* " : "") + i.title] + (i.submenu.map { items($0, indent + "    ") } ?? [])
-            }
-        }
         func note(_ what: String) {
             lines.append("## \(what): \(store.engineLabel) problems=\(store.modelProblems.map { "\($0.key.rawValue): \($0.value)" })")
-            lines += items(NSHostingMenu(rootView: EngineMenu().environmentObject(store)))
+            func add(_ name: String, _ sections: [ModelSection], _ chosen: String) {
+                lines.append("  \(name): " + sections.map { ($0.title.map { "[\($0)] " } ?? "") + $0.items.map { ($0.id == chosen ? "* " : "") + $0.label }.joined(separator: " | ") }.joined(separator: " || "))
+            }
+            add("claude", ModelSection.byName(store.modelLists[.claude], chosen: store.settings.claudeModel, tool: "Claude", allowsDefault: false), store.settings.claudeModel)
+            add("codex", ModelSection.byName(store.modelLists[.gpt], chosen: store.settings.codexModel, tool: "Codex"), store.settings.codexModel)
+            for a in AskAgent.allCases { add("ask \(a.rawValue)", store.askSections(a), store.askModel(of: a)) }
         }
         func ready() async {
             for _ in 0..<60 { try? await Task.sleep(for: .seconds(0.25)); if store.readingModels.isEmpty { return } }
@@ -1342,30 +1435,20 @@ enum DebugHooks {
             store.settings.theme = ProcessInfo.processInfo.environment["PAPERLENS_UI_THEME"] ?? "light"
             store.applyTheme()
             store.refreshModels(force: true); await ready(); store.refreshModels(force: true); await ready()
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-            window.contentView = NSHostingView(rootView: SettingsView().environmentObject(store))
-            window.isReleasedWhenClosed = false
-            window.makeKeyAndOrderFront(nil)
-            @MainActor func shot(_ name: String, bottom: Bool = false) async {
+            guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+            store.settings.setupDone = true; store.showSetup = false
+            window.setContentSize(NSSize(width: 1100, height: 900))
+            @MainActor func shot(_ name: String, _ section: SettingsSection = .translation) async {
+                store.openSettings(section)
                 await ready(); try? await Task.sleep(for: .seconds(1))
-                func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
-                let all = window.contentView.map(views) ?? []
-                if let scroll = all.compactMap({ $0 as? NSScrollView }).first, let doc = scroll.documentView {
-                    doc.scroll(NSPoint(x: 0, y: bottom ? doc.frame.height : 0)); try? await Task.sleep(for: .seconds(0.6))
-                }
                 _ = captureWindow(window, to: dir.appendingPathComponent("models-\(name).png"))
                 note(name)
-                for p in all.compactMap({ $0 as? NSPopUpButton }) {
-                    guard let menu = p.menu else { continue }
-                    let entries: [String] = items(menu, "")
-                    lines.append("  popup \(p.titleOfSelectedItem ?? "-"): " + entries.joined(separator: " | "))
-                }
             }
             store.settings.providerID = "claude-cli"
             for m in ["opus", "claude-opus-5-6", ""] { store.settings.claudeModel = m; await shot("claude-\(m.isEmpty ? "none" : m)") }
             store.settings.claudeModel = "opus"
             store.settings.providerID = "codex-cli"; store.settings.codexModel = ""; store.settings.codexEffort = "low"; await shot("codex")
-            await shot("ask", bottom: true)
+            await shot("ask", .agent)
             store.settings.providerID = "claude-cli"
             let next = claude + ".next"
             if FileManager.default.fileExists(atPath: next) {

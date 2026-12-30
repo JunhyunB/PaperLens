@@ -33,7 +33,7 @@ public struct LaTeXMLParser {
         guard let root = try doc.select("article.ltx_document").first()
                 ?? doc.select("div.ltx_document").first()
                 ?? doc.body() else {
-            throw ImportError.parse("문서 루트를 찾을 수 없습니다")
+            throw ImportError.parse(L("The document root was not found"))
         }
 
         // Title

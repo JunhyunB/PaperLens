@@ -68,7 +68,7 @@ final class RequestBoxTests: XCTestCase {
         let json = #"[{"addedAt":"2026-12-24T06:00:00Z","directoryName":"d","done":3,"failed":0,"id":"a","status":{"ready":{}},"title":"T","total":3,"web":true},{"addedAt":"2026-12-24T06:00:00Z","directoryName":"d","done":0,"failed":0,"id":"b","status":{"failed":{"_0":"x"}},"title":"U","total":0}]"#
         try Data(json.utf8).write(to: root.appendingPathComponent(LibraryEntry.fileName))
         let all = LibraryEntry.loadAll(from: root)
-        XCTAssertEqual(all.map(\.progressText), ["번역 완료", "실패: x"])
+        XCTAssertEqual(all.map(\.progressText), ["Translated", "Failed: x"])
         XCTAssertEqual(all.first?.web, true)
     }
 }

@@ -7,12 +7,19 @@ public struct ClaudeCLIProvider: TranslationProvider {
     public var model: String?
     public var executableOverride: String?
     public var timeout: TimeInterval
+    /// How long to think before answering: `noEffort` or a level the model has.
+    public var effort: String
 
-    public init(model: String? = "sonnet", executableOverride: String? = nil, timeout: TimeInterval = 300) {
+    public static let noEffort = "off"
+
+    public init(model: String? = "sonnet", executableOverride: String? = nil, timeout: TimeInterval = 300, effort: String = noEffort) {
         self.model = model
         self.executableOverride = executableOverride
         self.timeout = timeout
+        self.effort = effort
     }
+
+    var thinks: Bool { effort != Self.noEffort && !effort.isEmpty }
 
     public func executable() throws -> URL {
         guard let url = CLILocator.find("claude", override: executableOverride) else { throw TranslationError.cliNotFound("claude") }
@@ -21,10 +28,10 @@ public struct ClaudeCLIProvider: TranslationProvider {
 
     public func healthCheck() async -> ProviderHealth {
         guard let exe = try? executable() else {
-            return ProviderHealth(installed: false, message: "claude 실행 파일 없음")
+            return ProviderHealth(installed: false, message: L("claude was not found"))
         }
         guard let result = try? await CLIRunner.run(executable: exe, arguments: ["--version"], timeout: 15) else {
-            return ProviderHealth(installed: true, executablePath: exe.path, message: "버전 확인 실패")
+            return ProviderHealth(installed: true, executablePath: exe.path, message: L("couldn't read the version"))
         }
         let version = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return ProviderHealth(installed: true, executablePath: exe.path, version: version.isEmpty ? nil : version)
@@ -34,17 +41,12 @@ public struct ClaudeCLIProvider: TranslationProvider {
         let exe = try executable()
         // No --bare: it skips keychain reads, so subscription (OAuth) auth fails. Instead trim the
         // context: own system prompt, no tools, empty working directory (no CLAUDE.md discovery).
-        var args = ["-p", "--output-format", "json", "--json-schema", schema,
-                    "--no-session-persistence", "--tools", "",
-                    "--system-prompt", instructions]
-        if let model, !model.isEmpty { args += ["--model", model] }
+        let args = arguments(instructions: instructions, schema: schema)
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("paperlens-claude", isDirectory: true)
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        // Extended thinking is on by default in the CLI: one 10-paragraph batch spent ~28k thinking tokens
-        // (300 s) for ~3k tokens of translation. Translation does not need it, so turn it off.
         let result = try await CLIRunner.run(executable: exe, arguments: args, stdin: input,
-                                             environment: ["MAX_THINKING_TOKENS": "0"],
+                                             environment: environment,
                                              workingDirectory: work, timeout: timeout)
         if result.timedOut { throw TranslationError.timeout(timeout) }
 
@@ -58,6 +60,19 @@ public struct ClaudeCLIProvider: TranslationProvider {
         return try Self.parseObject(stdout: result.stdout)
     }
 
+    func arguments(instructions: String, schema: String) -> [String] {
+        var args = ["-p", "--output-format", "json", "--json-schema", schema,
+                    "--no-session-persistence", "--tools", "",
+                    "--system-prompt", instructions]
+        if let model, !model.isEmpty { args += ["--model", model] }
+        if thinks { args += ["--effort", effort] }
+        return args
+    }
+
+    /// Extended thinking is on by default in the CLI: one 10-paragraph batch spent ~28k thinking tokens (300 s)
+    /// for ~3k tokens of translation. Translation does not need it, so it is off unless a level is chosen.
+    var environment: [String: String] { thinks ? [:] : ["MAX_THINKING_TOKENS": "0"] }
+
     static func parseObject(stdout: String) throws -> Any {
         guard let top = ProviderOutputParser.firstJSONObject(in: stdout) else {
             throw TranslationError.invalidOutput(firstLine(stdout))
@@ -69,7 +84,7 @@ public struct ClaudeCLIProvider: TranslationProvider {
         if let structured = dict["structured_output"] as? [String: Any] { return structured }
         if dict["type"] as? String == "result" {
             if let text = dict["result"] as? String, let inner = ProviderOutputParser.firstJSONObject(in: text) { return inner }
-            throw TranslationError.invalidOutput("structured_output 없음: " + firstLine(stdout))
+            throw TranslationError.invalidOutput(L("no structured_output: ") + firstLine(stdout))
         }
         return dict
     }

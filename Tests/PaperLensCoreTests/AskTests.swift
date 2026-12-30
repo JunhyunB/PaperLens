@@ -132,7 +132,7 @@ final class AskTests: XCTestCase {
         XCTAssertTrue(t.contains("number 1 "))
         XCTAssertTrue(t.contains("number 300 "))
         XCTAssertFalse(t.contains("number 100 "))
-        XCTAssertTrue(t.contains("중간 생략"))
+        XCTAssertTrue(t.contains("left out"))
     }
 
     func testStreamingRunHandsLinesOverOneByOne() async throws {

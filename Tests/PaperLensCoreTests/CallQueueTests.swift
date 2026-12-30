@@ -76,10 +76,10 @@ final class CallQueueTests: XCTestCase {
         XCTAssertEqual(code("Selected model is at capacity. Please try a different model."), "BUSY")
         XCTAssertEqual(code("We’re currently experiencing high demand, which may cause temporary errors."), "BUSY")
         XCTAssertEqual(code("exceeded retry limit, last status: 429 Too Many Requests. Try again later."), "BUSY")
-        XCTAssertEqual(CallTrouble.limitName("You've hit your 5-hour limit · resets"), "5시간 한도")
-        XCTAssertEqual(CallTrouble.limitName("You've hit your weekly limit · resets"), "주간 한도")
-        XCTAssertEqual(CallTrouble.limitName("You've hit your Opus limit · resets"), "Opus 한도")
-        XCTAssertEqual(CallTrouble.limitName("You’ve hit your usage limit. Upgrade"), "사용 한도")
+        XCTAssertEqual(CallTrouble.limitName("You've hit your 5-hour limit · resets"), "5-hour limit")
+        XCTAssertEqual(CallTrouble.limitName("You've hit your weekly limit · resets"), "weekly limit")
+        XCTAssertEqual(CallTrouble.limitName("You've hit your Opus limit · resets"), "Opus limit")
+        XCTAssertEqual(CallTrouble.limitName("You’ve hit your usage limit. Upgrade"), "usage limit")
     }
 
     /// Codex prints the paper before its error: words in the paper must not count.
@@ -93,7 +93,7 @@ final class CallQueueTests: XCTestCase {
         XCTAssertEqual(limit?.code, "USAGE_LIMIT")
         let other = try await failure("ERROR: The model gpt-0 does not exist")
         XCTAssertEqual(other?.code, "CLI_ERROR")
-        XCTAssertEqual(other?.localizedDescription, "CLI 실패 (exit 1): The model gpt-0 does not exist")
+        XCTAssertEqual(other?.localizedDescription, "CLI failed (exit 1): The model gpt-0 does not exist")
         let out = try await failure("ERROR: Not logged in")
         XCTAssertEqual(out?.code, "AUTH_EXPIRED")
     }
@@ -241,7 +241,7 @@ final class CallQueueTests: XCTestCase {
         XCTAssertEqual(out.progress.failed, 2)
         let saved = try PaperDocument.load(from: folder).translation.paragraphs["p3"]
         XCTAssertEqual(saved?.error, "CLI_ERROR")
-        XCTAssertEqual(saved?.errorDetail, "CLI 실패 (exit 1): API Error: safeguards flagged this message")
+        XCTAssertEqual(saved?.errorDetail, "CLI failed (exit 1): API Error: safeguards flagged this message")
         XCTAssertNil(try PaperDocument.load(from: folder).translation.paragraphs["p5"]?.errorDetail)
     }
 

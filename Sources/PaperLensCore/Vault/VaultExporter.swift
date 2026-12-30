@@ -26,7 +26,7 @@ public enum VaultExportError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .vaultMissing(let p): return "vault 폴더가 없습니다: \(p)"
+        case .vaultMissing(let p): return L("The vault folder is missing: \(p)")
         }
     }
 }
@@ -274,7 +274,7 @@ enum InboxNoteBuilder {
         let tldr: String? = {
             guard let abstract = paper.abstract else { return nil }
             if let t = document.translation.paragraphs[abstract.id], t.status == .done, !t.sentences.isEmpty {
-                return t.sentences.prefix(2).map(\.ko).joined(separator: " ")
+                return document.joined(Array(t.sentences.prefix(2)))
             }
             return abstract.sentences.prefix(2).map(\.text).joined(separator: " ")
         }()
@@ -304,15 +304,15 @@ extension VaultExporter {
 // MARK: - Markdown rendering of the translated paper
 
 public enum MarkdownRenderer {
+    /// The note in the vault: frontmatter with the vault's own names, and wiki links to the figures.
     public static func render(document: PaperDocument, vaultRelativeDirectory: String, today: Date) -> String {
         let paper = document.paper
-        let tr = document.translation
         var lines: [String] = []
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        let providers = Set(tr.paragraphs.values.map(\.provider)).sorted().joined(separator: ", ")
+        let providers = Set(document.translation.paragraphs.values.map(\.provider)).sorted().joined(separator: ", ")
         let progress = document.progress
 
         lines.append("---")
@@ -326,21 +326,41 @@ public enum MarkdownRenderer {
         lines.append("  - PaperLens")
         lines.append("---")
         lines.append("")
+        lines += body(document, abstract: "초록") { _, image in "![[\(vaultRelativeDirectory)/\(image)]]" }
+        return VaultExporter.fixBlankBullets(lines.joined(separator: "\n")) + "\n"
+    }
+
+    /// Ordinary Markdown for the plain folder: no frontmatter, and figures by their place beside the file.
+    static func renderPlain(document: PaperDocument) -> String {
+        let link = document.paper.arxivId.map { "https://arxiv.org/abs/\($0)" } ?? document.paper.meta.sourceURL.flatMap { $0.hasPrefix("http") ? $0 : nil }
+        let lines = body(document, abstract: "Abstract", plain: true, link: link) { label, image in
+            "![\(label ?? "")](\(image.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))) ?? image))"
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// - picture: a figure's label and the path of one of its images.
+    private static func body(_ document: PaperDocument, abstract heading: String, plain: Bool = false, link: String? = nil, picture: (String?, String) -> String) -> [String] {
+        let paper = document.paper
+        let tr = document.translation
+        var lines: [String] = []
 
         func text(of p: Paragraph) -> String {
             if let t = tr.paragraphs[p.id], t.status == .done, !t.sentences.isEmpty {
-                return inline(t.sentences.map(\.ko).joined(separator: " "), inlineMath: paper.inlineMath)
+                return inline(document.joined(t.sentences), inlineMath: paper.inlineMath)
             }
             return inline(p.text, inlineMath: paper.inlineMath)
         }
 
-        lines.append("# \(text(of: paper.title))")
-        lines.append("")
-        lines.append("*\(paper.title.text)*")
+        let title = text(of: paper.title)
+        lines.append("# \(title)")
+        // The original under it, unless the translation left it as it is. The vault's file always has both.
+        if !plain || title != paper.title.text { lines.append(""); lines.append("*\(paper.title.text)*") }
         if !paper.authors.isEmpty { lines.append(""); lines.append(paper.authors.joined(separator: ", ")) }
+        if let link { lines.append(""); lines.append("<\(link)>") }
         lines.append("")
         if let abstract = paper.abstract {
-            lines.append("## 초록")
+            lines.append("## \(heading)")
             lines.append("")
             lines.append(text(of: abstract))
             lines.append("")
@@ -362,7 +382,7 @@ public enum MarkdownRenderer {
                     if let n = e.number { lines.append("") ; lines.append("*\(n)*") }
                     lines.append("")
                 case .figure(let f):
-                    for img in f.images { lines.append("![[\(vaultRelativeDirectory)/\(img)]]") }
+                    for img in f.images { lines.append(picture(f.label, img)) }
                     if f.caption != nil || f.label != nil {
                         let label = f.label.map { "**\($0).** " } ?? ""
                         lines.append(""); lines.append(label + (f.caption.map(text(of:)) ?? ""))
@@ -384,7 +404,7 @@ public enum MarkdownRenderer {
                 }
             }
         }
-        return VaultExporter.fixBlankBullets(lines.joined(separator: "\n")) + "\n"
+        return lines
     }
 
     /// Replaces ⟦m12⟧ with `$latex$` for Obsidian.

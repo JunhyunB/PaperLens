@@ -22,6 +22,7 @@ final class AppStore: ObservableObject {
                 providerHolder.set(settings.makeProvider(models: modelLists))
                 // Another engine or model may have room: do not sit out the old one's wait.
                 if (settings.providerID, settings.claudeModel, settings.codexModel) != (oldValue.providerID, oldValue.claudeModel, oldValue.codexModel) { tryCallsNow() }
+                if settings.uiLanguage != oldValue.uiLanguage { languageChanged() }
             }
         }
     }
@@ -71,10 +72,11 @@ final class AppStore: ObservableObject {
     @Published var pdfJump: PDFJump?
     @Published var health: [String: ProviderHealth] = [:]
     @Published var checkingHealth = false
-    /// First-run setup sheet (engine, vault and folder names). PAPERLENS_SETUP=1 forces it.
+    /// First-run setup sheet (languages, engine, where files go). PAPERLENS_SETUP=1 forces it.
     @Published var showSetup = false
-    /// The accounts window (sign in to Claude, GPT, Gemini).
-    @Published var showAccounts = false
+    /// The settings, shown in the window in place of the library and the paper (SettingsView.swift).
+    @Published var showSettings = false
+    @Published var settingsJump: SettingsJump?
     let accounts = AccountsModel()
     /// The models each tool offers, in the tool's own words (ModelLists.swift).
     @Published var modelLists = AppSettings.savedModelLists() {
@@ -135,6 +137,7 @@ final class AppStore: ObservableObject {
         papersDirectory = rootDirectory.appendingPathComponent("papers", isDirectory: true)
         failureLog = FailureLog(directory: rootDirectory)
         settings = AppSettings.load()
+        settings.applyLanguage()
         providerHolder.set(settings.makeProvider(models: modelLists))
         showSetup = !settings.setupDone || ProcessInfo.processInfo.environment["PAPERLENS_SETUP"] == "1"
         if ProcessInfo.processInfo.environment["PAPERLENS_SETUP_PROBE"] != nil {
@@ -155,7 +158,7 @@ final class AppStore: ObservableObject {
         do {
             readerDirectory = try ReaderBundle.install(into: rootDirectory)
         } catch {
-            statusMessage = "reader 설치 실패: \(error.localizedDescription)"
+            statusMessage = L("Couldn't set up the reader: \(error.localizedDescription)")
         }
         reader.delegate = self
         if let readerDirectory {
@@ -213,7 +216,7 @@ final class AppStore: ObservableObject {
 
     func entry(_ id: String) -> LibraryEntry? { library.first { $0.id == id } }
 
-    private func update(_ id: String, _ change: (inout LibraryEntry) -> Void) {
+    func update(_ id: String, _ change: (inout LibraryEntry) -> Void) {
         guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         change(&library[i])
         saveLibrary()
@@ -251,6 +254,23 @@ final class AppStore: ObservableObject {
 
     private func selectionChanged() {
         figures.close()
+        showSettings = false
+        showSelected()
+    }
+
+    /// The app's words changed: the pages take the new ones and show what they showed.
+    private func languageChanged() {
+        settings.applyLanguage()
+        statusMessage = nil
+        search.refresh()
+        figures.languageChanged()
+        chat.reload()
+        webReloadToken += 1
+        if let readerDirectory { reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory) }
+        showSelected()
+    }
+
+    private func showSelected() {
         // A jump belongs to the paper it was made in.
         pdfJump = nil
         webJump = nil
@@ -292,14 +312,16 @@ final class AppStore: ObservableObject {
     private var readerJSMode: String { readerMode == .compare ? "compare" : "translation" }
 
     func toggleMode() {
+        showSettings = false
         readerMode = readerMode == .compare ? .translation : .compare
         if selectedIsWeb { return }
         reader.setMode(readerJSMode)
     }
 
     func setMode(_ mode: ReaderMode) {
+        showSettings = false
         guard mode != readerMode else { return }
-        if mode == .layoutPDF, selectedID.map({ translatedPDFURL(for: $0) }) == nil { flash("번역 PDF가 아직 없습니다 (번역이 끝나면 만들어집니다)"); return }
+        if mode == .layoutPDF, selectedID.map({ translatedPDFURL(for: $0) }) == nil { flash(L("There is no translated PDF yet. It is made when the translation finishes.")); return }
         readerMode = mode
         if selectedIsWeb { return }
         reader.setMode(readerJSMode)
@@ -310,6 +332,7 @@ final class AppStore: ObservableObject {
     func openFind() {
         guard selectedID != nil else { return }
         figures.close()
+        showSettings = false
         findVisible = true
         findFocusToken += 1
     }
@@ -340,7 +363,7 @@ final class AppStore: ObservableObject {
         // Several views may answer (two panes); "not found" only when none of them found it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, self.findToken == token, !self.findFound else { return }
-            self.findStatus = "결과 없음"
+            self.findStatus = L("No results")
         }
     }
 
@@ -375,10 +398,10 @@ final class AppStore: ObservableObject {
     /// did not change; only new or edited paragraphs are left to translate.
     func rereadWeb(_ id: String) {
         guard isWeb(id), let entry = entry(id), let index = webIndex(for: id), let url = URL(string: index.url) else { return }
-        if tasks[id] != nil { flash("번역이 진행 중입니다. 먼저 취소하세요."); return }
+        if tasks[id] != nil { flash(L("A translation is running. Cancel it first.")); return }
         let dir = directory(for: entry)
         let oldKeys = Set(index.units.map(\.key))
-        flash("페이지를 다시 읽는 중: \(url.host ?? "")")
+        flash(L("Reading the page again: \(url.host ?? "")"))
         let task = Task { [weak self] in
             do {
                 let (doc, newIndex) = try await WebPageImporter.importPage(url: url, into: dir)
@@ -395,13 +418,13 @@ final class AppStore: ObservableObject {
                 let added = newKeys.subtracting(oldKeys).count, removed = oldKeys.subtracting(newKeys).count
                 self.webReloadToken += 1
                 NSLog("PaperLens reread %@: +%d changed/new, -%d gone, %d/%d translated", id, added, removed, p.done, p.total)
-                let summary = added == 0 && removed == 0 ? "바뀐 문단이 없습니다" : "바뀌거나 새로 생긴 문단 \(added)개, 없어진 문단 \(removed)개"
-                self.flash(lost > 0 ? summary + ". 제자리를 못 찾은 메모·질문 \(lost)개" : summary)
+                let summary = added == 0 && removed == 0 ? L("No paragraphs have changed") : L("\(added, "paragraph") new or changed, \(removed) gone")
+                self.flash(lost > 0 ? summary + L(". \(lost, "note or question", "notes or questions") lost their place") : summary)
                 if p.done < p.total { self.translate(id) }
             } catch {
                 self?.tasks[id] = nil
                 self?.activeTaskIDs.remove(id)
-                self?.flash("다시 읽기 실패: \(error.localizedDescription)")
+                self?.flash(L("Couldn't read the page again: \(error.localizedDescription)"))
             }
         }
         tasks[id] = task
@@ -415,7 +438,7 @@ final class AppStore: ObservableObject {
         entry.web = true
         guard begin(entry, how) else { return }
         let dir = directory(for: entry)
-        flash("페이지를 여는 중: \(url.host ?? "")")
+        flash(L("Opening the page: \(url.host ?? "")"))
         let task = Task { [weak self] in
             do {
                 let (doc, index) = try await WebPageImporter.importPage(url: url, into: dir)
@@ -431,7 +454,7 @@ final class AppStore: ObservableObject {
 
     /// A link to a PDF file: download it, then import it like a local PDF.
     private func addRemotePDF(_ url: URL, _ how: AddOptions) {
-        flash("PDF 내려받는 중: \(url.lastPathComponent)")
+        flash(L("Downloading the PDF: \(url.lastPathComponent)"))
         Task { [weak self] in
             do {
                 let (tmp, response) = try await URLSession.shared.download(from: url)
@@ -445,8 +468,8 @@ final class AppStore: ObservableObject {
                 try FileManager.default.moveItem(at: tmp, to: target)
                 self?.addPDF(target, how)
             } catch {
-                self?.flash("PDF 내려받기 실패: \(error.localizedDescription)")
-                how.report?(.failed("PDF 내려받기 실패: \(error.localizedDescription)"))
+                self?.flash(L("Couldn't download the PDF: \(error.localizedDescription)"))
+                how.report?(.failed(L("Couldn't download the PDF: \(error.localizedDescription)")))
             }
         }
     }
@@ -506,17 +529,21 @@ final class AppStore: ObservableObject {
         case .success(let r):
             if let entry = entry(id) { layoutIndexes[id] = try? LayoutRenderIndex.load(from: directory(for: entry)) }
             layoutReloadToken += 1
-            flash("번역 PDF 갱신: \(r.rendered.count)문단" + (r.overflow.isEmpty ? "" : ", 넘침 \(r.overflow.count)"))
+            flash(L("Translated PDF updated: \(r.rendered.count, "paragraph")") + (r.overflow.isEmpty ? "" : L(", \(r.overflow.count) too long to fit")))
             if selectedID == id, hasLayout(id), readerMode != .layoutPDF, tasks[id] == nil { readerMode = .layoutPDF }
         case .failure(let error):
-            flash("번역 PDF 생성 실패: \(error.localizedDescription)")
+            flash(L("Couldn't make the translated PDF: \(error.localizedDescription)"))
         }
         then?()
     }
 
-    func adjustFontSize(_ delta: Int) {
-        settings.fontSize = min(28, max(12, settings.fontSize + delta))
-        reader.setFontSize(settings.fontSize)
+    func adjustFontSize(_ delta: Int) { setFontSize(settings.fontSize + delta) }
+
+    func setFontSize(_ size: Int) {
+        let size = min(28, max(12, size))
+        guard size != settings.fontSize else { return }
+        settings.fontSize = size
+        reader.setFontSize(size)
     }
 
     /// Of the reader page; web pages and PDFs keep their own letters.
@@ -553,7 +580,7 @@ final class AppStore: ObservableObject {
         if let i = library.firstIndex(where: { $0.id == entry.id }) {
             guard case .failed = library[i].status, tasks[entry.id] == nil else {
                 if how.select { show(entry.id) }
-                flash("이미 라이브러리에 있습니다")
+                flash(L("Already in your library"))
                 // A paper already sorted into a folder stays where the person put it.
                 if let folder = how.folder, folders.folder(containing: entry.id) == nil {
                     changeFolders { $0.movePaper(entry.id, toFolder: folder) }
@@ -597,8 +624,8 @@ final class AppStore: ObservableObject {
             return
         }
         guard let id = ArxivID(parsing: trimmed) else {
-            flash("arXiv id나 링크를 알아볼 수 없습니다: \(trimmed)")
-            how.report?(.failed("arXiv id나 링크, PDF 파일을 알아볼 수 없습니다: \(trimmed)"))
+            flash(L("Not an arXiv ID or link: \(trimmed)"))
+            how.report?(.failed(L("Not an arXiv ID, a link or a PDF file: \(trimmed)")))
             return
         }
         addArxiv(id, localPDF: nil, how)
@@ -679,7 +706,7 @@ final class AppStore: ObservableObject {
         layoutModels[id] = nil
         // Turned away several times already: once more when the rush is over.
         if hasMissingImages(id) { fetchMissingImages(id, after: 300) }
-        flash("가져오기 완료: \(document.paper.title.text)")
+        flash(L("Added: \(document.paper.title.text)"))
         if selectedID == id { selectionChanged() }
         if settings.autoTranslate {
             if document.paper.source == .pdf, settings.restorePDFMath { restoreMath(id, thenTranslate: true) } else { translate(id) }
@@ -700,14 +727,14 @@ final class AppStore: ObservableObject {
     func repairHeadingsSelected() {
         guard let id = selectedID, tasks[id] == nil, let entry = entry(id), var doc = document(for: id) else { return }
         let n = PDFImporter.repairFalseHeadings(in: &doc.paper)
-        guard n > 0 else { flash("되돌릴 제목이 없습니다"); return }
+        guard n > 0 else { flash(L("No headings to turn back")); return }
         do {
             try doc.save(to: directory(for: entry))
             documents[id] = doc
-            flash("제목 오인식 \(n)개를 문단으로 되돌렸습니다")
+            flash(L("Turned \(n, "wrong heading") back into text"))
             if selectedID == id { selectionChanged() }
         } catch {
-            flash("저장 실패: \(error.localizedDescription)")
+            flash(L("Couldn't save the paper: \(error.localizedDescription)"))
         }
     }
 
@@ -720,10 +747,10 @@ final class AppStore: ObservableObject {
             let result = try PDFFigureExtractor.extract(document: &doc, pdfURL: dir.appendingPathComponent(pdfPath), directory: dir)
             try doc.save(to: dir)
             documents[id] = doc
-            flash("그림 추출: \(result.extracted.count)개" + (result.skipped.isEmpty ? "" : ", 건너뜀 \(result.skipped.count)개"))
+            flash(L("Figures cut out: \(result.extracted.count)") + (result.skipped.isEmpty ? "" : L(", skipped: \(result.skipped.count)")))
             if selectedID == id { selectionChanged() }
         } catch {
-            flash("그림 추출 실패: \(error.localizedDescription)")
+            flash(L("Couldn't cut out the figures: \(error.localizedDescription)"))
         }
     }
 
@@ -737,7 +764,7 @@ final class AppStore: ObservableObject {
         guard tasks[id] == nil, let entry = entry(id), let doc = document(for: id) else { return }
         let candidates = MathRestorer.candidates(in: doc).count
         guard candidates > 0 else {
-            flash("수식 복원이 필요한 문단이 없습니다")
+            flash(L("No paragraphs need their formulas repaired"))
             if thenTranslate { translate(id) }
             return
         }
@@ -748,7 +775,7 @@ final class AppStore: ObservableObject {
         runsStarted += 1
         options.place = runsStarted
         update(id) { $0.status = .translating }
-        flash("수식 복원 시작: \(candidates)문단")
+        flash(L("Repairing formulas in \(candidates, "paragraph")"))
         let runner = MathRestorationRunner(document: doc, directory: dir, queue: calls, providerFactory: { holder.get() })
         stopReasons[id] = nil
         inLine.insert(id)
@@ -759,10 +786,10 @@ final class AppStore: ObservableObject {
                         switch event {
                         case .batchStarted: self?.inLine.remove(id)
                         case .batchFinished(let applied, let rejected, _):
-                            self?.statusMessage = "수식 복원: \(applied.count)문단 적용" + (rejected.isEmpty ? "" : ", \(rejected.count) 거부")
+                            self?.statusMessage = L("Formulas repaired in \(applied.count, "paragraph")") + (rejected.isEmpty ? "" : L(", \(rejected.count) rejected"))
                         case .batchFailed(let ids, let error):
                             self?.noteFailedCall(id, paragraphs: ids.count, error)
-                            self?.flash("수식 복원 실패: \(error)")
+                            self?.flash(L("Couldn't repair the formulas: \(error)"))
                         default: break
                         }
                     }
@@ -776,7 +803,7 @@ final class AppStore: ObservableObject {
                     self?.update(id) { $0.status = .ready }
                     if let self, self.noteMissingLogin(error, account: self.engineAccount) { return }
                     self?.noteStop(id, error)
-                    self?.flash("수식 복원 중단: \(error.localizedDescription)")
+                    self?.flash(L("Formula repair stopped: \(error.localizedDescription)"))
                 }
             }
         }
@@ -791,7 +818,7 @@ final class AppStore: ObservableObject {
         documents[id] = document
         let restored = document.paper.meta.restoredMath?.count ?? 0
         update(id) { $0.status = .ready; let p = document.progress; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
-        flash("수식 복원 완료: 누적 \(restored)문단")
+        flash(L("Formula repair finished: \(restored, "paragraph") so far"))
         if selectedID == id { selectionChanged() }
         if thenTranslate { translate(id) }
     }
@@ -800,7 +827,7 @@ final class AppStore: ObservableObject {
         tasks[id] = nil
         activeTaskIDs.remove(id)
         update(id) { $0.status = .failed(error.localizedDescription) }
-        flash("가져오기 실패: \(error.localizedDescription)")
+        flash(L("Couldn't add the paper: \(error.localizedDescription)"))
         // The command tells its user about the failure: do not leave a dead row in the list as well.
         if let waiting = addReports.removeValue(forKey: id) {
             if waiting.isNew, selectedID != id { remove(id) }
@@ -816,7 +843,7 @@ final class AppStore: ObservableObject {
     func retryFailed(_ id: String) {
         guard let doc = document(for: id) else { return }
         let failed = Set(doc.translation.paragraphs.values.filter { $0.status == .failed }.map(\.paragraphId))
-        guard !failed.isEmpty else { flash("실패한 문단이 없습니다"); return }
+        guard !failed.isEmpty else { flash(L("No paragraphs have failed")); return }
         translate(id, only: failed)
     }
 
@@ -824,27 +851,39 @@ final class AppStore: ObservableObject {
     var engineLabel: String {
         if settings.providerID == "codex-cli" {
             let list = modelLists[.gpt]
-            let model = settings.codexModel.isEmpty ? (list?.defaultModel ?? "기본") : settings.codexModel
+            let model = settings.codexModel.isEmpty ? (list?.defaultModel ?? L("default")) : settings.codexModel
             return "codex · \(model)" + (settings.codexEffort(models: list).map { " · \($0)" } ?? "")
         }
         let model = settings.claudeModel
-        return "claude · " + (model.isEmpty ? "기본" : modelLists[.claude]?.option(model)?.current ?? model)
+        return "claude · " + (model.isEmpty ? L("default") : modelLists[.claude]?.option(model)?.current ?? model)
     }
 
     /// Discards the existing translation and redoes the whole paper with the current engine and model.
     func retranslateSelected() {
-        guard let id = selectedID, let entry = entry(id) else { return }
-        if tasks[id] != nil { flash("번역이 진행 중입니다. 먼저 취소하세요."); return }
+        guard let id = selectedID, let entry = entry(id), let doc = document(for: id) else { return }
+        if tasks[id] != nil { flash(L("A translation is running. Cancel it first.")); return }
+        let now = translationLanguage(of: doc)
+        let choice = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 230, height: 26), pullsDown: false)
+        for l in TargetLanguage.allCases { choice.addItem(withTitle: l.menuName) }
+        choice.selectItem(at: TargetLanguage.allCases.firstIndex(of: now) ?? 0)
+        choice.setAccessibilityLabel(L("Translation language"))
         let alert = NSAlert()
-        alert.messageText = "현재 설정으로 다시 번역"
-        alert.informativeText = "\(entry.title)\n\n기존 번역을 버리고 \(engineLabel) 로 전체를 다시 번역합니다. 번역된 문단부터 차례로 바뀌며, CLI 사용량이 다시 소모됩니다."
-        alert.addButton(withTitle: "다시 번역")
-        alert.addButton(withTitle: "취소")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        translate(id, force: true)
+        alert.messageText = L("Translate this paper again?")
+        alert.informativeText = L("\(entry.title)\n\nThis replaces the translation there is now, paragraph by paragraph, using \(engineLabel), and counts toward your usage limit again. Notes stay. Highlights on translated words may no longer show, because the words change.")
+        alert.accessoryView = choice
+        alert.addButton(withTitle: L("Translate again"))
+        alert.addButton(withTitle: L("Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn, TargetLanguage.allCases.indices.contains(choice.indexOfSelectedItem) else { return }
+        translate(id, force: true, language: TargetLanguage.allCases[choice.indexOfSelectedItem])
     }
 
-    func translate(_ id: String, only: Set<String>? = nil, force: Bool = false) {
+    /// A paper stays in the language it has; one with nothing translated yet takes the one in the settings.
+    func translationLanguage(of doc: PaperDocument) -> TargetLanguage {
+        doc.translation.paragraphs.values.contains { $0.status == .done } ? doc.translation.language : settings.language
+    }
+
+    /// - language: nil = the paper's own (`translationLanguage`).
+    func translate(_ id: String, only: Set<String>? = nil, force: Bool = false, language: TargetLanguage? = nil) {
         guard tasks[id] == nil, let entry = entry(id), let doc = document(for: id) else { return }
         let dir = directory(for: entry)
         let holder = providerHolder
@@ -852,6 +891,7 @@ final class AppStore: ObservableObject {
         options.concurrency = max(1, settings.concurrency)
         options.onlyParagraphIDs = only
         options.force = force
+        options.language = language ?? translationLanguage(of: doc)
         // A single paragraph is one somebody is waiting for: ahead of all papers.
         runsStarted += 1
         options.place = only?.count == 1 ? 0 : runsStarted
@@ -882,7 +922,11 @@ final class AppStore: ObservableObject {
     private func handle(_ event: TranslationEvent, for id: String) {
         switch event {
         case .started(let total, let batches):
-            if total == 0 { flash("번역할 문단이 없습니다") } else { flash("번역 시작: \(total)문단, \(batches)배치") }
+            if total == 0 { flash(L("Nothing left to translate")) } else { flash(L("Translating \(total, "paragraph") in \(batches, "batch", "batches")")) }
+        case .languageChanged(let language):
+            // Comes with the first results in the new language: what there was is gone.
+            documents[id]?.translation = Translation(targetLanguage: language.rawValue)
+            if isWeb(id) { webReloadToken += 1 } else if selectedID == id { showSelected() }
         case .paragraphUpdated(let t):
             documents[id]?.translation.paragraphs[t.paragraphId] = t
             if let p = documents[id]?.progress {
@@ -892,7 +936,7 @@ final class AppStore: ObservableObject {
             figures.refresh(id, [t])
         case .batchFailed(let ids, let error):
             noteFailedCall(id, paragraphs: ids.count, error)
-            flash("호출 실패: \(error)")
+            flash(L("Call failed: \(error)"))
         case .log(let line):
             statusMessage = line
         case .batchFinished:
@@ -905,14 +949,14 @@ final class AppStore: ObservableObject {
     }
 
     private func noteFailedCall(_ id: String, paragraphs: Int, _ error: String) {
-        failureLog.add("호출 실패", engineLabel, entry(id)?.title ?? id, "문단 \(paragraphs)개", error)
+        failureLog.add(L("Call failed"), engineLabel, entry(id)?.title ?? id, L("\(paragraphs, "paragraph")"), error)
     }
 
     /// Keeps the reason a run ended early, unless the person ended it.
     private func noteStop(_ id: String, _ error: Error) {
         if error is CancellationError || (error as? TranslationError)?.code == "CANCELLED" { return }
         stopReasons[id] = error.localizedDescription
-        failureLog.add("번역 멈춤", engineLabel, entry(id)?.title ?? id, error.localizedDescription)
+        failureLog.add(L("Translation stopped"), engineLabel, entry(id)?.title ?? id, error.localizedDescription)
     }
 
     private func translationFinished(_ id: String, document: PaperDocument) {
@@ -922,14 +966,13 @@ final class AppStore: ObservableObject {
         documents[id] = document
         let p = document.progress
         update(id) { $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
-        flash(p.failed > 0 ? "번역 끝: \(p.done)/\(p.total) (실패 \(p.failed))" : "번역 완료: \(p.done)/\(p.total)")
+        flash(p.failed > 0 ? L("Translation ended: \(p.done)/\(p.total) (\(p.failed) failed)") : L("Translated: \(p.done)/\(p.total)"))
         if isWeb(id) { webRevision += 1 }
-        // No vault configured (someone without Obsidian): skip the automatic export quietly.
-        let export = settings.autoExport && settings.vaultConfig != nil && p.done == p.total && p.total > 0 && !isWeb(id)
+        let save = settings.autoExport && savesFiles && p.done == p.total && p.total > 0 && !isWeb(id)
         if hasLayout(id) {
-            renderTranslatedPDF(id) { [weak self] in if export { self?.exportToVault(id) } }
-        } else if export {
-            exportToVault(id)
+            renderTranslatedPDF(id) { [weak self] in if save { self?.saveFiles(id) } }
+        } else if save {
+            saveFiles(id)
         }
     }
 
@@ -943,31 +986,16 @@ final class AppStore: ObservableObject {
         // The status line says so itself, with the button to sign in.
         if noteMissingLogin(error, account: engineAccount) { statusMessage = nil; return }
         noteStop(id, error)
-        flash(error is CancellationError || (error as? TranslationError)?.code == "CANCELLED" ? "번역 취소됨" : "번역 중단: \(error.localizedDescription)")
-    }
-
-    // MARK: - Vault
-
-    func exportSelected() { if let id = selectedID { exportToVault(id) } }
-
-    func exportToVault(_ id: String) {
-        guard let entry = entry(id), let doc = document(for: id) else { return }
-        if isWeb(id) { flash("웹 페이지는 아직 vault 내보내기를 지원하지 않습니다"); return }
-        guard let config = settings.vaultConfig else { flash("설정에서 vault 경로를 지정하세요"); return }
-        do {
-            let result = try VaultExporter.export(document: doc, paperDirectory: directory(for: entry), config: config)
-            update(id) { $0.vaultNotePath = result.noteURL.path }
-            flash(result.createdNote ? "vault 노트 생성: \(result.noteURL.lastPathComponent)" : "vault 노트 갱신: \(result.noteURL.lastPathComponent)")
-        } catch {
-            flash("vault 내보내기 실패: \(error.localizedDescription)")
-        }
+        flash(error is CancellationError || (error as? TranslationError)?.code == "CANCELLED" ? L("Translation canceled") : L("Translation stopped: \(error.localizedDescription)"))
     }
 
     // MARK: - Misc
 
     func revealSelected() {
         guard let entry = selectedEntry else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([directory(for: entry)])
+        // The copy made for people, when there is one; else the app's own files.
+        let copy = entry.filesPath.flatMap { path in settings.plainFolder?.appendingPathComponent(path) }
+        NSWorkspace.shared.activateFileViewerSelecting([copy.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? directory(for: entry)])
     }
 
     func remove(_ id: String) {
@@ -983,7 +1011,7 @@ final class AppStore: ObservableObject {
         bookmarks[id] = nil
         askTasks[id]?.cancel()
         imageTasks.removeValue(forKey: id)?.cancel()
-        addReports.removeValue(forKey: id)?.report(.failed("가져오는 중에 앱에서 삭제되었습니다"))
+        addReports.removeValue(forKey: id)?.report(.failed(L("Deleted in the app while it was being added")))
         library.removeAll { $0.id == id }
         saveLibrary()
         if selectedID == id { selectedID = library.first?.id }

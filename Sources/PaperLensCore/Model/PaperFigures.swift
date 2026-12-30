@@ -23,7 +23,7 @@ public extension Paper {
     func pictureName(figure id: String, path: String) -> String {
         guard let n = figures.firstIndex(where: { $0.id == id }) else { return title.text }
         let f = figures[n]
-        var name = f.label ?? "그림 \(n + 1)"
+        var name = f.label ?? L("Figure \(n + 1)")
         if f.images.count > 1, let i = f.images.firstIndex(of: path) { name += "-\(i + 1)" }
         // Formulas have no plain form here, and "/" and ":" cannot be in a file name.
         func clean(_ s: String) -> String {
@@ -60,9 +60,9 @@ public struct PagePicture: Decodable, Sendable {
         return known.contains(ending) ? ending : "png"
     }
 
-    /// "Figure 3" when the caption begins with it.
+    /// "Figure 3" when the caption begins with it, also in the languages papers are translated into.
     public static func label(of caption: String) -> String? {
-        guard let r = caption.range(of: "^\\s*(Figure|Fig\\.?|그림)\\s*(\\d+|[A-Z]\\.?\\d+)(?=[\\s.:|]|$)", options: [.regularExpression, .caseInsensitive]) else { return nil }
+        guard let r = caption.range(of: "^\\s*(Figure|Figura|Fig\\.?|그림|図|图|圖|Abbildung|Abb\\.?)\\s*(\\d+|[A-Z]\\.?\\d+)(?=[\\s.:：|]|$)", options: [.regularExpression, .caseInsensitive]) else { return nil }
         let number = caption[r].split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
         return "Figure " + (number.range(of: "[A-Z]?\\.?\\d+$", options: .regularExpression).map { String(number[$0]) } ?? number)
     }

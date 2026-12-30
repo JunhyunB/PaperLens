@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>ko</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>PaperLens</string>
 	<key>CFBundleDocumentTypes</key>
@@ -25,10 +25,17 @@
 	<string>PaperLens</string>
 	<key>CFBundleIconFile</key>
 	<string>PaperLens</string>
+	<key>CFBundleIconName</key>
+	<string>PaperLens</string>
 	<key>CFBundleIdentifier</key>
 	<string>kr.sangjin.paperlens</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ko</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>PaperLens</string>
 	<key>CFBundlePackageType</key>

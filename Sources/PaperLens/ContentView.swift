@@ -32,6 +32,7 @@ struct ContentView: View {
                 sheet.fill(PL.sheet).shadow(color: .black.opacity(0.05), radius: 5, y: 2).allowsHitTesting(false)
 
                 LibrarySidebar(search: store.search)
+                    .id(store.settings.uiLanguage)
                     .frame(width: sidebarWidth, height: max(0, g.size.height - PL.barHeight))
                     .offset(x: side ? 0 : -sidebarWidth, y: PL.barHeight)
                     .opacity(side ? 1 : 0)
@@ -50,6 +51,7 @@ struct ContentView: View {
 
                 if panel {
                     NotesPanel(panel: store.panel)
+                        .id(store.settings.uiLanguage)
                         .frame(width: panelWidth, height: max(0, g.size.height - PL.barHeight))
                         .offset(x: width - panelWidth, y: PL.barHeight)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -82,18 +84,25 @@ struct ContentView: View {
                 .frame(width: width, height: PL.barHeight)
 
                 FigureOverlay(viewer: store.figures, fullScreen: fullScreen)
+
+                if store.showSettings {
+                    SettingsScreen(width: max(sidebarWidth, 220))
+                        .transition(.opacity)
+                }
             }
+            .animation(still ? nil : .easeOut(duration: 0.16), value: store.showSettings)
             .animation(still ? nil : PL.fold, value: side)
             .animation(still ? nil : PL.fold, value: panel)
             .onChange(of: panel) { makeRoom(width) }
             .onChange(of: store.readerMode) { makeRoom(width) }
         }
+        // Dates, and symbols with letters in them.
+        .environment(\.locale, UILanguage.current.locale)
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 560)
         .background(WindowSetup(fullScreen: $fullScreen))
         .sheet(isPresented: $store.showAddSheet) { AddPaperSheet() }
         .background { Color.clear.sheet(isPresented: $store.showSetup) { SetupView().environmentObject(store) } }
-        .background { Color.clear.sheet(isPresented: $store.showAccounts) { AccountsSheet().environmentObject(store) } }
         .navigationTitle(store.selectedEntry?.title ?? "PaperLens")
     }
 
@@ -116,9 +125,9 @@ struct SidebarButton: View {
     @EnvironmentObject var store: AppStore
 
     var body: some View {
-        Button { store.sidebarVisible.toggle() } label: { Label("목록", systemImage: "sidebar.left") }
+        Button { store.sidebarVisible.toggle() } label: { Label(L("Library"), systemImage: "sidebar.left") }
             .buttonStyle(IconStyle())
-            .help(store.sidebarVisible ? "목록 접기 (⌃⌘S)" : "목록 펼치기 (⌃⌘S)")
+            .help(store.sidebarVisible ? L("Hide the library (⌃⌘S)") : L("Show the library (⌃⌘S)"))
     }
 }
 
@@ -140,9 +149,9 @@ struct TabStrip: View {
     }
 
     private var modes: [PillTabs<ReaderMode>.Item] {
-        var out: [PillTabs<ReaderMode>.Item] = [.init(value: .translation, title: "번역"), .init(value: .compare, title: "대조")]
-        if store.selectedIsWeb { out.append(.init(value: .original, title: "원문")) }
-        if store.selectedHasLayout { out.append(.init(value: .layoutPDF, title: "PDF 대조")) }
+        var out: [PillTabs<ReaderMode>.Item] = [.init(value: .translation, title: L("Translation")), .init(value: .compare, title: L("Compare"))]
+        if store.selectedIsWeb { out.append(.init(value: .original, title: L("Original"))) }
+        if store.selectedHasLayout { out.append(.init(value: .layoutPDF, title: L("Compare PDFs"))) }
         return out
     }
 }
@@ -167,32 +176,32 @@ struct StatusStrip: View {
             } else if let message = store.statusMessage {
                 Text(message).foregroundStyle(PL.text2).help(message)
             } else if signedOut {
-                Text("\(account.displayName) 로그인이 필요합니다").foregroundStyle(PL.warn).layoutPriority(1)
+                Text(L("Sign in to \(account.displayName) to go on")).foregroundStyle(PL.warn).layoutPriority(1)
             } else if let entry {
                 Text(store.rowNote(entry) ?? text(entry)).monospacedDigit().layoutPriority(1).help(entry.progressText)
             }
             if signedOut {
-                Button("로그인") { store.openAccounts(signIn: account) }
+                Button(L("Sign in")) { store.openAccounts(signIn: account) }
                     .buttonStyle(PlainCardStyle(height: 26)).fixedSize()
-                    .help("브라우저에서 \(account.displayName)에 로그인합니다")
+                    .help(L("Sign in to \(account.displayName) with your browser"))
             }
             if let entry {
                 if store.renderingIDs.contains(entry.id) {
                     ProgressView().controlSize(.mini)
-                    if store.statusMessage == nil { Text("번역 PDF 만드는 중").layoutPriority(1) }
+                    if store.statusMessage == nil { Text(L("Making the translated PDF")).layoutPriority(1) }
                 }
                 if pause != nil {
-                    Button("지금 시도") { store.tryCallsNow() }
+                    Button(L("Try now")) { store.tryCallsNow() }
                         .buttonStyle(PlainCardStyle(height: 26)).fixedSize()
-                        .help("기다리지 않고 바로 불러 봅니다")
+                        .help(L("Call right away instead of waiting"))
                 }
                 if store.isTranslatingSelected {
-                    Button("번역 취소") { store.cancelSelected() }
+                    Button(L("Cancel translation")) { store.cancelSelected() }
                         .buttonStyle(PlainCardStyle(height: 26)).fixedSize()
                 } else if entry.status == .ready, entry.done < entry.total || entry.total == 0 {
-                    Button(entry.done == 0 ? "번역 시작" : "이어서 번역") { store.translateSelected() }
+                    Button(entry.done == 0 ? L("Translate") : L("Continue")) { store.translateSelected() }
                         .buttonStyle(PlainCardStyle(height: 26)).fixedSize()
-                        .help("번역 시작 또는 재개 (⇧⌘T)")
+                        .help(L("Start or continue the translation (⇧⌘T)"))
                 }
                 if !store.isTranslatingSelected, !signedOut, entry.failed > 0 || stopped { FailureReasonsButton(id: entry.id) }
                 if showsTitle, store.statusMessage == nil, pause == nil {
@@ -208,8 +217,8 @@ struct StatusStrip: View {
     }
 
     private func text(_ e: LibraryEntry) -> String {
-        if case .failed = e.status { return "가져오지 못함" }
-        if e.status == .ready, e.total > 0, e.done == e.total { return "번역 완료 \(e.done)/\(e.total)" }
+        if case .failed = e.status { return L("Couldn't add the paper") }
+        if e.status == .ready, e.total > 0, e.done == e.total { return L("Translated \(e.done)/\(e.total)") }
         return e.progressText
     }
 
@@ -229,22 +238,23 @@ struct ActionStrip: View {
     var body: some View {
         HStack(spacing: 4) {
             if showsAdd {
-                Button { store.showAddSheet = true } label: { Label("논문 추가", systemImage: "plus") }
-                    .help("논문 추가 (⌘N)")
+                Button { store.showAddSheet = true } label: { Label(L("Add paper"), systemImage: "plus") }
+                    .help(L("Add paper (⌘N)"))
             }
-            EngineMenu()
+            Button { store.openSettings() } label: { Label(L("Settings"), systemImage: "gearshape") }
+                .help(L("Settings (⌘,)"))
             ViewMenu()
             if store.selectedPDFURL != nil, store.readerMode != .layoutPDF {
-                Button { store.pdfPanelVisible.toggle() } label: { Label("원본 PDF", systemImage: "doc.richtext") }
+                Button { store.pdfPanelVisible.toggle() } label: { Label(L("Original PDF"), systemImage: "doc.richtext") }
                     .buttonStyle(IconStyle(on: store.pdfPanelVisible))
-                    .help("원본 PDF 옆에 두기 (⇧⌘P)")
+                    .help(L("Show the original PDF beside the text (⇧⌘P)"))
             }
-            Button { store.exportSelected() } label: { Label("Vault로 내보내기", systemImage: "square.and.arrow.up") }
-                .disabled(store.selectedID == nil)
-                .help("Obsidian vault로 내보내기 (⇧⌘E)")
-            Button { store.togglePanel() } label: { Label("메모와 질문", systemImage: "sidebar.right") }
+            Button { store.saveSelected() } label: { Label(store.saveLabel, systemImage: "folder") }
+                .disabled(store.selectedID == nil || store.settings.keepFiles == "app")
+                .help(store.settings.keepFiles == "app" ? L("Files are kept only in PaperLens. Choose a folder or Obsidian in the settings.") : store.saveLabel + " (⇧⌘E)")
+            Button { store.togglePanel() } label: { Label(L("Notes and agent"), systemImage: "sidebar.right") }
                 .buttonStyle(IconStyle(on: store.panelVisible))
-                .help("메모와 질문 (⌥⌘0)")
+                .help(L("Notes and agent (⌥⌘0)"))
         }
         .buttonStyle(IconStyle())
         .fixedSize()
@@ -259,29 +269,29 @@ struct ViewMenu: View {
         // Web pages and PDFs keep their own text size.
         let fixed = store.selectedID == nil || store.selectedIsWeb || store.readerMode == .layoutPDF
         Menu {
-            Section("글자 크기 \(store.settings.fontSize)") {
-                Button("크게") { store.adjustFontSize(1) }.disabled(fixed)
-                Button("작게") { store.adjustFontSize(-1) }.disabled(fixed)
+            Section(L("Text size \(store.settings.fontSize)")) {
+                Button(L("Larger")) { store.adjustFontSize(1) }.disabled(fixed)
+                Button(L("Smaller")) { store.adjustFontSize(-1) }.disabled(fixed)
             }
-            Picker("화면 색", selection: Binding(get: { store.settings.theme }, set: { store.settings.theme = $0; store.applyTheme() })) {
-                Text("시스템").tag("auto")
-                Text("라이트").tag("light")
-                Text("다크").tag("dark")
+            Picker(L("Theme"), selection: Binding(get: { store.settings.theme }, set: { store.settings.theme = $0; store.applyTheme() })) {
+                Text(L("System")).tag("auto")
+                Text(L("Light")).tag("light")
+                Text(L("Dark")).tag("dark")
             }
             .pickerStyle(.inline)
-            Picker("본문 글꼴", selection: Binding(get: { store.settings.readerFont }, set: { store.setReaderFont($0) })) {
-                Text("명조").tag("serif")
-                Text("고딕").tag("sans")
+            Picker(L("Typeface"), selection: Binding(get: { store.settings.readerFont }, set: { store.setReaderFont($0) })) {
+                Text(L("Serif")).tag("serif")
+                Text(L("Sans")).tag("sans")
             }
             .pickerStyle(.inline)
             .disabled(fixed)
         } label: {
-            Label("글자와 화면", systemImage: "textformat.size")
+            Label(L("Text and theme"), systemImage: "textformat.size")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(IconStyle())
-        .help("글자 크기 (⌘+, ⌘-), 화면 색, 본문 글꼴")
+        .help(L("Text size (⌘+, ⌘-), theme, typeface"))
     }
 }
 
@@ -326,23 +336,23 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("읽을 논문을 넣어 주세요")
+            Text(L("Add a paper to read"))
                 .font(.system(size: 26, weight: .semibold)).tracking(-0.7)
                 .foregroundStyle(PL.text)
-            Text("arXiv 논문, 웹 페이지, PDF를 번역해 원문과 나란히 읽습니다.")
+            Text(L("Translates arXiv papers, web pages and PDFs, and shows them beside the original."))
                 .font(.system(size: 14)).foregroundStyle(PL.muted)
                 .padding(.top, 8)
             VStack(alignment: .leading, spacing: 14) {
-                kind("doc.text", "arXiv 링크나 번호", "구조를 읽어 문단별로 정리한 번역 화면")
-                kind("globe", "웹 페이지 링크", "원래 화면 그대로, 글자만 번역")
-                kind("doc.richtext", "PDF 파일", "원본 배치를 지킨 번역 PDF")
+                kind("doc.text", L("arXiv link or ID"), L("Rebuilt paragraph by paragraph from the paper's structure"))
+                kind("globe", L("Web page link"), L("The page as it is, with only the words translated"))
+                kind("doc.richtext", L("PDF file"), L("A translated PDF that keeps the original layout"))
             }
             .padding(18)
             .frame(width: 360, alignment: .leading)
             .card()
             .padding(.vertical, 24)
             Button { store.showAddSheet = true } label: {
-                Label("논문 추가", systemImage: "plus").padding(.horizontal, 18)
+                Label(L("Add paper"), systemImage: "plus").padding(.horizontal, 18)
             }
             .buttonStyle(GlossyStyle(height: 38, radius: 11))
             .keyboardShortcut(.defaultAction)
@@ -369,10 +379,10 @@ struct AddPaperSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("논문 추가").font(.system(size: 17, weight: .semibold)).tracking(-0.3).foregroundStyle(PL.text)
-            Text("arXiv 링크나 번호, 웹 페이지 링크, PDF 링크나 파일 경로를 넣으세요.")
+            Text(L("Add paper")).font(.system(size: 17, weight: .semibold)).tracking(-0.3).foregroundStyle(PL.text)
+            Text(L("Enter an arXiv link or ID, a web page link, or a PDF link or file path."))
                 .font(.system(size: 12.5)).foregroundStyle(PL.muted).padding(.top, 5)
-            TextField("", text: $input, prompt: Text("예: 2404.16130").foregroundStyle(PL.subtle))
+            TextField("", text: $input, prompt: Text(L("e.g. 2404.16130")).foregroundStyle(PL.subtle))
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .foregroundStyle(PL.text)
@@ -381,14 +391,14 @@ struct AddPaperSheet: View {
                 .nested(inner: 11, pad: 4)
                 .onSubmit(submit)
                 .padding(.top, 14)
-            Toggle("PDF는 원본 배치를 지켜 번역 PDF로 만들기", isOn: $store.settings.pdfLayoutMode)
+            Toggle(L("Keep the original layout of PDFs"), isOn: $store.settings.pdfLayoutMode)
                 .font(.system(size: 12.5)).foregroundStyle(PL.text2)
                 .padding(.top, 14)
             HStack(spacing: 8) {
-                Button("PDF 파일 선택...") { choosePDF() }.buttonStyle(PlainCardStyle())
+                Button(L("Choose PDF files...")) { choosePDF() }.buttonStyle(PlainCardStyle())
                 Spacer()
-                Button("취소") { dismiss() }.buttonStyle(PlainCardStyle()).keyboardShortcut(.cancelAction)
-                Button { submit() } label: { Text("추가").padding(.horizontal, 18) }
+                Button(L("Cancel")) { dismiss() }.buttonStyle(PlainCardStyle()).keyboardShortcut(.cancelAction)
+                Button { submit() } label: { Text(L("Add")).padding(.horizontal, 18) }
                     .buttonStyle(GlossyStyle(height: 32)).keyboardShortcut(.defaultAction)
                     .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -420,43 +430,5 @@ struct AddPaperSheet: View {
         let urls = panel.urls
         dismiss()
         for url in urls { store.addPDF(url) }
-    }
-}
-
-
-/// Quick engine/model switch. Changes are saved at once and used from the next translation batch on.
-struct EngineMenu: View {
-    @EnvironmentObject var store: AppStore
-
-    var body: some View {
-        Menu {
-            Section(store.engineLabel) {}
-            Picker("엔진", selection: $store.settings.providerID) {
-                Text("Claude CLI").tag("claude-cli")
-                Text("Codex CLI").tag("codex-cli")
-            }
-            if store.settings.providerID == "codex-cli" {
-                let list = store.modelLists[.gpt]
-                Picker("모델", selection: $store.settings.codexModel) { ModelChoices(list: list, chosen: store.settings.codexModel) }
-                Picker("Reasoning", selection: $store.settings.codexEffort) {
-                    EffortChoices(list: list, model: store.settings.codexModel, chosen: store.settings.codexEffort)
-                }
-            } else {
-                Picker("모델", selection: $store.settings.claudeModel) {
-                    ModelChoices(list: store.modelLists[.claude], chosen: store.settings.claudeModel, allowsDefault: false)
-                }
-            }
-            Divider()
-            Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }
-                .disabled(store.selectedID == nil || store.isTranslatingSelected)
-            Button("계정 로그인...") { store.openAccounts() }
-            SettingsLink { Text("설정...") }
-        } label: {
-            Label("번역 엔진", systemImage: "cpu")
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(IconStyle())
-        .help("번역 엔진과 모델 (지금 \(store.engineLabel)). 바꾸면 바로 저장되고 다음 묶음부터 적용됩니다.")
     }
 }

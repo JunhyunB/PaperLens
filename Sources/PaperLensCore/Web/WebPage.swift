@@ -54,7 +54,7 @@ public struct WebPageIndex: Codable, Hashable, Sendable {
                     ["ko": s.ko, "src": s.src.compactMap { texts[$0] }.joined(separator: " "), "sids": s.src.compactMap { order[$0] }]
                 }
             } else {
-                sentences = [["ko": t.sentences.map(\.ko).joined(separator: " "), "src": unit.key, "sids": [Int]()]]
+                sentences = [["ko": document.joined(t.sentences), "src": unit.key, "sids": [Int]()]]
             }
             map[unit.key] = ["id": unit.id, "s": sentences]
         }
@@ -80,17 +80,18 @@ public struct WebPageIndex: Codable, Hashable, Sendable {
 }
 
 public enum WebPageScript {
-    /// The page script (Reader/marks.js and Reader/webpage.js).
+    /// The page script (Reader/words.js, marks.js and webpage.js), with the app's words for it.
     public static func source() throws -> String {
         let root = try ReaderBundle.resourceURL()
-        return try ["marks.js", "webpage.js"].map { try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
+        return UILanguage.pageScript + "\n" + (try ["words.js", "marks.js", "webpage.js"].map { try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n"))
     }
 
     public static func setTranslations(_ json: String) -> String { "window.__paperlens ? window.__paperlens.setTranslations(\(json)) : -1" }
     public static func setMode(_ mode: String) -> String { "window.__paperlens && window.__paperlens.setMode('\(mode)')" }
-    /// `side`: the language of this pane, which decides what memos are coloured in it.
-    public static func setLinked(_ linked: Bool, side: NotePiece.Side = .ko) -> String {
-        "window.__paperlens && window.__paperlens.setOptions({linked: \(linked), side: '\(side.rawValue)'})"
+    /// `side`: whether this pane shows the translation, which decides what memos are coloured in it.
+    /// `language`: of the translation. To be told before `setTranslations`.
+    public static func setLinked(_ linked: Bool, side: NotePiece.Side = .ko, language: TargetLanguage = .ko) -> String {
+        "window.__paperlens && window.__paperlens.setOptions({linked: \(linked), side: '\(side.rawValue)', lang: '\(side == .src ? "en" : language.rawValue)'})"
     }
     public static func setMarks(_ json: String) -> String { "window.__paperlens && window.__paperlens.setMarks(\(json))" }
     /// `token` = "memo:<id>" / "ask:<id>": the words it was made on. nil = the sentences themselves.
@@ -117,11 +118,11 @@ public enum WebPageError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .loadFailed(let m): return "페이지를 열 수 없습니다: \(m)"
-        case .timeout: return "페이지 로딩이 제한 시간 안에 끝나지 않았습니다."
-        case .noText: return "번역할 본문을 찾지 못했습니다. PDF로 열리는 링크라면 PDF를 내려받아 파일로 추가하세요."
-        case .blocked: return "사이트가 자동 접근을 막아 확인 화면만 열렸습니다. 브라우저에서 PDF를 내려받아 파일로 추가하세요."
-        case .script(let m): return "페이지 스크립트 오류: \(m)"
+        case .loadFailed(let m): return L("Couldn't open the page: \(m)")
+        case .timeout: return L("The page did not finish loading in time.")
+        case .noText: return L("No text to translate was found. If the link opens a PDF, download it and add the file.")
+        case .blocked: return L("The site blocks automated visits and showed only a check page. Download the PDF in your browser and add the file.")
+        case .script(let m): return L("Page script error: \(m)")
         }
     }
 }
@@ -165,7 +166,7 @@ public final class WebPageSession: NSObject, WKNavigationDelegate {
     /// first and show the content after a check.)
     public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         if navigationResponse.isForMainFrame, let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status == 404 || status == 410 {
-            finish(.failure(WebPageError.loadFailed("없는 페이지입니다 (HTTP \(status))")))
+            finish(.failure(WebPageError.loadFailed(L("No such page (HTTP \(status))"))))
             return .cancel
         }
         return .allow

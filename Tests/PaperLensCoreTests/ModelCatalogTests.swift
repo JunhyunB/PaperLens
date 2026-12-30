@@ -136,7 +136,7 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(EffortMark("xhigh", of: codex), .bars(count: 4, filled: 4))
         XCTAssertEqual(EffortMark("max", of: codex), .name("max"))
         XCTAssertEqual(EffortMark("none", of: ["none", "low", "high"]), .bars(count: 2, filled: 0))
-        XCTAssertEqual(EffortMark(nil, of: codex), .name("기본"))
+        XCTAssertEqual(EffortMark(nil, of: codex), .name("default"))
         XCTAssertEqual(EffortMark("new-level", of: codex), .name("new-level"))
         XCTAssertNil(EffortMark("high", of: []))
     }

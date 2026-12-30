@@ -134,7 +134,7 @@ struct AskStreamParser {
             finished = true
             let text = o["result"] as? String ?? ""
             if o["is_error"] as? Bool == true {
-                failure = text.isEmpty ? (o["errors"] as? [String])?.joined(separator: " ") ?? "알 수 없는 오류" : text
+                failure = text.isEmpty ? (o["errors"] as? [String])?.joined(separator: " ") ?? L("unknown error") : text
                 return nil
             }
             return replace(text)
@@ -150,8 +150,8 @@ struct AskStreamParser {
             guard let item = o["item"] as? [String: Any], item["type"] as? String == "agent_message" else { return nil }
             return replace(item["text"] as? String ?? "")
         case "turn.completed": finished = true; return nil
-        case "turn.failed": failure = (o["error"] as? [String: Any])?["message"] as? String ?? "알 수 없는 오류"; return nil
-        case "error": failure = o["message"] as? String ?? "알 수 없는 오류"; return nil
+        case "turn.failed": failure = (o["error"] as? [String: Any])?["message"] as? String ?? L("unknown error"); return nil
+        case "error": failure = o["message"] as? String ?? L("unknown error"); return nil
         default: return nil
         }
     }
@@ -165,7 +165,7 @@ struct AskStreamParser {
         case "result":
             finished = true
             guard let r = o["result"] as? [String: Any] else { return nil }
-            if r["status"] as? String != "SUCCESS" { failure = r["error"] as? String ?? "알 수 없는 오류"; return nil }
+            if r["status"] as? String != "SUCCESS" { failure = r["error"] as? String ?? L("unknown error"); return nil }
             return replace(r["response"] as? String ?? "")
         default: return nil
         }
@@ -181,11 +181,11 @@ public enum AskError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .notInstalled(let a): return "\(a.displayName)를 찾을 수 없습니다. 터미널에서 \(a.command) 명령이 되는지 확인하세요."
-        case .signIn(let a): return "\(a.displayName) 로그인이 필요합니다."
-        case .failed(let a, let m): return "\(a.displayName) 오류: \(m)"
-        case .noAnswer(let a): return "\(a.displayName)가 빈 답을 보냈습니다. 다시 물어보세요."
-        case .timeout(let t): return "\(Int(t))초 안에 답이 끝나지 않았습니다."
+        case .notInstalled(let a): return L("\(a.displayName) was not found. Check that the \(a.command) command works in Terminal.")
+        case .signIn(let a): return L("You need to sign in to \(a.displayName).")
+        case .failed(let a, let m): return L("\(a.displayName) error: \(m)")
+        case .noAnswer(let a): return L("\(a.displayName) sent an empty answer. Please ask again.")
+        case .timeout(let t): return L("The answer did not finish within \(Int(t), "second").")
         }
     }
 }
@@ -195,9 +195,11 @@ public struct AskOptions: Sendable {
     public var effort: String?
     public var executable: String?
     public var timeout: TimeInterval
+    /// What the answer is written in.
+    public var language: TargetLanguage
 
-    public init(model: String? = nil, effort: String? = nil, executable: String? = nil, timeout: TimeInterval = 300) {
-        self.model = model; self.effort = effort; self.executable = executable; self.timeout = timeout
+    public init(model: String? = nil, effort: String? = nil, executable: String? = nil, timeout: TimeInterval = 300, language: TargetLanguage = .ko) {
+        self.model = model; self.effort = effort; self.executable = executable; self.timeout = timeout; self.language = language
     }
 }
 
@@ -223,7 +225,7 @@ public enum AskRunner {
                 try Task.checkCancellation()
             }
         }
-        let prompt = AskPrompt.first(document: document, conversation: conversation, question: question)
+        let prompt = AskPrompt.first(document: document, conversation: conversation, question: question, language: options.language)
         return try await run(agent, prompt: prompt, session: nil, options: options, workDirectory: workDirectory, onText: onText)
     }
 
@@ -245,11 +247,11 @@ public enum AskRunner {
         var instructions: URL?
         if agent == .codex {
             let file = workDirectory.appendingPathComponent("instructions.md")
-            try AskPrompt.system.write(to: file, atomically: true, encoding: .utf8)
-            try AskPrompt.codexFolderRules.write(to: workDirectory.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+            try AskPrompt.system(for: options.language).write(to: file, atomically: true, encoding: .utf8)
+            try AskPrompt.codexFolderRules(for: options.language).write(to: workDirectory.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
             instructions = file
         }
-        let call = agent.invocation(system: AskPrompt.system, prompt: prompt, session: session, model: options.model, effort: options.effort, instructions: instructions)
+        let call = agent.invocation(system: AskPrompt.system(for: options.language), prompt: prompt, session: session, model: options.model, effort: options.effort, instructions: instructions)
         let stream = Stream(agent)
         let result: CLIResult
         do {

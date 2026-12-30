@@ -114,6 +114,7 @@ struct SidebarOutline: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 6, left: 0, bottom: 14, right: 0)
@@ -122,6 +123,8 @@ struct SidebarOutline: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
+        // With a mouse attached, macOS turns it into a bar that always takes room.
+        if nsView.scrollerStyle != .overlay { nsView.scrollerStyle = .overlay }
         context.coordinator.sync()
     }
 
@@ -391,23 +394,23 @@ struct SidebarOutline: NSViewRepresentable {
             guard let outline else { return }
             let store = self.store
             guard let n = outline.item(atRow: outline.clickedRow) as? Node else {
-                menu.addItem(Item("새 폴더...") { store.newFolder() })
-                menu.addItem(Item("폴더 모두 펼치기", enabled: !store.folders.folders.isEmpty) { store.changeFolders { $0.setAllCollapsed(false) } })
-                menu.addItem(Item("폴더 모두 접기", enabled: !store.folders.folders.isEmpty) { store.changeFolders { $0.setAllCollapsed(true) } })
+                menu.addItem(Item(L("New Folder...")) { store.newFolder() })
+                menu.addItem(Item(L("Open All Folders"), enabled: !store.folders.folders.isEmpty) { store.changeFolders { $0.setAllCollapsed(false) } })
+                menu.addItem(Item(L("Close All Folders"), enabled: !store.folders.folders.isEmpty) { store.changeFolders { $0.setAllCollapsed(true) } })
                 return
             }
             if n.isFolder {
-                menu.addItem(Item("이름 바꾸기...") { store.renameFolder(n.id) })
-                menu.addItem(Item("폴더만 없애기 (논문은 남김)") { store.changeFolders { $0.removeFolder(n.id) } })
+                menu.addItem(Item(L("Rename...")) { store.renameFolder(n.id) })
+                menu.addItem(Item(L("Remove Folder Only (Keep Papers)")) { store.changeFolders { $0.removeFolder(n.id) } })
                 return
             }
             let id = n.id
             let active = store.activeTaskIDs.contains(id)
-            menu.addItem(Item("번역 시작/재개", enabled: !active) { store.translate(id) })
-            menu.addItem(Item("번역 취소", enabled: active) { store.cancel(id) })
-            menu.addItem(Item("Vault로 내보내기") { store.exportToVault(id) })
+            menu.addItem(Item(L("Start or Continue Translation"), enabled: !active) { store.translate(id) })
+            menu.addItem(Item(L("Cancel translation"), enabled: active) { store.cancel(id) })
+            menu.addItem(Item(store.saveLabel, enabled: store.settings.keepFiles != "app") { store.saveFiles(id) })
             menu.addItem(.separator())
-            let move = NSMenuItem(title: "폴더로 옮기기", action: nil, keyEquivalent: "")
+            let move = NSMenuItem(title: L("Move to Folder"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
             sub.autoenablesItems = false
             let current = store.folders.folder(containing: id)?.id
@@ -417,17 +420,17 @@ struct SidebarOutline: NSViewRepresentable {
                 sub.addItem(item)
             }
             if !store.folders.folders.isEmpty { sub.addItem(.separator()) }
-            sub.addItem(Item("폴더 밖으로", enabled: current != nil) { store.changeFolders { $0.movePaper(id, toFolder: nil) } })
-            sub.addItem(Item("새 폴더...") { store.newFolder(with: [id]) })
+            sub.addItem(Item(L("Out of the Folder"), enabled: current != nil) { store.changeFolders { $0.movePaper(id, toFolder: nil) } })
+            sub.addItem(Item(L("New Folder...")) { store.newFolder(with: [id]) })
             move.submenu = sub
             menu.addItem(move)
             menu.addItem(.separator())
-            menu.addItem(Item("Finder에서 보기") { store.selectedID = id; store.revealSelected() })
+            menu.addItem(Item(L("Show in Finder")) { store.selectedID = id; store.revealSelected() })
             if let note = store.entry(id)?.vaultNotePath {
-                menu.addItem(Item("Obsidian 노트 열기") { NSWorkspace.shared.open(URL(fileURLWithPath: note)) })
+                menu.addItem(Item(L("Open Obsidian Note")) { NSWorkspace.shared.open(URL(fileURLWithPath: note)) })
             }
             menu.addItem(.separator())
-            menu.addItem(Item("라이브러리에서 삭제") { store.confirmRemove(id) })
+            menu.addItem(Item(L("Delete from Library")) { store.confirmRemove(id) })
         }
     }
 }

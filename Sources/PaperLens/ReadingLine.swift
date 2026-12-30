@@ -20,7 +20,7 @@ final class ReadingLine: PDFAnnotation {
             CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color]))
         }
         func make(_ size: CGFloat) -> [CTLine] {
-            [line("여기까지 읽음", size, .semibold, color)] + (when.map { [line($0, size * 0.86, .regular, NSColor(white: 0.42, alpha: 1))] } ?? [])
+            [line(L("Read up to Here"), size, .semibold, color)] + (when.map { [line($0, size * 0.86, .regular, NSColor(white: 0.42, alpha: 1))] } ?? [])
         }
         let room = max(12, end.margin - 12), wide = make(9).map(Self.width).max() ?? 1
         size = max(4, min(9, 9 * room / wide))

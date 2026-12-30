@@ -54,11 +54,8 @@ extension AppStore {
         return model.isEmpty ? list?.defaultModel ?? agent.displayName : model
     }
 
-    /// The models by name first; the names that move on with new releases after them.
     func askSections(_ agent: AskAgent) -> [ModelSection] {
-        let list = modelLists[agent.account], chosen = askModel(of: agent)
-        let all = agent == .antigravity ? ModelSection.all(of: list, chosen: chosen) { self.entry(of: $0) } : ModelSection.all(of: list, chosen: chosen)
-        return [.standard, .fixed, .moving, .other].flatMap { kind in all.filter { $0.kind == kind } }
+        ModelSection.byName(modelLists[agent.account], chosen: askModel(of: agent), tool: agent.displayName, entry: agent == .antigravity ? { self.entry(of: $0) } : nil)
     }
 
     /// The level in use as bars: the chosen one, else the model's own.
@@ -91,8 +88,8 @@ struct AskChoiceButton: View {
         }
         .buttonStyle(QuietChipStyle(on: panel.choosing))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panel.chipFrame = $0 }
-        .help("답할 모델과 effort: \(agent.displayName) \(store.askModelName(agent)), \(store.askEffortToSend(agent) ?? "기본")")
-        .accessibilityLabel("답할 모델 \(store.askModelName(agent)), effort \(store.askEffortToSend(agent) ?? "기본")")
+        .help(L("Model and effort for answers: \(agent.displayName) \(store.askModelName(agent)), \(store.askEffortToSend(agent) ?? L("default"))"))
+        .accessibilityLabel(L("Answers with \(store.askModelName(agent)), effort \(store.askEffortToSend(agent) ?? L("default"))"))
     }
 }
 
@@ -214,11 +211,11 @@ struct AskPicker: View {
 
     private var search: some View {
         HStack(spacing: 6) {
-            TextField("", text: $query, prompt: Text("모델 찾기").foregroundStyle(PL.subtle))
+            TextField("", text: $query, prompt: Text(L("Find a model")).foregroundStyle(PL.subtle))
                 .textFieldStyle(.plain).font(.system(size: 12.5)).foregroundStyle(PL.text).focused($searching)
             if store.readingModels.isEmpty {
                 Button { store.refreshModels(force: true) } label: { Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .medium)).foregroundStyle(PL.subtle) }
-                    .buttonStyle(PressStyle()).help("모델 목록 새로 받기").accessibilityLabel("모델 목록 새로 받기")
+                    .buttonStyle(PressStyle()).help(L("Refresh the model list")).accessibilityLabel(L("Refresh the model list"))
             } else {
                 ProgressView().controlSize(.mini)
             }
@@ -239,7 +236,7 @@ struct AskPicker: View {
                         }
                     }
                     if query.isEmpty, let problem = store.modelProblems[agent.account] {
-                        Text(store.modelLists[agent.account] == nil ? problem : "목록을 새로 받지 못했습니다. \(problem)")
+                        Text(store.modelLists[agent.account] == nil ? problem : L("Couldn't refresh the list. \(problem)"))
                             .font(.system(size: 11.5)).foregroundStyle(PL.warn).padding(10).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -262,10 +259,10 @@ struct AskPicker: View {
             Rectangle().fill(PL.line).frame(height: 1)
             VStack(spacing: 0) {
                 if levels.isEmpty {
-                    Text("이 모델에는 없습니다").font(.system(size: 11.5)).foregroundStyle(PL.subtle).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(L("This model has no effort setting")).font(.system(size: 11.5)).foregroundStyle(PL.subtle).padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     if agent != .antigravity {
-                        PickerRow(on: sent == nil, name: "기본", hint: option?.defaultEffort.map { "모델 기본값 (\($0))" } ?? "모델 기본값") { store.chooseAskEffort("", of: agent) }
+                        PickerRow(on: sent == nil, name: L("default"), hint: option?.defaultEffort.map { L("Model default (\($0))") } ?? L("Model default")) { store.chooseAskEffort("", of: agent) }
                     }
                     ForEach(levels, id: \.self) { e in PickerRow(on: e == sent, name: e) { store.chooseAskEffort(e, of: agent) } }
                 }
@@ -273,7 +270,7 @@ struct AskPicker: View {
             .padding(.vertical, 5).padding(.horizontal, 4)
             Spacer(minLength: 0)
         }
-        .help("답하기 전에 얼마나 오래 생각할지. 아래로 갈수록 오래 생각합니다.")
+        .help(L("How long to think before answering. Longer toward the bottom."))
     }
 
     private func heading(_ text: String) -> some View {
@@ -285,14 +282,14 @@ struct AskPicker: View {
     /// The models of the tool in use, or everything that matches the search.
     private var groups: [Group] {
         let agent = store.askAgent, words = Self.key(query)
-        func rows(_ a: AskAgent, _ s: ModelSection) -> [Row] { s.items.map { Row(agent: a, model: $0.id, name: $0.id.isEmpty ? "기본값" : $0.name, detail: $0.detail) } }
+        func rows(_ a: AskAgent, _ s: ModelSection) -> [Row] { s.items.map { Row(agent: a, model: $0.id, name: $0.id.isEmpty ? L("Default") : $0.name, detail: $0.detail) } }
         if words.isEmpty { return store.askSections(agent).map { Group(id: $0.id, title: $0.kind == .fixed ? nil : $0.title, rows: rows(agent, $0)) } }
         let found = AskAgent.allCases.enumerated().map { i, a in
             Group(id: i, title: nil, rows: store.askSections(a).flatMap { rows(a, $0) }.filter { !$0.model.isEmpty && Self.key($0.name + $0.model + ($0.detail ?? "")).contains(words) })
         }.filter { !$0.rows.isEmpty }
         guard found.isEmpty else { return found }
         let typed = query.trimmingCharacters(in: .whitespaces)
-        return [Group(id: 0, title: "목록에 없는 이름", rows: [Row(agent: agent, model: typed, name: typed, detail: "그대로 요청")])]
+        return [Group(id: 0, title: L("Not in the list"), rows: [Row(agent: agent, model: typed, name: typed, detail: L("Use this name as is"))])]
     }
 
     private static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "." } }

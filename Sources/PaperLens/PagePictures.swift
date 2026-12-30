@@ -23,9 +23,9 @@ final class WebPictures: PictureSupply {
         case gone, unreadable, status(Int)
         var errorDescription: String? {
             switch self {
-            case .gone: return "페이지에 그림이 더 이상 없습니다"
-            case .unreadable: return "그림 파일을 읽지 못했습니다"
-            case .status(let code): return "사이트가 그림을 주지 않았습니다 (\(code))"
+            case .gone: return L("The figure is no longer on the page")
+            case .unreadable: return L("Couldn't read the figure file")
+            case .status(let code): return L("The site did not give the figure (\(code))")
             }
         }
     }
@@ -148,7 +148,7 @@ final class PageWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         guard let openPicture else { return }
-        menu.insertItem(ActionItem("그림 크게 보기", openPicture), at: 0)
+        menu.insertItem(ActionItem(L("View Figure"), openPicture), at: 0)
         menu.insertItem(.separator(), at: 1)
     }
 }

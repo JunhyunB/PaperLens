@@ -44,14 +44,14 @@ public enum TranslationError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .cliNotFound(let name): return "\(name) 실행 파일을 찾을 수 없습니다. 설정에서 경로를 지정하세요."
-        case .timeout(let t): return "번역 호출이 \(Int(t))초 안에 끝나지 않았습니다."
-        case .authExpired(let s): return "로그인이 필요합니다: \(s)"
-        case .limitReached(_, let s): return "\(CallTrouble.limitName(s))를 다 썼습니다: \(s)"
-        case .busy(let s): return "서버가 붐비거나 연결이 되지 않습니다: \(s)"
-        case .cliFailed(let code, let detail): return "CLI 실패 (exit \(code)): \(detail)"
-        case .invalidOutput(let s): return "CLI 출력을 해석할 수 없습니다: \(s)"
-        case .cancelled: return "취소됨"
+        case .cliNotFound(let name): return L("\(name) was not found. Set its location in the settings.")
+        case .timeout(let t): return L("The call did not finish within \(Int(t), "second").")
+        case .authExpired(let s): return L("You need to sign in: \(s)")
+        case .limitReached(_, let s): return L("The \(CallTrouble.limitName(s)) is used up: \(s)")
+        case .busy(let s): return L("The servers are busy or out of reach: \(s)")
+        case .cliFailed(let code, let detail): return L("CLI failed (exit \(code)): \(detail)")
+        case .invalidOutput(let s): return L("Couldn't read the CLI output: \(s)")
+        case .cancelled: return L("canceled")
         }
     }
 }
@@ -59,12 +59,12 @@ public enum TranslationError: Error, LocalizedError, Sendable {
 public struct TranslationRequest: Sendable {
     public var paperTitle: String
     public var paragraphs: [Paragraph]
-    public var targetLanguage: String
+    public var language: TargetLanguage
 
-    public init(paperTitle: String, paragraphs: [Paragraph], targetLanguage: String = "ko") {
+    public init(paperTitle: String, paragraphs: [Paragraph], language: TargetLanguage = .ko) {
         self.paperTitle = paperTitle
         self.paragraphs = paragraphs
-        self.targetLanguage = targetLanguage
+        self.language = language
     }
 }
 
@@ -92,11 +92,11 @@ public protocol TranslationProvider: Sendable {
 
 extension TranslationProvider {
     public func translate(_ request: TranslationRequest) async throws -> [ParagraphOutput] {
-        let object = try await completeJSON(instructions: TranslationPrompt.instructions(paperTitle: request.paperTitle),
+        let object = try await completeJSON(instructions: TranslationPrompt.instructions(paperTitle: request.paperTitle, language: request.language),
                                             input: TranslationPrompt.input(request),
-                                            schema: TranslationPrompt.outputSchemaJSON)
+                                            schema: TranslationPrompt.outputSchema(for: request.language))
         guard let out = ProviderOutputParser.paragraphs(fromJSONObject: object) else {
-            throw TranslationError.invalidOutput("paragraphs 필드를 찾을 수 없음")
+            throw TranslationError.invalidOutput(L("the paragraphs field is missing"))
         }
         return out
     }
@@ -105,14 +105,14 @@ extension TranslationProvider {
 // MARK: - Shared output parsing
 
 public enum ProviderOutputParser {
-    /// Decodes `{ "paragraphs": [ { "id", "sentences": [ { "src", "ko" } ] } ] }` from a JSON object.
+    /// Decodes `{ "paragraphs": [ { "id", "sentences": [ { "src", "ko" or "text" } ] } ] }` from a JSON object.
     public static func paragraphs(fromJSONObject object: Any) -> [ParagraphOutput]? {
         guard let dict = object as? [String: Any], let list = dict["paragraphs"] as? [[String: Any]] else { return nil }
         var out: [ParagraphOutput] = []
         for item in list {
             guard let id = item["id"] as? String else { continue }
             let sentences = (item["sentences"] as? [[String: Any]] ?? []).compactMap { s -> TranslatedSentence? in
-                guard let ko = s["ko"] as? String else { return nil }
+                guard let ko = (s["ko"] ?? s["text"]) as? String else { return nil }
                 let src: [String]
                 if let arr = s["src"] as? [String] { src = arr }
                 else if let arr = s["src"] as? [Any] { src = arr.map { "\($0)" } }

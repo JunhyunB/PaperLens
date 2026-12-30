@@ -11,13 +11,13 @@ protocol ReaderControllerDelegate: AnyObject {
     func readerTopParagraphChanged(_ paragraphID: String)
     /// A click on a picture: `path` is its file in the paper's folder.
     func readerDidOpenImage(figure: String, path: String)
-    /// "다시 받기" on a figure whose file is missing.
+    /// "Download again" on a figure whose file is missing.
     func readerDidAskForImages()
-    /// The reader chose "메모" or "질문" for a selection.
+    /// The reader chose "Note" or "Ask" for a selection.
     func readerDidAnnotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece])
     /// A click on coloured words; `marks` are "memo:<id>" / "ask:<id>".
     func readerDidClickMarks(_ marks: [String])
-    /// "여기까지 읽음" under a paragraph; nil takes the line away.
+    /// "Read up to here" under a paragraph; nil takes the line away.
     func readerDidBookmark(_ paragraphID: String?)
 }
 
@@ -49,6 +49,7 @@ final class ReaderController: NSObject, ObservableObject {
 
     func loadPage(readerDirectory: URL, readAccess: URL) {
         pageLoaded = false
+        PageWords.install(in: webView)
         webView.loadFileURL(readerDirectory.appendingPathComponent("reader.html"), allowingReadAccessTo: readAccess)
     }
 
@@ -173,6 +174,17 @@ extension ReaderController: WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+}
+
+/// The app's words for a page of its own, in the language of the moment. Before every load of the page.
+@MainActor
+enum PageWords {
+    static func install(in view: WKWebView) {
+        let source = UILanguage.pageScript + " document.documentElement.lang = '\(UILanguage.current.rawValue)';"
+        let scripts = view.configuration.userContentController
+        scripts.removeAllUserScripts()
+        scripts.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 }
 

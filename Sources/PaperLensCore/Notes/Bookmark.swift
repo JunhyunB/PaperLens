@@ -20,15 +20,17 @@ public struct Bookmark: Codable, Hashable, Sendable {
         section = id.flatMap { order.name(of: $0, in: document) } ?? (words.isEmpty ? nil : words)
     }
 
-    /// "오늘 14:05", "어제 23:10", "12월 3일 21:40", "2025년 12월 3일".
+    /// "today 14:05", "yesterday 23:10", "Dec 3 21:40", "Dec 3, 2025".
     public func when(now: Date = Date(), calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         let time = String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
-        if days == 0 { return "오늘 \(time)" }
-        if days == 1 { return "어제 \(time)" }
-        let day = "\(c.month ?? 0)월 \(c.day ?? 0)일"
-        return c.year == calendar.component(.year, from: now) ? "\(day) \(time)" : "\(c.year ?? 0)년 \(day)"
+        if days == 0 { return L("today \(time)") }
+        if days == 1 { return L("yesterday \(time)") }
+        var day = Date.FormatStyle(locale: UILanguage.current.locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        let thisYear = c.year == calendar.component(.year, from: now)
+        if !thisYear { day = day.year() }
+        return date.formatted(day) + (thisYear ? " \(time)" : "")
     }
 }
 
@@ -91,7 +93,7 @@ public struct ReadingOrder: Sendable {
     func name(of id: String, in document: PaperDocument) -> String? {
         guard let p = document.paper.paragraph(id: id) else { return nil }
         let t = document.translation.paragraphs[id]
-        let text = t?.status == .done ? t?.sentences.map(\.ko).joined(separator: " ") ?? p.text : p.text
+        let text = t?.status == .done ? (t?.sentences).map(document.joined) ?? p.text : p.text
         let plain = PaperText.plain(text, inlineMath: document.paper.inlineMath)
         let name = [numbers[id], plain.isEmpty ? nil : plain].compactMap { $0 }.joined(separator: " ")
         return name.isEmpty ? nil : String(name.prefix(200))

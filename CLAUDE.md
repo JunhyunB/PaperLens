@@ -1,7 +1,7 @@
 # PaperLens v2
 
-네이티브 macOS 앱. arXiv 논문을 한국어로 번역해 읽고, 문장 단위로 원문과 대조하며, 결과를 Obsidian vault의 논문 워크플로우(`10_INBOX/`)에 올린다.
-PDF 파일은 "레이아웃 유지 모드"로 가져온다: 원본 PDF의 글 덩어리 자리에 한국어를 채운 번역 PDF를 만들고, 원본·번역 PDF를 나란히 놓고 문장을 서로 연결한다.
+네이티브 macOS 앱. 영어 논문을 고른 언어(한국어, 일본어, 중국어 간체·번체, 스페인어, 프랑스어, 독일어)로 번역해 읽고, 문장 단위로 원문과 대조하며, 결과를 일반 폴더(기본 `~/Documents/PaperLens`)나 Obsidian vault의 논문 워크플로우(`10_INBOX/`)에 저장한다. 앱 화면은 영어가 기본이고 한국어를 고를 수 있다.
+PDF 파일은 "레이아웃 유지 모드"로 가져온다: 원본 PDF의 글 덩어리 자리에 번역을 채운 번역 PDF를 만들고, 원본·번역 PDF를 나란히 놓고 문장을 서로 연결한다.
 그 밖의 웹 링크는 "웹 페이지 모드"로 가져온다: 원본 페이지를 앱 안의 웹 뷰에 그대로 띄우고 글자만 그 자리에서 한국어로 바꾼다 (배치·스타일·사이트 스크립트 유지).
 방향·설계의 정본은 vault의 `35_Projects/PaperLens/PaperLens v2 방향성.md`, 단계별 계획은 `PaperLens v2 구현 계획.md`.
 이전 Next.js 웹앱은 `legacy-web` 브랜치에만 있다.
@@ -37,21 +37,23 @@ Sources/PaperLensCore/   라이브러리 (UI 없음)
   Notes/        PaperNotes (논문 폴더의 notes.json: 메모, 질문 대화, 문장 위치 NoteAnchor, 고른 글자 NotePiece, 다시 읽은 뒤 reanchor, 표시 Mark), Bookmark ("여기까지 읽음": 마지막으로 읽은 문단, 비율·절 이름은 ReadingOrder가 잰다)
   Accounts/     CLIAccount (Claude·GPT·Gemini 로그인: 각 CLI의 login 명령 실행과 상태 확인, 로그인 없음 판별 looksSignedOut)
   Ask/          AskAgent (claude / codex / agy CLI 호출과 출력 해석, 회사 로고), AskRunner, AskPrompt, AnswerText (메모로 저장한 답을 SwiftUI로 보여 줄 글로)
-  Vault/        VaultExporter (11_Translations/<slug>/, 번역.md, inbox 노트), MarkdownRenderer
-  Util/         Hashing, ReaderBundle (reader 설치·preview.html)
-  Reader/       reader.html / reader.css / reader.js / marks.js (고른 글자 찾기와 칠하기, 형광펜 띠와 연필 밑줄, webpage.js와 같이 씀) / fonts/ (PL Serif KR = Noto Serif KR, OFL) / katex/, viewer.html / viewer.css / viewer.js (그림 뷰어), drawing.css (TikZ 그림 속 글자, 둘이 같이 씀)   <- 리소스. Swift 파일을 두면 안 됨
+  Vault/        VaultExporter (11_Translations/<slug>/, 번역.md, inbox 노트), PlainFolder (일반 폴더: 사이드바 폴더를 따라 <폴더>/<제목>/에 사본), MarkdownRenderer (둘이 같이 쓰는 번역문 Markdown)
+  Language/     UILanguage (앱 화면 언어, `L("...")`), Korean (영어 문장 → 한국어 표), TargetLanguage (번역 언어)
+  Util/         Hashing, ReaderBundle (reader 설치·preview.html), SettingsUpgrade (예전 버전의 설정에 없는 값 채우기)
+  Reader/       words.js (페이지 글의 번역표 `PLText`) / reader.html / reader.css / reader.js / marks.js (고른 글자 찾기와 칠하기, 형광펜 띠와 연필 밑줄, webpage.js와 같이 씀) / fonts/ (PL Serif KR = Noto Serif KR, OFL) / katex/, viewer.html / viewer.css / viewer.js (그림 뷰어), drawing.css (TikZ 그림 속 글자, 둘이 같이 씀)   <- 리소스. Swift 파일을 두면 안 됨
 Sources/paperlens-cli/   검증용 CLI
 Sources/paperlens-command/  사용자·에이전트용 터미널 명령 `paperlens` (add, list). 앱 안 Contents/Helpers/paperlens로 들어간다
 agent/paperlens/SKILL.md 에이전트가 읽는 `paperlens` 사용법 (scripts/install_command.sh가 ~/.claude, ~/.codex에 연결)
 Sources/PaperLens/       SwiftUI 앱: AppStore(상태·흐름), ReaderController(WKWebView 브리지), ContentView (창 배치·위 막대), LibrarySidebar,
                          Theme (색 `PL`·버튼·탭·카드. 색을 바꾸면 reader.css의 --pl-*도 같이), WindowChrome (종이와 탭 도형, 창 버튼 위치, 폭 조절),
-                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView, AppSettings,
+                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView (창 안에서 여는 설정 한 장과 목차), SettingsParts (설정과 첫 실행 화면이 같이 쓰는 줄·카드·메뉴), SetupView (첫 실행), Accounts (로그인), PaperFiles (폴더·Obsidian에 저장, 폴더를 바꾸면 사본도 옮기기), AppSettings,
                          SidebarOutline (폴더 접기·끌어 옮기기, NSOutlineView), LibrarySearch (왼쪽 위 검색 칸과 결과 목록), NotesController (메모·질문 흐름, AppStore 확장),
                          NotesPanel (오른쪽 패널), ModelLists (모델 목록 갱신 시점·보관, 모델 고르는 메뉴), AskChoice (질문 칸 아래의 버튼과 모델·effort 카드), ChatPage (질문과 답을 그리는 페이지, `Reader/chat.js`), Waiting (한도·혼잡으로 기다리는 표시, "실패 이유"), CommandInbox (`paperlens` 명령의 요청 처리), MissingImages (빠진 그림 나중에 받기), FigureViewer (그림 뷰어: 창을 덮는 층, 따로 띄운 창, 복사·저장, 그림 파일 만들기), PagePictures (웹 페이지와 레이아웃 PDF의 그림을 뷰어가 달라고 할 때 만들기), WordMark (PDF 위의 형광펜 색과 두 쪽 사이 그림자, 띠 모양은 Core의 `Notes/MarkBand`), SelectionPencil (PDF에서 고른 글의 연필 밑줄), DebugHooks (PAPERLENS_UI_PROBE: 사람 없이 화면 확인)
 Tests/PaperLensCoreTests/  Fixtures/ 에 arXiv·ar5iv HTML 샘플
 fixtures/                reader 미리보기용 샘플 데이터 (preview.html)
-macos/                   Info.plist, 아이콘
-docs/readme/             README의 그림 (draw.py가 그린다. 글자는 윤곽선이라 고치려면 다시 그려야 한다)
+macos/                   Info.plist, 아이콘(원본 icon/*.svg → scripts/make_icon.swift가 PaperLens.icns와 Assets.car를 만든다)
+docs/intent/             기능별로 사용자와 정한 목표와 하지 않을 것
+docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(-ko)을 그린다. 글자는 윤곽선이라 고치려면 다시 그려야 한다)
 ```
 
 ## 핵심 규칙 (바꾸면 안 되는 계약)
@@ -61,14 +63,20 @@ docs/readme/             README의 그림 (draw.py가 그린다. 글자는 윤�
 - 레이아웃 유지 모드(`paper.meta.layoutPath`): `layout.json`의 단위(`LayoutUnit`) 하나 = `Paragraph` 하나 (id 동일). 번역은 같은 파이프라인을 그대로 쓴다. 번역 PDF를 그릴 때 문장 좌표를 `layout-index.json`에 적고(원본 쪽은 PDFKit 선택 영역, 번역 쪽은 CoreText 줄), 앱의 클릭·hover는 이 색인만 본다. 좌표는 전부 PDFKit 페이지 공간(mediaBox, 원점 왼쪽 아래).
 - 번역 PDF의 번역되지 않은 블록(표·수식·참고문헌·그림 글자·저자)은 원본 그대로 남긴다. 덮개 아래에 원문 텍스트 레이어가 남아 있으므로 번역 PDF에서 PDFKit 텍스트 검색은 쓰지 않는다.
 - 인라인 수식은 `⟦m12⟧` 자리표시자 + `paper.inlineMath`. 번역 프롬프트는 자리표시자를 그대로 복사하게 한다.
-- 캐시 키는 문단 원문 sha256 + `TranslationPrompt.version`. 프롬프트를 바꾸면 version을 올린다.
+- 캐시 키는 문단 원문 sha256 + `TranslationPrompt.version(for:)`. 프롬프트를 바꾸면 version을 올린다. 한국어는 `v2-2`, 다른 언어는 `v2-2-ja`처럼 뒤에 언어가 붙는다. 한국어 지시문을 건드리면 이미 있는 번역이 모두 다시 번역되므로, 다른 언어의 규칙은 `other(...)`와 `Style`에만 쓴다.
+- 앱 화면의 글은 코드에 영어로 쓴다: `L("Add paper")`, `L("Saved \(name)")`, 세는 말은 `L("\(n, "paragraph") left")`. 한국어는 `Language/Korean.swift`에 넣는다(값 자리는 `%1`, 세는 말은 `%1{paragraph}`). 페이지(reader, chat, viewer, webpage)의 글은 `T('...')`로 쓰고 `UILanguage.pageKeys`에도 넣는다. `LanguageTests`가 빠진 것, 남는 것, 코드에 남은 한글을 찾는다. macOS가 넣는 메뉴와 파일 고르기 창은 `AppSettings.applyLanguage()`가 적는 `AppleLanguages`를 따르며, 앱을 켤 때만 읽는다.
+- 번역 언어는 논문마다 하나다(`Translation.targetLanguage`). 설정의 언어는 아직 번역한 문단이 없는 논문에만 쓰고, 이어서 번역과 실패한 문단 다시 번역은 그 논문의 언어를 쓴다(`AppStore.translationLanguage(of:)`). 다른 언어로 바꾸면 새 언어의 첫 결과가 왔을 때 예전 번역을 통째로 지운다. 하나도 오지 않으면 예전 번역이 남는다(`TargetLanguageTests`).
+- 저장 형식의 `ko`는 "번역문"이라는 뜻이다. 다른 언어도 이 자리에 들어간다. 모델에게 받을 때만 한국어는 `ko`, 다른 언어는 `text`다. 문장을 이을 때는 `PaperDocument.joined`(일본어와 중국어는 사이를 띄우지 않는다).
+- vault에 쓰는 이름(`번역.md`, `제목:`, `읽기상태:`)은 화면 언어와 상관없이 그대로다. 앱이 `제목:`으로 기존 노트를 찾는다.
+- 일반 폴더(`PlainFolder`)에는 사본만 둔다. 어느 논문의 사본인지는 폴더의 확장 속성(`kr.sangjin.paperlens.paper`)에 적는다. 앱에서 논문을 지워도 사본은 지우지 않고, 폴더는 비었을 때만 지운다.
+- 예전 버전에서 올라온 설정에는 `SettingsUpgrade`가 한국어 화면, 한국어 번역, vault(없으면 "앱 안에만")를 채운다. 새 항목의 기본값이 새 사용자와 기존 사용자에게 달라야 하면 여기에 넣는다.
 - `translation.json` 하나가 정본. reader.js와 Swift가 같은 JSON을 읽는다. 필드를 추가할 때는 옵션으로, 둘 다 고친다.
 - Claude CLI는 `--bare`를 쓰지 않는다 (keychain 인증을 건너뛰어 실패). 대신 `--system-prompt` + `--tools ""` + 빈 작업 디렉토리.
 - 앱은 App Sandbox 없음 (CLI 자식 프로세스 + `~/.claude`, `~/.codex` 인증 필요). App Store 배포 없음.
 - 번역 호출은 전부 `CallQueue` 하나를 거친다(앱의 `AppStore.calls`, 모두 합쳐 `callLimit`개). 실패의 뜻은 `CallTrouble.error`가 정한다: 한도(`limitReached`)와 혼잡·연결 문제(`busy`)는 줄 전체가 기다렸다가 같은 호출을 다시 하므로 문단이 실패로 남지 않는다. 다른 이유는 한 번 더 해 보고 `errorDetail`에 적으며, 묶음 5개가 연달아 실패하면 그 논문을 멈추고 나머지는 번역 전으로 둔다.
 - `CallTrouble`에는 CLI의 오류 문구만 넘긴다. Codex는 실패할 때 프롬프트(논문 글)까지 stderr에 찍으므로 마지막 `ERROR:` 줄만 읽는다.
 - 막히는 파이프 입출력은 전용 스레드(`CLIRunner.onOwnThread`)에서 한다. GCD 스레드는 64개까지라 호출이 많으면 원문이 늦게 들어가고, Claude CLI는 3초 안에 글이 오지 않으면 바로 실패한다.
-- 모델 이름과 reasoning 단계를 코드에 목록으로 적지 않는다. `ModelCatalog.read`가 CLI에 묻는다: Claude는 `initialize` 제어 요청(stream-json, 메시지를 보내지 않아 사용량 없음), Codex는 `codex debug models`(안 되면 `models_cache.json`), Antigravity는 `agy models`. 목록에 없는 이름도 고르면 그대로 보낸다. effort 단계도 모델마다 CLI가 알려 준 것만 보여 주고, 없는 모델(Haiku 4.5 등)에는 "이 모델에는 없습니다"라고 쓴다. Antigravity는 단계마다 모델 이름이 따로라서(`gemini-4-neon-high`) `ModelOption.family`·`level`로 묶어 보여 주고, 보낼 때는 그 이름을 그대로 쓴다. 질문의 모델·effort는 번역 모델과 따로다.
+- 모델 이름과 reasoning 단계를 코드에 목록으로 적지 않는다. `ModelCatalog.read`가 CLI에 묻는다: Claude는 `initialize` 제어 요청(stream-json, 메시지를 보내지 않아 사용량 없음), Codex는 `codex debug models`(안 되면 `models_cache.json`), Antigravity는 `agy models`. 목록에 없는 이름도 고르면 그대로 보낸다. Claude 번역의 effort는 "끔"(`MAX_THINKING_TOKENS=0`)이 기본이고, 단계를 고르면 `--effort`로 보낸다. effort 단계도 모델마다 CLI가 알려 준 것만 보여 주고, 없는 모델(Haiku 4.5 등)에는 "이 모델에는 없습니다"라고 쓴다. Antigravity는 단계마다 모델 이름이 따로라서(`gemini-4-neon-high`) `ModelOption.family`·`level`로 묶어 보여 주고, 보낼 때는 그 이름을 그대로 쓴다. 질문의 모델·effort는 번역 모델과 따로다.
 - 검색 칸은 SwiftUI `TextField`가 아니라 `LiveField`(NSTextField)다. SwiftUI와 `controlTextDidChange`는 조합 중인 한글을 알려 주지 않으므로 편집기의 `NSTextStorage` 알림을 듣는다. `textDidEndEditing`은 커서가 남아 있어도 온다(빈 칸의 안내 문구를 바꿀 때, `selectText`를 부를 때). 그래서 `currentEditor()`가 없을 때만 끝난 것으로 본다.
 - 본문으로 가는 번호(`webJump`, `layoutJump`, `pdfJump`)는 `AppStore.nextJump()`에서만 받는다. 되풀이되면 화면이 새 이동을 무시한다. 논문을 바꾸면 셋 다 비운다.
 - 그림 뷰어(`viewer.js`)는 pointer 이벤트가 아니라 mouse 이벤트를 쓴다. 오른쪽 클릭 메뉴가 버튼 뗌을 가져가면 WebKit이 다음 클릭의 pointerdown을 보내지 않는다. 확대는 손짓 중에만 CSS transform이고 끝나면 실제 크기로 다시 놓는다(SVG가 흐려지지 않게). 막대의 단추 자리는 오른쪽 끝에서 잰 폭으로 앱에 알린다. 왼쪽에서 재면 창 폭이 바뀌는 순간 창을 끄는 영역이 단추를 덮는다.
@@ -90,11 +98,11 @@ docs/readme/             README의 그림 (draw.py가 그린다. 글자는 윤�
 
 ## 작업 규칙
 
-- 한국어 기본. 코드 주석은 짧은 영어.
+- 문서는 한국어 기본(README.md는 영어, 한국어판은 README.ko.md. 기능이 바뀌면 둘 다 고친다). 앱 화면의 글과 코드 주석은 영어.
 - 새 의존성은 구현 계획 문서에 적고 나서 추가 (현재 SwiftSoup 하나).
 - 코드 변경 후 `swift build` + `swift test`. 파이프라인 변경은 `paperlens-cli`로 실제 논문에 돌려 확인.
 - 웹 페이지 모드(`paper.source == .web`, `paper.meta.webIndexPath`): 페이지 스크립트 `Reader/webpage.js`가 번역 단위(인라인 요소만 가진 블록, 블록 사이의 인라인 run)를 찾고, 인라인 요소를 `⟦mN⟧`으로 바꾼 원문(`key`)을 만든다. 통째로 두는 요소(수식·code·sup·img·br)는 토큰 1개, 글자를 가진 서식 요소(a·strong·span)는 여는 토큰과 닫는 토큰 한 쌍이다. 번호는 단위 안에서만 센다. `web.json`(`WebPageIndex`)이 `key` ↔ 문단 id를 적고, 적용할 때는 페이지에서 같은 `key`를 가진 단위를 찾아 원래 인라인 요소를 재사용해 다시 채운다 (id가 아니라 원문 글자로 맞추므로 새로고침·재렌더에도 다시 붙는다). `white-space: pre` 글자, 참고문헌 절, 라틴 문자가 아닌 글, 숫자·기호뿐인 칸은 건너뛴다. 프롬프트는 그대로다 (`⟦mN⟧` 규칙 재사용, 검증기가 토큰 집합을 확인).
-- 웹 나란히 대조: 원문 쪽 페이지에도 같은 스크립트로 "원문 문장"을 채워 넣는다(`sourcesJSON`). 두 페이지는 `data-pl-id`(문단 id)와 `sids`(원문 문장 번호)로 문장을 맞추고, 스크립트가 `webkit.messageHandlers.paperlens`로 보낸 메시지를 `WebPaneLink`가 반대쪽 `receive()`로 넘긴다. 점검은 `web-pair <dir>`, 앱 안 경로는 `PAPERLENS_ROOT` + `PAPERLENS_MODE=compare` + `PAPERLENS_PROBE=1`로 띄워 stderr의 probe 줄을 본다. 앱을 시험할 때는 반드시 `PAPERLENS_ROOT`로 임시 라이브러리를 쓴다. 설정을 바꾸는 시험은 `PAPERLENS_DEFAULTS_SUITE=<이름>`으로 실제 설정과 분리한다. 처음 설정 창은 `PAPERLENS_SETUP_PROBE=vault|none`으로 띄운 뒤 자동으로 "시작"을 누르고 stderr의 PLSETUP 줄로 확인한다.
+- 웹 나란히 대조: 원문 쪽 페이지에도 같은 스크립트로 "원문 문장"을 채워 넣는다(`sourcesJSON`). 두 페이지는 `data-pl-id`(문단 id)와 `sids`(원문 문장 번호)로 문장을 맞추고, 스크립트가 `webkit.messageHandlers.paperlens`로 보낸 메시지를 `WebPaneLink`가 반대쪽 `receive()`로 넘긴다. 점검은 `web-pair <dir>`, 앱 안 경로는 `PAPERLENS_ROOT` + `PAPERLENS_MODE=compare` + `PAPERLENS_PROBE=1`로 띄워 stderr의 probe 줄을 본다. 앱을 시험할 때는 반드시 `PAPERLENS_ROOT`로 임시 라이브러리를 쓴다. 설정을 바꾸는 시험은 `PAPERLENS_DEFAULTS_SUITE=<이름>`으로 실제 설정과 분리한다. 처음 설정 창은 `PAPERLENS_SETUP_PROBE=folder|obsidian|app`으로 띄운 뒤 자동으로 "시작"을 누르고 stderr의 PLSETUP 줄로 확인한다.
 - 웹 페이지 모드를 고치면 `web-import <url> --list`로 단위 목록을, `web-shot <dir> --check --y Y1,Y2`로 번역을 입힌 화면(PNG)·원문 복원(DOM 비교)·hover를 확인한다. 페이지가 스스로 바꾸는 영역(애니메이션 캔버스 등)은 비교에서 다르게 나오는 것이 정상이다.
 - 레이아웃 추출을 바꾸면 `layout-debug <dir> --page N -o page.png`로 블록 상자(역할별 색)를, `render-pdf --debug` + `pdf-png`로 번역 PDF 페이지를 눈으로 확인한다. 추출 규칙은 2단 ACL 리뷰 원고(여백 줄번호)·ICML 2단·NeurIPS 1단에서 확인했다.
 - 검색을 고치면 `paperlens-cli search <라이브러리> "낱말"`로 결과와 시간을 보고, `PAPERLENS_UI_SEARCH=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, 라이브러리 사본은 `PAPERLENS_ROOT`, 설정은 `PAPERLENS_DEFAULTS_SUITE`)로 앱을 띄워 `search.txt`와 그림을 본다. 한글 조합, 화살표, 탭, 문장 위치를 차례로 해 본다.
@@ -106,6 +114,8 @@ docs/readme/             README의 그림 (draw.py가 그린다. 글자는 윤�
 - 회사 로고(`Logos/`)는 배포된 원본을 쓰고 모양과 색을 바꾸지 않는다. 받은 곳을 `Logos/README.md`에 적는다.
 - 질문의 모델·effort 카드를 고치면 `PAPERLENS_UI_ASKCHOICE=<가짜 claude>`(+ `PAPERLENS_UI_PROBE`)로 띄워 `ask.txt`(목록, 고른 결과)와 그림을 본다. 가짜 claude는 받은 인자를 적어 두게 만든다. 답 화면을 고치면 `PAPERLENS_UI_CHAT=<긴 답을 조금씩 보내는 가짜 claude>`로 띄워 `chat.txt`와 그림을 본다.
 - 메모·질문의 색을 고치면 `PAPERLENS_UI_MARKS=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, `PAPERLENS_UI_PICK=<논문 id>`, `PAPERLENS_UI_THEME`, `PAPERLENS_UI_FONT`, 한 가지만 하려면 `PAPERLENS_UI_DO=right|click|overlap`)로 띄워 `marks.txt`와 그림을 본다. 글을 끌어 고르고, 메모를 만들고, 다시 열고, 색칠된 글자를 누르는 것까지 한다. arXiv 논문, 레이아웃 PDF, 웹 페이지를 모두 본다. 실행 파일을 바로 띄워도 되고 창은 뒤에 남는다.
-- 시험용 설정(`PAPERLENS_DEFAULTS_SUITE`)이 비어 있으면 `vaultPath` 기본값이 Obsidian이 마지막으로 연 진짜 vault다. vault에 쓰는 흐름을 시험할 때는 `paperlens.settings`에 임시 `vaultPath`를 먼저 넣는다.
+- 시험용 설정(`PAPERLENS_DEFAULTS_SUITE`)이 비어 있으면 `vaultPath` 기본값은 Obsidian이 마지막으로 연 진짜 vault이고 `filesFolder`는 진짜 `~/Documents/PaperLens`다. 앱을 시험할 때는 `paperlens.settings`에 임시 `vaultPath`와 `filesFolder`를 먼저 넣는다.
+- 설정 화면을 고치면 `PAPERLENS_UI_SETTINGS=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, `PAPERLENS_UI_THEME`, `PAPERLENS_UI_WIDTH`)로 띄워 영어와 한국어 그림, 메뉴 글(`settings.txt`)을 본다. 폴더 저장과 다시 번역 창은 `PAPERLENS_UI_FILES=<가짜 claude>`로 띄워 `files.txt`를 본다. 다른 창에 완전히 가려진 창의 웹 뷰는 비어 찍힌다.
+- 번역 언어나 지시문을 고치면 `paperlens-cli translate <논문 사본> --lang ja --model claude-opus-5-6 --limit 20`처럼 실제로 돌려 문장 부호와 용어를 읽어 보고, PDF 논문은 `render-pdf`로 글꼴과 줄바꿈까지 본다.
 - 사용자 vault는 테스트에 쓰지 않는다. `export-vault`는 임시 vault 디렉토리에 먼저.
 - 의미 있는 변경은 `PROJECT_UPDATES.md` 맨 위에 날짜별로 기록.

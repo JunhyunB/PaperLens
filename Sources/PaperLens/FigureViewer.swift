@@ -84,9 +84,16 @@ final class FigureViewer: NSObject, ObservableObject {
         guard let js = Self.openCall(source, pick, own: own, inset: inset) else { return }
         if ready { run(js) } else {
             waiting = js
+            PageWords.install(in: webView)
             webView.loadFileURL(source.reader.appendingPathComponent("viewer.html"), allowingReadAccessTo: source.root)
         }
         isOpen = true
+    }
+
+    /// The page takes the app's new words the next time it is opened.
+    func languageChanged() {
+        close()
+        ready = false
     }
 
     func close() {
@@ -137,7 +144,7 @@ final class FigureViewer: NSObject, ObservableObject {
             try await source.supply?.make(path)
             call("arrived", [path])
         } catch {
-            call("arrived", [path, "그림을 가져오지 못했습니다: \(error.localizedDescription)"])
+            call("arrived", [path, L("Couldn't get the figure: \(error.localizedDescription)")])
         }
     }
 
@@ -176,21 +183,21 @@ final class FigureViewer: NSObject, ObservableObject {
     private func menu(_ pick: FigurePick, caption: String, at point: NSPoint) {
         guard let source else { return }
         let menu = NSMenu()
-        menu.addItem(ActionItem("그림 복사", key: "c") { [weak self] in Task { await self?.copy(pick) } })
+        menu.addItem(ActionItem(L("Copy Figure"), key: "c") { [weak self] in Task { await self?.copy(pick) } })
         if !caption.isEmpty {
-            menu.addItem(ActionItem("설명 복사") { [weak self] in
+            menu.addItem(ActionItem(L("Copy Caption")) { [weak self] in
                 Self.clipboard.clearContents()
                 Self.clipboard.setString(caption, forType: .string)
-                self?.tell("설명을 복사했습니다")
+                self?.tell(L("Caption copied"))
             })
         }
-        menu.addItem(ActionItem("파일로 저장...", key: "s") { [weak self] in Task { await self?.save(pick) } })
+        menu.addItem(ActionItem(L("Save As..."), key: "s") { [weak self] in Task { await self?.save(pick) } })
         menu.addItem(.separator())
         if !own {
-            menu.addItem(ActionItem("따로 띄우기") { [weak self] in self?.run("document.getElementById('detach').click()") })
+            menu.addItem(ActionItem(L("Open in Its Own Window")) { [weak self] in self?.run("document.getElementById('detach').click()") })
         }
-        menu.addItem(ActionItem("기본 앱으로 열기") { NSWorkspace.shared.open(source.file(pick)) })
-        menu.addItem(ActionItem("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([source.file(pick)]) })
+        menu.addItem(ActionItem(L("Open in Default App")) { NSWorkspace.shared.open(source.file(pick)) })
+        menu.addItem(ActionItem(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([source.file(pick)]) })
         shownMenu = menu
         // The page's own coordinates: a web view counts from its upper left corner, too.
         menu.popUp(positioning: nil, at: point, in: webView)
@@ -212,7 +219,7 @@ final class FigureViewer: NSObject, ObservableObject {
             Self.clipboard.writeObjects([item])
             run("Viewer.copied()")
         } catch {
-            tell("그림을 복사하지 못했습니다: \(error.localizedDescription)")
+            tell(L("Couldn't copy the figure: \(error.localizedDescription)"))
         }
     }
 
@@ -231,9 +238,9 @@ final class FigureViewer: NSObject, ObservableObject {
         guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
         do {
             try await Self.write(source, pick, to: url)
-            tell("\(url.lastPathComponent) 저장했습니다")
+            tell(L("Saved \(url.lastPathComponent)"))
         } catch {
-            tell("저장하지 못했습니다: \(error.localizedDescription)")
+            tell(L("Couldn't save: \(error.localizedDescription)"))
         }
     }
 
@@ -311,7 +318,7 @@ final class ActionItem: NSMenuItem {
 enum FigureRender {
     enum Failure: LocalizedError {
         case unreadable
-        var errorDescription: String? { "그림 파일을 읽지 못했습니다" }
+        var errorDescription: String? { L("Couldn't read the figure file") }
     }
 
     /// Longer side of a PNG made from a drawing.

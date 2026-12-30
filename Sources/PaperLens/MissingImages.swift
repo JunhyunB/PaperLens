@@ -46,24 +46,22 @@ extension AppStore {
             switch outcome {
             case .success(let r):
                 if !r.failed.isEmpty { logMissingImages(id, r.failed) }
-                if !r.fetched.isEmpty, let config = settings.vaultConfig {
-                    try? VaultExporter.addFigures(r.fetched, of: paper, paperDirectory: directory, config: config)
-                }
+                if !r.fetched.isEmpty { saveLateFigures(r.fetched, of: id, paper: paper, from: directory) }
                 guard asked else { return }
                 let left = r.failed.count + r.changed.count
-                if left == 0 { flash("그림 \(r.fetched.count)개를 받았습니다") }
-                else if r.failed.isEmpty { flash("arXiv의 논문이 새 판으로 바뀌어 그림 \(left)개를 찾지 못했습니다") }
-                else { flash("그림 \(left)개를 받지 못했습니다 (\(r.failed[0].reason))") }
+                if left == 0 { flash(L("Got \(r.fetched.count, "figure")")) }
+                else if r.failed.isEmpty { flash(L("arXiv has a newer version of this paper, so \(left, "figure") could not be found")) }
+                else { flash(L("Couldn't get \(left, "figure") (\(r.failed[0].reason))")) }
             case .failure(let error):
-                failureLog.add("그림 받기 실패", paper.title.text, error.localizedDescription)
-                if asked { flash("그림을 받지 못했습니다: \(error.localizedDescription)") }
+                failureLog.add(L("Figure download failed"), paper.title.text, error.localizedDescription)
+                if asked { flash(L("Couldn't get the figures: \(error.localizedDescription)")) }
             }
         }
     }
 
     func logMissingImages(_ id: String, _ failed: [ImageFetcher.Failure]) {
-        let reasons = Dictionary(grouping: failed, by: \.reason).map { "\($0.key) \($0.value.count)개" }.sorted().joined(separator: ", ")
-        failureLog.add("그림 받기 실패", entry(id)?.title ?? id, reasons, failed[0].url.absoluteString)
+        let reasons = Dictionary(grouping: failed, by: \.reason).map { L("\($0.key): \($0.value.count)") }.sorted().joined(separator: ", ")
+        failureLog.add(L("Figure download failed"), entry(id)?.title ?? id, reasons, failed[0].url.absoluteString)
     }
 
     // MARK: Once a day

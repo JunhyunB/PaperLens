@@ -7,6 +7,9 @@ struct PaperLensApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AppStore.shared
 
+    /// Before macOS reads which language its own menus are in.
+    init() { AppSettings.load().applyLanguage() }
+
     var body: some Scene {
         WindowGroup("PaperLens") {
             ContentView()
@@ -15,11 +18,6 @@ struct PaperLensApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 900)
         .commands { AppCommands(store: store) }
-
-        Settings {
-            SettingsView()
-                .environmentObject(store)
-        }
     }
 }
 
@@ -70,82 +68,85 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("업데이트 확인... (지금 \(UpdateChecker.versionLabel))") { UpdateChecker.check(userInitiated: true) }
-            Button("계정 로그인...") { store.openAccounts() }
-            Button("처음 설정 다시 열기...") { store.showSetup = true }
+            Button(L("Check for Updates... (now \(UpdateChecker.versionLabel))")) { UpdateChecker.check(userInitiated: true) }
+            Button(L("Show Setup Again...")) { store.showSetup = true }
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button(L("Settings...")) { store.toggleSettings() }
+                .keyboardShortcut(",", modifiers: .command)
         }
         CommandGroup(replacing: .newItem) {
-            Button("논문 추가...") { store.showAddSheet = true }
+            Button(L("Add Paper...")) { store.showAddSheet = true }
                 .keyboardShortcut("n", modifiers: .command)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("찾기...") { store.openFind() }
+            Button(L("Find...")) { store.openFind() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(store.selectedID == nil)
-            Button("다음 찾기") { store.find(backwards: false) }
+            Button(L("Find Next")) { store.find(backwards: false) }
                 .keyboardShortcut("g", modifiers: .command)
                 .disabled(store.findQuery.isEmpty)
-            Button("이전 찾기") { store.find(backwards: true) }
+            Button(L("Find Previous")) { store.find(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(store.findQuery.isEmpty)
-            Button("모든 논문에서 찾기...") { store.openSearch() }
+            Button(L("Find in All Papers...")) { store.openSearch() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
         }
-        CommandMenu("읽기") {
-            Button(store.sidebarVisible ? "목록 접기" : "목록 펼치기") { store.sidebarVisible.toggle() }
+        CommandMenu(L("Read")) {
+            Button(store.sidebarVisible ? L("Hide Library") : L("Show Library")) { store.sidebarVisible.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-            Button("메모와 질문 패널") { store.togglePanel() }
+            Button(L("Notes and Agent")) { store.togglePanel() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
-            Button(store.readerMode == .compare ? "번역만 보기" : "원문 대조") { store.toggleMode() }
+            Button(store.readerMode == .compare ? L("Translation Only") : L("Compare with Original")) { store.toggleMode() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-            Button(store.pdfPanelVisible ? "PDF 패널 닫기" : "PDF 패널") { store.pdfPanelVisible.toggle() }
+            Button(store.pdfPanelVisible ? L("Close PDF Panel") : L("PDF Panel")) { store.pdfPanelVisible.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(store.selectedPDFURL == nil)
-            Button("레이아웃 번역 PDF 대조") { store.setMode(.layoutPDF) }
+            Button(L("Compare Translated PDF")) { store.setMode(.layoutPDF) }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!store.selectedHasLayout)
             Divider()
             // Again at the same place takes the line away.
-            Button("여기까지 읽음") { store.bookmarkHere() }
+            Button(L("Read up to Here")) { store.bookmarkHere() }
                 .keyboardShortcut("d", modifiers: .command)
                 .disabled(store.selectedID == nil)
-            Button("읽던 곳으로 가기") { store.goToBookmark() }
+            Button(L("Go to Where I Left Off")) { store.goToBookmark() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(store.selectedID.flatMap { store.bookmarks[$0] } == nil)
             Divider()
-            Button("글자 크게") { store.adjustFontSize(1) }
+            Button(L("Larger Text")) { store.adjustFontSize(1) }
                 .keyboardShortcut("=", modifiers: .command)
-            Button("글자 작게") { store.adjustFontSize(-1) }
+            Button(L("Smaller Text")) { store.adjustFontSize(-1) }
                 .keyboardShortcut("-", modifiers: .command)
         }
-        CommandMenu("논문") {
-            Button("번역 시작/재개") { store.translateSelected() }
+        CommandMenu(L("Paper")) {
+            Button(L("Start or Continue Translation")) { store.translateSelected() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(store.selectedID == nil)
-            Button("번역 취소") { store.cancelSelected() }
+            Button(L("Cancel translation")) { store.cancelSelected() }
                 .disabled(store.selectedID == nil || !store.isTranslatingSelected)
-            Button("실패 문단 다시 시도") { store.retryFailedSelected() }
+            Button(L("Retry Failed Paragraphs")) { store.retryFailedSelected() }
                 .disabled(store.selectedID == nil)
-            Button("PDF 제목 오인식 되돌리기") { store.repairHeadingsSelected() }
+            Button(L("Turn Wrong PDF Headings Back into Text")) { store.repairHeadingsSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
-            Button("PDF 그림·표 추출") { store.extractFiguresSelected() }
+            Button(L("Cut Out PDF Figures and Tables")) { store.extractFiguresSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
-            Button("웹 페이지 다시 읽기 (바뀐 문단만 번역)") { store.rereadWebSelected() }
+            Button(L("Read Web Page Again (Translates Only What Changed)")) { store.rereadWebSelected() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(store.selectedID == nil || !store.selectedIsWeb || store.isTranslatingSelected)
-            Button("번역 PDF 다시 만들기") { store.renderSelected() }
+            Button(L("Make Translated PDF Again")) { store.renderSelected() }
                 .disabled(store.selectedID == nil || !store.selectedHasLayout)
-            Button("PDF 수식 복원 (LLM)") { store.restoreMathSelected() }
+            Button(L("Repair PDF Formulas (LLM)")) { store.restoreMathSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsPDFSource)
-            Button("현재 설정으로 다시 번역...") { store.retranslateSelected() }
+            Button(L("Translate Again...")) { store.retranslateSelected() }
                 .keyboardShortcut("t", modifiers: [.command, .shift, .option])
                 .disabled(store.selectedID == nil || store.isTranslatingSelected)
             Divider()
-            Button("Vault로 내보내기") { store.exportSelected() }
+            Button(store.saveLabel) { store.saveSelected() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(store.selectedID == nil)
-            Button("Finder에서 보기") { store.revealSelected() }
+                .disabled(store.selectedID == nil || store.settings.keepFiles == "app")
+            Button(L("Show in Finder")) { store.revealSelected() }
                 .disabled(store.selectedID == nil)
         }
     }

@@ -22,7 +22,7 @@ final class AccountTests: XCTestCase {
 
     func testCodexAndAntigravityStatus() {
         XCTAssertEqual(CLIAccount.gpt.parseStatus(stdout: "", stderr: "Logged in using ChatGPT\n"), .init(signedIn: true, plan: "ChatGPT"))
-        XCTAssertEqual(CLIAccount.gpt.parseStatus(stdout: "", stderr: "Logged in using an API key - sk-abc***\n"), .init(signedIn: true, plan: "API 키"))
+        XCTAssertEqual(CLIAccount.gpt.parseStatus(stdout: "", stderr: "Logged in using an API key - sk-abc***\n"), .init(signedIn: true, plan: "API key"))
         XCTAssertEqual(CLIAccount.gpt.parseStatus(stdout: "", stderr: "Not logged in\n").signedIn, false)
         XCTAssertEqual(CLIAccount.gemini.parseStatus(stdout: "Signed in as a@example.com (Google OAuth).\n", stderr: ""), .init(signedIn: true, email: "a@example.com"))
         XCTAssertEqual(CLIAccount.gemini.parseStatus(stdout: "", stderr: "Error: not signed in; run 'agy login' to sign in\n").signedIn, false)

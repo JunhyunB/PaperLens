@@ -8,7 +8,7 @@ public enum ReaderBundle {
     /// The reader assets inside the package resource bundle.
     public static func resourceURL() throws -> URL {
         guard let url = Bundle.module.url(forResource: "Reader", withExtension: nil) else {
-            throw NSError(domain: "PaperLens", code: 1, userInfo: [NSLocalizedDescriptionKey: "reader 리소스를 찾을 수 없습니다"])
+            throw NSError(domain: "PaperLens", code: 1, userInfo: [NSLocalizedDescriptionKey: L("The reader files were not found")])
         }
         return url
     }
@@ -17,7 +17,7 @@ public enum ReaderBundle {
     public static func version() throws -> String {
         let root = try resourceURL()
         var data = Data()
-        for name in ["marks.js", "reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css",
+        for name in ["words.js", "marks.js", "reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css",
                      "chat.js", "chat.css", "chat.html", "marked/marked.umd.js"] {
             data.append((try? Data(contentsOf: root.appendingPathComponent(name))) ?? Data())
         }
@@ -53,7 +53,7 @@ public enum ReaderBundle {
         let title = document.paper.title.text.replacingOccurrences(of: "<", with: "&lt;")
         let html = """
         <!doctype html>
-        <html lang="ko" class="pl-mode-\(mode)">
+        <html lang="en" class="pl-mode-\(mode)">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -64,6 +64,7 @@ public enum ReaderBundle {
         <link rel="stylesheet" href="\(readerHref)/drawing.css">
         <script src="\(readerHref)/katex/katex.min.js"></script>
         <script>window.__PAPERLENS_BOOT__ = { document: \(jsonText), options: { basePath: "./", mode: "\(mode)", embedded: false } };</script>
+        <script src="\(readerHref)/words.js"></script>
         <script src="\(readerHref)/marks.js"></script>
         <script src="\(readerHref)/reader.js"></script>
         </head>

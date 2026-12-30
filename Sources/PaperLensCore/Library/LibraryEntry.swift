@@ -21,6 +21,8 @@ public struct LibraryEntry: Codable, Identifiable, Hashable, Sendable {
     public var total = 0
     public var failed = 0
     public var vaultNotePath: String?
+    /// Where the copy in the plain folder is, relative to that folder.
+    public var filesPath: String?
     /// Layout-preserving PDF paper (layout.json + translated.pdf).
     public var layout: Bool?
     /// Web page translated in place (web.json).
@@ -38,13 +40,13 @@ public struct LibraryEntry: Codable, Identifiable, Hashable, Sendable {
 
     public var progressText: String {
         switch status {
-        case .importing: return "가져오는 중"
-        case .translating: return "번역 중 \(done)/\(total)"
+        case .importing: return L("Adding")
+        case .translating: return L("Translating \(done)/\(total)")
         case .ready:
-            if total == 0 { return "번역 전" }
-            if failed > 0 { return "\(done)/\(total) (실패 \(failed))" }
-            return done == total ? "번역 완료" : "\(done)/\(total)"
-        case .failed(let msg): return "실패: \(msg)"
+            if total == 0 { return L("Not translated") }
+            if failed > 0 { return L("\(done)/\(total) (\(failed) failed)") }
+            return done == total ? L("Translated") : "\(done)/\(total)"
+        case .failed(let msg): return L("Failed: \(msg)")
         }
     }
 }

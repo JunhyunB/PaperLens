@@ -1,4 +1,5 @@
 import SwiftUI
+import PaperLensCore
 import WebKit
 import PDFKit
 
@@ -75,7 +76,7 @@ struct FindBar: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(PL.subtle).padding(.trailing, 3)
-            TextField("", text: $store.findQuery, prompt: Text("찾기").foregroundStyle(PL.subtle))
+            TextField("", text: $store.findQuery, prompt: Text(L("Find")).foregroundStyle(PL.subtle))
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(PL.text)
@@ -85,12 +86,12 @@ struct FindBar: View {
             if let status = store.findStatus {
                 Text(status).font(.system(size: 12)).foregroundStyle(PL.muted)
             }
-            Button { store.find(backwards: true) } label: { Label("이전", systemImage: "chevron.up") }
-                .help("이전 (⇧⌘G)")
-            Button { store.find(backwards: false) } label: { Label("다음", systemImage: "chevron.down") }
-                .help("다음 (⌘G)")
-            Button { store.closeFind() } label: { Label("닫기", systemImage: "xmark") }
-                .help("닫기 (esc)")
+            Button { store.find(backwards: true) } label: { Label(L("Previous"), systemImage: "chevron.up") }
+                .help(L("Previous (⇧⌘G)"))
+            Button { store.find(backwards: false) } label: { Label(L("Next"), systemImage: "chevron.down") }
+                .help(L("Next (⌘G)"))
+            Button { store.closeFind() } label: { Label(L("Close"), systemImage: "xmark") }
+                .help(L("Close (esc)"))
         }
         .buttonStyle(IconStyle(size: 26))
         .padding(.leading, 12)

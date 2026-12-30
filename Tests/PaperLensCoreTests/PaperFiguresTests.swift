@@ -75,7 +75,7 @@ final class PaperFiguresTests: XCTestCase {
         XCTAssertEqual(out.paper.inlineMath, ["caption1-w1": "d", "caption2-w1": "l"])
         XCTAssertEqual(out.translation.paragraphs["caption2"]?.sentences.first?.ko, "층 ⟦caption2-w1⟧")
         XCTAssertEqual(figures[1].caption?.text, "Layer l")
-        XCTAssertEqual(out.paper.pictureName(figure: "web2", path: "web2-2.png"), "A Title - 그림 2-2")
+        XCTAssertEqual(out.paper.pictureName(figure: "web2", path: "web2-2.png"), "A Title - Figure 2-2")
         // The page of the original: its caption is the caption.
         let original = document().pictures(of: page, translated: false)
         XCTAssertTrue(original.translation.paragraphs.isEmpty)

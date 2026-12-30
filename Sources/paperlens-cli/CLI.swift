@@ -134,7 +134,7 @@ struct CLI {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "mode", "vault", "page", "scale", "y", "batch", "width", "height", "agent", "sentence"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "lang", "mode", "vault", "page", "scale", "y", "batch", "width", "height", "agent", "sentence"]
 
         init(_ args: [String]) {
             var i = 0
@@ -163,7 +163,7 @@ struct CLI {
         case "codex-cli", "codex":
             return CodexCLIProvider(model: opts.values["model"], timeout: timeout, reasoningEffort: opts.values["effort"] ?? "low")
         default:
-            return ClaudeCLIProvider(model: opts.values["model"] ?? "sonnet", timeout: timeout)
+            return ClaudeCLIProvider(model: opts.values["model"] ?? "sonnet", timeout: timeout, effort: opts.values["effort"] ?? ClaudeCLIProvider.noEffort)
         }
     }
 
@@ -261,6 +261,10 @@ struct CLI {
         options.force = opts.flags.contains("force")
         if doc.paper.source == .web { options.maxParagraphsPerBatch = TranslationOptions.webParagraphsPerBatch }
         if let b = Int(opts.values["batch"] ?? "") { options.maxParagraphsPerBatch = b }
+        if let tag = opts.values["lang"] {
+            guard let language = TargetLanguage(rawValue: tag) else { print("모르는 언어: \(tag) (\(TargetLanguage.allCases.map(\.rawValue).joined(separator: ", ")))"); exit(2) }
+            options.language = language
+        }
 
         print("provider: \(provider.id) model: \(provider.model ?? "(default)") concurrency: \(options.concurrency)")
         let queue = CallQueue(limit: 64)
@@ -280,6 +284,7 @@ struct CLI {
                 if t.status == .failed { print("  \(t.paragraphId): 실패 \(t.errorDetail ?? t.error ?? "")") }
                 else if t.alignment == .paragraph { print("  \(t.paragraphId): 문단 단위 degrade") }
             case .log(let s): print("  \(s)")
+            case .languageChanged(let l): print("언어 바뀜: \(l.rawValue)")
             case .finished(let p): print("끝: \(p.done)/\(p.total) done, \(p.failed) failed")
             }
         }

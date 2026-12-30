@@ -83,6 +83,7 @@ final class LibrarySearch: ObservableObject {
 extension AppStore {
     func openSearch() {
         figures.close()
+        showSettings = false
         sidebarVisible = true
         search.focus()
     }
@@ -145,13 +146,13 @@ struct SearchField: View {
                 }
                 .foregroundStyle(PL.subtle)
                 .frame(width: 15)
-                LiveField(text: $search.text, prompt: search.scope == .content ? "내용 검색" : "제목 · 저자 검색", focusToken: search.focusToken,
+                LiveField(text: $search.text, prompt: search.scope == .content ? L("Search the text") : L("Search titles and authors"), focusToken: search.focusToken,
                           onFocus: { focused = $0 }, onKey: key)
                     .frame(height: 18)
                 if !search.text.isEmpty {
-                    Button { search.text = ""; search.focus() } label: { Label("지우기", systemImage: "xmark") }
+                    Button { search.text = ""; search.focus() } label: { Label(L("Clear"), systemImage: "xmark") }
                         .buttonStyle(IconStyle(size: 22))
-                        .help("지우기 (esc)")
+                        .help(L("Clear (esc)"))
                 }
             }
             .padding(.leading, 10)
@@ -160,10 +161,10 @@ struct SearchField: View {
             .card(radius: 10)
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PL.accent.opacity(focused ? 0.7 : 0), lineWidth: 1.5))
             .onTapGesture { search.focus() }
-            .help("모든 논문에서 찾기 (⇧⌘F)")
+            .help(L("Find in all papers (⇧⌘F)"))
             if engaged {
-                PillTabs(items: [.init(value: LibrarySearch.Scope.content, title: title("내용", search.content)),
-                                 .init(value: .names, title: title("제목", search.names))],
+                PillTabs(items: [.init(value: LibrarySearch.Scope.content, title: title(L("Text"), search.content)),
+                                 .init(value: .names, title: title(L("Titles"), search.names))],
                          selection: search.scope, raised: true) { search.scope = $0 }
                     .transition(.opacity)
             }
@@ -287,7 +288,7 @@ struct LiveField: NSViewRepresentable {
         field.textColor = PL.textNS
         field.delegate = context.coordinator
         field.onEdit = { [weak field, weak c = context.coordinator] in c?.edited(field) }
-        field.setAccessibilityLabel("논문 검색")
+        field.setAccessibilityLabel(L("Search papers"))
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
@@ -331,7 +332,7 @@ struct SearchList: View {
             }
             .overlay(alignment: .top) {
                 if rows.isEmpty {
-                    Text(search.scope == .content ? "찾는 말이 들어 있는\n논문이 없습니다." : "제목이나 저자에\n찾는 말이 없습니다.")
+                    Text(search.scope == .content ? L("No paper has\nthese words.") : L("No title or author\nhas these words."))
                         .font(.system(size: 12.5)).lineSpacing(3)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(PL.muted)
@@ -390,7 +391,7 @@ private struct FoundPaper: View {
                     }
                     .buttonStyle(.plain)
                     .layoutPriority(1)
-                    .help(unfolded ? "나온 곳 접기" : "나온 곳 모두 보기")
+                    .help(unfolded ? L("Hide places") : L("Show all places"))
                 }
             }
             .font(.system(size: 11.5)).monospacedDigit()
@@ -406,7 +407,9 @@ private struct FoundPaper: View {
 
     private var places: String {
         func count(_ place: SearchHit.Place) -> Int { match.hits.filter { $0.place == place }.count }
-        return [(count(.memo), "메모"), (count(.question), "질문"), (count(.text), "본문")].filter { $0.0 > 0 }.map { "\($0.1) \($0.0)곳" }.joined(separator: " · ")
+        let memos = count(.memo), questions = count(.question), text = count(.text)
+        return [memos > 0 ? L("\(memos) in notes") : nil, questions > 0 ? L("\(questions) in questions") : nil, text > 0 ? L("\(text) in the text") : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -420,7 +423,7 @@ private struct FoundPlace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if hit.place != .text {
-                Label(hit.place == .memo ? "메모" : "질문", systemImage: hit.place == .memo ? "note.text" : "bubble.left")
+                Label(hit.place == .memo ? L("Note") : L("Question"), systemImage: hit.place == .memo ? "note.text" : "bubble.left")
                     .labelStyle(.titleAndIcon)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(PL.subtle)

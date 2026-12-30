@@ -65,20 +65,22 @@ extension AppStore {
         var f = folders
         change(&f)
         guard f != folders else { return }
+        let old = folders
         folders = f
         saveFolders()
+        moveFiles(from: old)
         if let id = selectedID, !isWeb(id) { reader.setCrumb(crumb(of: id)) }
     }
 
     /// Asks for a name, then makes a folder at the top (holding `papers`, if any).
     func newFolder(with papers: [String] = []) {
-        guard let name = Self.askName(title: "새 폴더", value: "", button: "만들기") else { return }
+        guard let name = Self.askName(title: L("New Folder"), value: "", button: L("Create")) else { return }
         search.text = ""
         changeFolders { $0.addFolder(name: name, papers: papers) }
     }
 
     func renameFolder(_ id: String) {
-        guard let folder = folders.folder(id), let name = Self.askName(title: "폴더 이름 바꾸기", value: folder.name, button: "바꾸기") else { return }
+        guard let folder = folders.folder(id), let name = Self.askName(title: L("Rename Folder"), value: folder.name, button: L("Rename")) else { return }
         changeFolders { $0.rename(id, to: name) }
     }
 
@@ -87,10 +89,10 @@ extension AppStore {
         alert.messageText = title
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = value
-        field.placeholderString = "폴더 이름"
+        field.placeholderString = L("Folder name")
         alert.accessoryView = field
         alert.addButton(withTitle: button)
-        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: L("Cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,10 +106,10 @@ extension AppStore {
         if !count.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "\"\(entry.title)\"을(를) 삭제할까요?"
-            alert.informativeText = "이 논문의 메모 \(count.memos)개와 질문 \(count.questions)개도 함께 지워집니다."
-            alert.addButton(withTitle: "삭제")
-            alert.addButton(withTitle: "취소")
+            alert.messageText = L("Delete \"\(entry.title)\"?")
+            alert.informativeText = L("\(count.memos, "note") and \(count.questions, "question") on this paper will be deleted too.")
+            alert.addButton(withTitle: L("Delete"))
+            alert.addButton(withTitle: L("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         remove(id)
@@ -146,7 +148,7 @@ extension AppStore {
         var n = notes(for: id)
         change(&n)
         notesCache[id] = n
-        do { try n.save(to: directory(for: entry)) } catch { flash("메모 저장 실패: \(error.localizedDescription)") }
+        do { try n.save(to: directory(for: entry)) } catch { flash(L("Couldn't save the note: \(error.localizedDescription)")) }
         let count = NoteCount(memos: n.memos.count, questions: n.conversations.count)
         if noteCounts[id] != (count.isEmpty ? nil : count) { noteCounts[id] = count.isEmpty ? nil : count }
         if bookmarks[id] != n.bookmark {
@@ -170,7 +172,9 @@ extension AppStore {
         panel.busyConversationID = id.flatMap { askTasks[$0] != nil ? panel.busyConversationID : nil }
     }
 
-    func togglePanel() { panelVisible.toggle() }
+    func togglePanel() {
+        if showSettings { showSettings = false; panelVisible = true } else { panelVisible.toggle() }
+    }
 
     // MARK: Bookmark ("여기까지 읽음")
 
@@ -276,17 +280,18 @@ extension AppStore {
     var chatPage: ChatPage {
         let c = panel.conversation, anchor = c?.anchor ?? panel.draftAnchor
         var page = ChatPage(id: c?.id ?? "new " + (panel.paperID ?? ""), quote: anchor.map { $0.quote.isEmpty ? $0.source : $0.quote }, missing: anchor?.missing == true)
+        page.lang = selectedID.flatMap { document(for: $0) }.map { translationLanguage(of: $0).rawValue }
         page.messages = (c?.messages ?? []).map { m in
             let agent = AskAgent(rawValue: m.agent)
             var item = ChatPage.Item(id: m.id, user: m.role == .user, text: m.text, error: m.error)
             guard m.role == .assistant else { return item }
-            item.label = m.model.map { [$0, m.effort].compactMap { $0 }.joined(separator: " · ") } ?? (agent?.displayName ?? m.agent) + "의 답"
+            item.label = m.model.map { [$0, m.effort].compactMap { $0 }.joined(separator: " · ") } ?? L("Answer by \(agent?.displayName ?? m.agent)")
             item.signIn = m.error != nil && m.id == c?.messages.last?.id && agent.map { accounts.refused.contains($0.account) } == true
             item.saved = panel.notes.memos.contains { $0.messageID == m.id }
             return item
         }
-        if let id = c?.id, panel.busyConversationID == id { page.busy = "답하는 중 · " + panel.busyWith }
-        if c == nil { page.hint = anchor == nil ? "아래에 질문을 적으면 논문 내용을 바탕으로 답합니다." : "고른 문장에 대해 궁금한 것을 아래에 적으세요." }
+        if let id = c?.id, panel.busyConversationID == id { page.busy = L("Answering · ") + panel.busyWith }
+        if c == nil { page.hint = anchor == nil ? L("Type a question below and get an answer based on the paper.") : L("Ask about the sentences you picked below.") }
         return page
     }
 
@@ -355,7 +360,7 @@ extension AppStore {
         let effort = askEffortToSend(agent), name = askModelName(agent)
         // A hard-thinking model can be silent for many minutes; the reader has a stop button.
         let options = AskOptions(model: askModel(for: agent), effort: agent == .antigravity ? nil : effort,
-                                 executable: settings.cliPath(agent.account), timeout: 1800)
+                                 executable: settings.cliPath(agent.account), timeout: 1800, language: translationLanguage(of: doc))
         panel.busyWith = [name, effort].compactMap { $0 }.joined(separator: " · ")
         let work = rootDirectory.appendingPathComponent("ask", isDirectory: true)
         let panel = self.panel
@@ -370,7 +375,7 @@ extension AppStore {
                     }
                 }
             } catch is CancellationError {
-                failure = "중단했습니다."
+                failure = L("Stopped.")
             } catch {
                 failure = error.localizedDescription
                 // Give the question back, so it can be sent again after signing in.

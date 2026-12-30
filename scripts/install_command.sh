@@ -9,10 +9,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APP="$(cd "${1:-build/PaperLens.app}" && pwd)"
 COMMAND="$APP/Contents/Helpers/paperlens"
-[[ -x "$COMMAND" ]] || { echo "명령이 없는 앱입니다: $APP" >&2; exit 1; }
+[[ -x "$COMMAND" ]] || { echo "This app has no command in it: $APP" >&2; exit 1; }
 
 link() { # link <target> <place>: replaces our own link, never a real file or folder
-    if [[ -e "$2" && ! -L "$2" ]]; then echo "이미 다른 파일이 있어 건너뜀: $2" >&2; return; fi
+    if [[ -e "$2" && ! -L "$2" ]]; then echo "Skipped, something else is there: $2" >&2; return; fi
     mkdir -p "$(dirname "$2")"
     ln -sfn "$1" "$2"
     echo "$2 -> $1"
@@ -21,4 +21,4 @@ link() { # link <target> <place>: replaces our own link, never a real file or fo
 link "$COMMAND" "$HOME/.local/bin/paperlens"
 [[ -d "$HOME/.claude" ]] && link "$PWD/agent/paperlens" "$HOME/.claude/skills/paperlens"
 [[ -d "$HOME/.codex" ]] && link "$PWD/agent/paperlens" "$HOME/.codex/skills/paperlens"
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "참고: 이 터미널의 PATH에 ~/.local/bin이 없습니다." ;; esac
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Note: ~/.local/bin is not in the PATH of this terminal." ;; esac

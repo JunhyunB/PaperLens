@@ -3,16 +3,25 @@ import PaperLensCore
 
 /// Persisted user settings (one JSON blob in UserDefaults).
 struct AppSettings: Codable, Equatable {
+    /// The app's own words (`UILanguage`), and what papers are translated into from now on (`TargetLanguage`).
+    var uiLanguage = UILanguage.en.rawValue
+    var targetLanguage = TargetLanguage.preferred().rawValue
     var providerID = "claude-cli"
     var claudeModel = "sonnet"
+    /// "off" (no thinking) or one of the model's levels.
+    var claudeEffort = ClaudeCLIProvider.noEffort
     var codexModel = ""
     var codexEffort = "low"
     var concurrency = 2
     var timeoutSeconds = 300
     var claudePath = ""
     var codexPath = ""
+    /// Where paper files go when they are saved outside the app: "folder", "obsidian" or "app" (nowhere).
+    var keepFiles = "folder"
+    var filesFolder = "~/Documents/PaperLens"
     var vaultPath = AppSettings.defaultVaultPath()
     var autoTranslate = true
+    /// Saves the files as soon as a translation finishes.
     var autoExport = true
     var downloadPDF = true
     var restorePDFMath = true
@@ -68,12 +77,10 @@ struct AppSettings: Codable, Equatable {
     /// keys) still load instead of falling back to all defaults.
     static func load() -> AppSettings {
         guard let data = defaults.data(forKey: defaultsKey),
-              let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any]
         else { return AppSettings() }
-        var merged = base.merging(stored) { _, new in new }
-        // Settings from before the setup sheet existed: that user is already set up.
-        if stored["setupDone"] == nil { merged["setupDone"] = true }
+        let merged = base.merging(SettingsUpgrade.fill(saved)) { _, new in new }
         guard let mergedData = try? JSONSerialization.data(withJSONObject: merged),
               let s = try? JSONDecoder().decode(AppSettings.self, from: mergedData) else { return AppSettings() }
         return s
@@ -95,6 +102,12 @@ struct AppSettings: Codable, Equatable {
         return codexEffort.isEmpty ? nil : codexEffort
     }
 
+    /// The effort to send with a translation to Claude, for a model that has it; otherwise none.
+    func claudeEffort(models list: ModelList?) -> String {
+        guard claudeEffort != ClaudeCLIProvider.noEffort else { return claudeEffort }
+        return list?.effort(claudeEffort, model: claudeModel) ?? (list == nil ? claudeEffort : ClaudeCLIProvider.noEffort)
+    }
+
     func makeProvider(models: [CLIAccount: ModelList]) -> any TranslationProvider {
         let timeout = TimeInterval(max(30, timeoutSeconds))
         switch providerID {
@@ -106,12 +119,33 @@ struct AppSettings: Codable, Equatable {
         default:
             return ClaudeCLIProvider(model: claudeModel.isEmpty ? nil : claudeModel,
                                      executableOverride: cliPath(.claude),
-                                     timeout: timeout)
+                                     timeout: timeout,
+                                     effort: claudeEffort(models: models[.claude]))
         }
     }
 
+    /// The app's words, and those macOS puts into it: the standard menus and the file chooser follow `AppleLanguages`,
+    /// which is read at launch, so they change with the next one.
+    func applyLanguage() {
+        let ui = UILanguage(rawValue: uiLanguage) ?? .en
+        UILanguage.current = ui
+        guard Self.defaults === UserDefaults.standard, let app = Bundle.main.bundleIdentifier else { return }
+        let system = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String] ?? []
+        let wanted = [ui.rawValue] + system.filter { Locale.Language(identifier: $0).languageCode?.identifier != ui.rawValue }
+        if UserDefaults.standard.persistentDomain(forName: app)?["AppleLanguages"] as? [String] != wanted { UserDefaults.standard.set(wanted, forKey: "AppleLanguages") }
+    }
+
+    var language: TargetLanguage { TargetLanguage(rawValue: targetLanguage) ?? .ko }
+
+    /// The folder with the plain copies, when that is where paper files go.
+    var plainFolder: URL? {
+        let path = filesFolder.trimmingCharacters(in: .whitespaces)
+        guard keepFiles == "folder", !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
     var vaultConfig: VaultConfig? {
-        guard !vaultPath.isEmpty else { return nil }
+        guard keepFiles == "obsidian", !vaultPath.isEmpty else { return nil }
         var c = VaultConfig(vaultRoot: URL(fileURLWithPath: (vaultPath as NSString).expandingTildeInPath))
         func clean(_ s: String, _ fallback: String) -> String {
             let t = s.trimmingCharacters(in: CharacterSet(charactersIn: "/ ").union(.whitespaces))

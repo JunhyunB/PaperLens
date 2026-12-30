@@ -220,6 +220,33 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(index.translationStamp, doc.translationStamp)
     }
 
+    /// A heading of one line that got longer takes the room beside it instead of shrinking or breaking.
+    func testLongHeadingsUseTheirColumn() throws {
+        let url = try Self.makePDF()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("layout-heading-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: dir) }
+        var (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        doc.translation = Translation(targetLanguage: "de")
+        let texts = ["1 Introduction": "1 Einleitung und Zusammenfassung", "A Title For The Test Paper": "Ein deutlich längerer Titel für den Artikel dieses Tests"]
+        for p in doc.paper.translatableParagraphs() {
+            guard let text = texts[p.text] else { continue }
+            doc.translation.paragraphs[p.id] = TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done, alignment: .sentence,
+                                                                   sentences: [TranslatedSentence(src: p.sentences.map(\.id), ko: text)], provider: "test", model: nil, promptVersion: "t")
+        }
+        XCTAssertEqual(doc.translation.paragraphs.count, 2)
+        _ = try TranslatedPDFRenderer.render(document: doc, layout: layout, pdfURL: dir.appendingPathComponent("paper.pdf"), directory: dir)
+        let index = try LayoutRenderIndex.load(from: dir)
+        for t in index.targets {
+            XCTAssertEqual(t.rects.count, 1, "one line")
+            XCTAssertEqual(index.units[t.paragraphID]?.scale, TranslatedPDFRenderer.Options().initialScale)
+            let r = t.rects[0].rect
+            XCTAssertGreaterThanOrEqual(r.minX, 70); XCTAssertLessThanOrEqual(r.maxX, 542)
+        }
+        // The one in the left column stays out of the right one, which begins at 310.
+        let heading = try XCTUnwrap(index.targets.first { t in doc.paper.translatableParagraphs().first { $0.id == t.paragraphID }?.text == "1 Introduction" })
+        XCTAssertLessThan(heading.rects[0].rect.maxX, 306)
+    }
+
     /// Memos on exactly the selected words, in both PDFs.
     func testSelectedWordsInBothPDFs() throws {
         let url = try Self.makePDF()

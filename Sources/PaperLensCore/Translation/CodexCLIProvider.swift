@@ -24,7 +24,7 @@ public struct CodexCLIProvider: TranslationProvider {
 
     public func healthCheck() async -> ProviderHealth {
         guard let exe = try? executable() else {
-            return ProviderHealth(installed: false, message: "codex 실행 파일 없음")
+            return ProviderHealth(installed: false, message: L("codex was not found"))
         }
         var health = ProviderHealth(installed: true, executablePath: exe.path)
         if let v = try? await CLIRunner.run(executable: exe, arguments: ["--version"], timeout: 15) {

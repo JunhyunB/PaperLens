@@ -92,7 +92,7 @@ public enum CLIAccount: String, CaseIterable, Identifiable, Sendable {
         case .gpt:
             if lower.contains("not logged in") { return Status(signedIn: false) }
             guard lower.contains("logged in") else { return Status() }
-            return Status(signedIn: true, plan: lower.contains("api key") ? "API 키" : lower.contains("chatgpt") ? "ChatGPT" : nil)
+            return Status(signedIn: true, plan: lower.contains("api key") ? L("API key") : lower.contains("chatgpt") ? "ChatGPT" : nil)
         case .gemini:
             if lower.contains("not signed in") { return Status(signedIn: false) }
             guard let r = text.range(of: "signed in as [^\\s]+", options: [.regularExpression, .caseInsensitive]) else { return Status() }
@@ -117,9 +117,9 @@ public enum CLIAccount: String, CaseIterable, Identifiable, Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .notInstalled(let a): return "\(a.command) 명령을 찾지 못했습니다."
-            case .timedOut: return "시간 안에 로그인이 끝나지 않았습니다. 다시 눌러 주세요."
-            case .failed(let m): return m.isEmpty ? "로그인하지 못했습니다." : "로그인하지 못했습니다: \(m)"
+            case .notInstalled(let a): return L("The \(a.command) command was not found.")
+            case .timedOut: return L("The sign-in did not finish in time. Please try again.")
+            case .failed(let m): return m.isEmpty ? L("Couldn't sign in.") : L("Couldn't sign in: \(m)")
             }
         }
     }

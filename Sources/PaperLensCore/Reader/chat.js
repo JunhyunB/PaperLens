@@ -4,6 +4,8 @@
 (function (root) {
   'use strict';
 
+  const T = root.PLText;
+
   const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // MARK: Markdown
@@ -77,7 +79,7 @@
         const text = this.parser.parseInline(t.tokens);
         return /^(https?:|mailto:)/i.test(t.href) ? '<a href="' + escape(t.href) + '" title="' + escape(t.href) + '">' + text + '</a>' : text;
       },
-      image: (t) => escape('[그림: ' + (t.text || t.href) + ']'),
+      image: (t) => escape('[' + T('Figure: %1', t.text || t.href) + ']'),
     },
   });
 
@@ -106,12 +108,12 @@
   }
 
   function quote(page) {
-    if (page.quote == null) return el('div', 'about', '논문 전체에 대한 질문');
+    if (page.quote == null) return el('div', 'about', T('About the whole paper'));
     const b = el('button', 'quote card'), inner = el('span');
     b.type = 'button';
-    b.title = '본문에서 이 부분 보기';
+    b.title = T('Show this place in the text');
     inner.append(el('b', '', page.quote));
-    if (page.missing) inner.append(el('small', '', '페이지가 바뀌어 이 문장을 찾지 못했습니다'));
+    if (page.missing) inner.append(el('small', '', T('The page changed and this sentence could not be found')));
     b.append(inner);
     b.onclick = () => tell('quote');
     return b;
@@ -128,7 +130,7 @@
     const card = el('div', 'card');
     if (m.text) card.append(answer(m.text));
     if (m.error) card.append(el('div', 'error', m.error));
-    if (m.signIn) card.append(button('로그인', 'signIn', m.id));
+    if (m.signIn) card.append(button(T('Sign in'), 'signIn', m.id));
     card.append(foot(m));
     return card;
   }
@@ -137,7 +139,7 @@
     const e = el('div', 'foot');
     e.append(el('span', 'label', m.label));
     if (m.text) {
-      const save = button(m.saved ? '메모에 저장됨' : '메모로 저장', 'save', m.id);
+      const save = button(m.saved ? T('Saved to notes') : T('Save as note'), 'save', m.id);
       save.disabled = m.saved;
       e.append(save);
     }
@@ -180,6 +182,8 @@
       coming = next.get('busy').node.querySelector('.md');
     } else coming = null;
     pieces = next;
+    // Which form a Chinese character has and where its lines break.
+    if (page.lang) main.lang = page.lang;
     if (list.length !== main.children.length || list.some((n, i) => main.children[i] !== n)) main.replaceChildren(...list);
     shown = page;
     if (other) scroller().scrollTop = 0;

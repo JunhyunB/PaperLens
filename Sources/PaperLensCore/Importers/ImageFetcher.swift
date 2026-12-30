@@ -31,7 +31,7 @@ public struct ImageFetcher: Sendable {
     private func fetch(_ d: LaTeXMLParser.ImageDownload, into directory: URL) async -> Failure? {
         var reason = ""
         for attempt in 0...pauses.count {
-            if Task.isCancelled { return Failure(relativePath: d.relativePath, url: d.remoteURL, reason: "취소됨") }
+            if Task.isCancelled { return Failure(relativePath: d.relativePath, url: d.remoteURL, reason: L("canceled")) }
             await Self.slots.take()
             let outcome = await once(d, into: directory)
             await Self.slots.give()
@@ -53,14 +53,14 @@ public struct ImageFetcher: Sendable {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .later("응답 없음", wait: nil) }
+            guard let http = response as? HTTPURLResponse else { return .later(L("no response"), wait: nil) }
             guard http.statusCode == 200 else {
                 let why = "HTTP \(http.statusCode)"
                 let passing = [403, 408, 425, 429].contains(http.statusCode) || http.statusCode >= 500
                 return passing ? .later(why, wait: http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)) : .gone(why)
             }
             // A page in place of the picture: "too many requests", a sign-in, a browser check.
-            if data.isEmpty || http.mimeType == "text/html" { return .later("그림 대신 웹 페이지가 옴", wait: nil) }
+            if data.isEmpty || http.mimeType == "text/html" { return .later(L("a web page came instead of a figure"), wait: nil) }
             let target = directory.appendingPathComponent(d.relativePath)
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: target, options: .atomic)

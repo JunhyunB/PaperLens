@@ -153,7 +153,7 @@ public enum PDFFigureExtractor {
             if let sid = caption.sourceId, sid.hasPrefix("page:"), let n = Int(sid.dropFirst(5)) { pageIndexes = [n, n + 1, n - 1] }
             pageIndexes += (0..<pdf.pageCount).filter { !pageIndexes.contains($0) }
             guard let head = searchChunk(caption.text, fromEnd: false) else {
-                result.skipped.append((caption.id, "\(label): 검색할 단어가 없음"))
+                result.skipped.append((caption.id, L("\(label): nothing to search for")))
                 continue
             }
             let tail = searchChunk(caption.text, fromEnd: true)
@@ -173,7 +173,7 @@ public enum PDFFigureExtractor {
                 }
                 if kind == .table { captionBounds = l.extendCaptionDownward(captionBounds) }
                 guard let region = l.figureRegion(for: captionBounds, kind: kind, taken: takenRegions[index] ?? []) else {
-                    result.skipped.append((caption.id, "\(label): 영역을 찾지 못함 (p\(index + 1)) " + l.diagnostics(for: captionBounds, kind: kind)))
+                    result.skipped.append((caption.id, L("\(label): area not found (p\(index + 1)) ") + l.diagnostics(for: captionBounds, kind: kind)))
                     placed = true
                     break
                 }
@@ -182,7 +182,7 @@ public enum PDFFigureExtractor {
                 do {
                     try l.render(region, scale: scale, to: directory.appendingPathComponent(relative))
                 } catch {
-                    result.skipped.append((caption.id, "\(label): 렌더 실패 \(error.localizedDescription)"))
+                    result.skipped.append((caption.id, L("\(label): rendering failed \(error.localizedDescription)")))
                     placed = true
                     break
                 }
@@ -195,12 +195,12 @@ public enum PDFFigureExtractor {
                     let debug = ProcessInfo.processInfo.environment["PAPERLENS_FIGDEBUG"] != nil ? " " + l.diagnostics(for: captionBounds, kind: kind) : ""
                     log?("\(label) -> \(relative) (p\(index + 1), \(Int(region.width))x\(Int(region.height))pt)" + debug)
                 } else {
-                    result.skipped.append((caption.id, "\(label): 블록 교체 실패"))
+                    result.skipped.append((caption.id, L("\(label): couldn't replace the block")))
                 }
                 placed = true
                 break
             }
-            if !placed { result.skipped.append((caption.id, "\(label): 페이지에서 캡션을 찾지 못함")) }
+            if !placed { result.skipped.append((caption.id, L("\(label): caption not found on the page"))) }
         }
         if !result.extracted.isEmpty, !document.paper.meta.extractorVersion.contains(version) {
             document.paper.meta.extractorVersion += "+\(version)"

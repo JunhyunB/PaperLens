@@ -212,7 +212,7 @@ public actor MathRestorationRunner {
                             return out
                         }
                         guard var out = answer else {
-                            onEvent(.batchFailed(ids: ids, error: "출력에 paragraphs 없음"))
+                            onEvent(.batchFailed(ids: ids, error: L("no paragraphs in the output")))
                             return nil
                         }
                         out["__seconds"] = String(Date().timeIntervalSince(started))

@@ -23,6 +23,9 @@ git push -q origin HEAD
 gh release create "v$VERSION" "build/PaperLens-$VERSION.dmg" build/PaperLens.dmg --title "PaperLens $VERSION" --latest \
   --notes "${NOTES}
 
+Install: open the DMG and drag PaperLens onto Applications (it replaces the old app; your library stays as it is).
+If macOS blocks the first launch: System Settings > Privacy & Security > \"Open Anyway\".
+
 설치: DMG를 열고 PaperLens를 Applications로 끌어 넣습니다 (기존 앱 덮어쓰기, 라이브러리는 그대로).
 처음 열 때 macOS가 막으면 시스템 설정 > 개인정보 보호 및 보안 > \"그래도 열기\"."
 echo "released v$VERSION"

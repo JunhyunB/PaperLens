@@ -90,6 +90,7 @@ struct WebPageView: NSViewRepresentable {
         private var bookmarkObserver: NSObjectProtocol?
         private var handledJump = 0
         private var appliedLinked = false
+        private var appliedLanguage: TargetLanguage?
         private var sentSources = false
         private var ready = false
         private var sent: [String: Date] = [:]
@@ -125,6 +126,7 @@ struct WebPageView: NSViewRepresentable {
             appliedBookmark = nil
             opening = true
             appliedLinked = false
+            appliedLanguage = nil
             appliedOriginal = false
             generation += 1
         }
@@ -132,9 +134,11 @@ struct WebPageView: NSViewRepresentable {
         /// Pushes paragraphs translated since the last push, and the current mode.
         func sync() {
             guard ready, let webView, let document, let index else { return }
-            if appliedLinked != linked {
+            let language = document.translation.language
+            if appliedLinked != linked || appliedLanguage != language {
                 appliedLinked = linked
-                webView.evaluateJavaScript(WebPageScript.setLinked(linked, side: role == .source ? .src : .ko))
+                appliedLanguage = language
+                webView.evaluateJavaScript(WebPageScript.setLinked(linked, side: role == .source ? .src : .ko, language: language))
             }
             defer {
                 if appliedMarks != marks {

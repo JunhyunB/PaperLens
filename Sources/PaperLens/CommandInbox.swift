@@ -56,7 +56,7 @@ final class CommandInbox {
                 store.changeFolders { folderID = $0.addFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 made = true
             } else {
-                box.answer(request.id, AddReply(state: .failed, message: "\"\(name)\" 폴더가 없습니다"))
+                box.answer(request.id, AddReply(state: .failed, message: L("There is no folder named \"\(name)\"")))
                 return
             }
         }
@@ -69,9 +69,9 @@ final class CommandInbox {
             switch outcome {
             case .importing(let id): reply(.importing, id); return
             case .added(let id):
-                var message = store.settings.autoTranslate ? "번역을 시작했습니다" : "자동 번역이 꺼져 있어 번역은 시작하지 않았습니다"
+                var message = store.settings.autoTranslate ? L("Translation has started") : L("Translation has not started because automatic translation is off")
                 if store.isWeb(id), let n = store.entry(id)?.total, n < 10 {
-                    message += "\n  주의: 본문이 \(n)문단뿐입니다. 로그인 화면이나 오류 화면일 수 있으니 제목을 확인하세요."
+                    message += L("\n  Note: the page has only \(n, "paragraph"). It may be a sign-in or error page, so check the title.")
                 }
                 reply(.added, id, message)
             case .exists(let id): reply(.exists, id, store.entry(id)?.progressText)

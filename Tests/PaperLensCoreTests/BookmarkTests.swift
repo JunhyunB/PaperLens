@@ -95,10 +95,10 @@ final class BookmarkTests: XCTestCase {
         func when(_ date: Date) -> String? {
             Bookmark(doc, order: ReadingOrder(paper: doc.paper), paragraphID: "p1", date: date)?.when(now: at(2026, 12, 26, 0, 30), calendar: c)
         }
-        XCTAssertEqual(when(at(2026, 12, 26, 0, 5)), "오늘 0:05")
-        XCTAssertEqual(when(at(2026, 12, 25, 23, 10)), "어제 23:10")
-        XCTAssertEqual(when(at(2026, 12, 3, 9, 0)), "12월 3일 9:00")
-        XCTAssertEqual(when(at(2025, 12, 31, 9, 0)), "2025년 12월 31일")
+        XCTAssertEqual(when(at(2026, 12, 26, 0, 5)), "today 0:05")
+        XCTAssertEqual(when(at(2026, 12, 25, 23, 10)), "yesterday 23:10")
+        XCTAssertEqual(when(at(2026, 12, 3, 9, 0)), "Dec 3 9:00")
+        XCTAssertEqual(when(at(2025, 12, 31, 9, 0)), "Dec 31, 2025")
     }
 
     /// Two columns on a page 600 wide: b1 to b3 at the left, b4 at the right. p2 goes on from b3 to b4.

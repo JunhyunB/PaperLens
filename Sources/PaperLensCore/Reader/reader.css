@@ -109,7 +109,7 @@ body {
 .pl-row > .pl-src { order: 2; }
 .pl-cell { min-width: 0; margin: 0; }
 
-/* Korean (translation) and English (original) typography */
+/* The translation (.pl-ko, whatever its language) and the English original */
 .pl-ko {
   line-height: 1.8;
   word-break: keep-all;
@@ -117,6 +117,16 @@ body {
   text-wrap: pretty;
   line-break: strict;
 }
+/* No spaces between words: a line may end after any letter. */
+.pl-ko:lang(ja), .pl-ko:lang(zh) { word-break: normal; }
+.pl-ko:lang(es), .pl-ko:lang(fr), .pl-ko:lang(de) { line-height: 1.65; word-break: normal; hyphens: auto; -webkit-hyphens: auto; }
+/* The letters of each language; the same sign is drawn differently in Japan, China and Taiwan. */
+:root:not([data-sans]) .pl-ko:lang(ja) { font-family: "STIX Two Text", "Hiragino Mincho ProN", "Times New Roman", serif; }
+:root:not([data-sans]) .pl-ko:lang(zh-Hans) { font-family: "STIX Two Text", "Songti SC", "Times New Roman", serif; }
+:root:not([data-sans]) .pl-ko:lang(zh-Hant) { font-family: "STIX Two Text", "Songti TC", "Times New Roman", serif; }
+:root[data-sans] .pl-ko:lang(ja) { font-family: -apple-system, "Hiragino Sans", sans-serif; }
+:root[data-sans] .pl-ko:lang(zh-Hans) { font-family: -apple-system, "PingFang SC", sans-serif; }
+:root[data-sans] .pl-ko:lang(zh-Hant) { font-family: -apple-system, "PingFang TC", sans-serif; }
 .pl-src {
   line-height: 1.65;
   overflow-wrap: break-word;
@@ -605,7 +615,7 @@ button:focus-visible, .pl-table-scroll:focus-visible {
 .pl-menu-memo::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-memo-line); }
 .pl-menu-ask::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-ask-line); }
 
-/* ---------- the bookmark: "여기까지 읽음" ---------- */
+/* ---------- the bookmark: "Read up to here" ---------- */
 /* Same red as the bar in the list (Theme.swift, PL.read) */
 :root { --pl-read: #d9402f; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --pl-read: #f0604f; } }

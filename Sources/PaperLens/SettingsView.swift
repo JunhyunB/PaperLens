@@ -2,136 +2,405 @@ import SwiftUI
 import AppKit
 import PaperLensCore
 
-struct SettingsView: View {
-    @EnvironmentObject var store: AppStore
-    @State private var showOtherProviders = false
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case translation, agent, display, files, advanced
 
-    var body: some View {
-        Form {
-            Section("번역 엔진") {
-                Picker("엔진", selection: $store.settings.providerID) {
-                    Text("Claude CLI").tag("claude-cli")
-                    Text("Codex CLI").tag("codex-cli")
-                }
-                if store.settings.providerID == "claude-cli" {
-                    ModelPicker(title: "모델", account: .claude, model: $store.settings.claudeModel, allowsDefault: false, showsSource: true)
-                } else {
-                    codexModelRows
-                }
-                Stepper("논문 하나당 동시 호출 수: \(store.settings.concurrency)", value: $store.settings.concurrency, in: 1...6)
-                Text("여러 편을 함께 번역하면 먼저 시작한 논문부터, 모두 합쳐 \(AppStore.callLimit)개까지 부릅니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Stepper("호출 제한 시간: \(store.settings.timeoutSeconds)초", value: $store.settings.timeoutSeconds, in: 60...900, step: 30)
-            }
+    var id: String { rawValue }
 
-            Section("계정") {
-                ForEach(CLIAccount.allCases) { AccountRow(accounts: store.accounts, account: $0) }
-                Text("로그인은 브라우저에서 이루어지고, 비밀번호는 PaperLens에 저장되지 않습니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            Section("CLI 경로 (비우면 자동 탐지)") {
-                TextField("claude 실행 파일", text: $store.settings.claudePath, prompt: Text("~/.local/bin/claude"))
-                TextField("codex 실행 파일", text: $store.settings.codexPath, prompt: Text("/opt/homebrew/bin/codex"))
-                HStack {
-                    Button("상태 확인") { store.checkHealth(); store.accounts.refresh() }.disabled(store.checkingHealth)
-                    if store.checkingHealth { ProgressView().controlSize(.small) }
-                }
-                ForEach(store.health.sorted(by: { $0.key < $1.key }), id: \.key) { key, h in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(key): \(h.installed ? "설치됨" : "없음") \(h.version ?? "")")
-                            .font(.callout)
-                        if let path = h.executablePath { Text(path).font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-            }
-
-            Section("Obsidian vault") {
-                HStack {
-                    TextField("vault 루트", text: $store.settings.vaultPath)
-                    Button("선택...") { chooseVault() }
-                }
-                TextField("새 논문 노트 폴더", text: $store.settings.inboxFolder, prompt: Text("10_INBOX"))
-                TextField("번역본 폴더", text: $store.settings.translationsFolder, prompt: Text("11_Translations"))
-                TextField("읽은 논문 노트 폴더", text: $store.settings.papersFolder, prompt: Text("15_Papers"))
-                TextField("노트 템플릿 (vault 기준 경로, 비우면 기본)", text: $store.settings.templatePath)
-                Toggle("번역이 끝나면 자동으로 내보내기 (논문 노트 + 번역본 폴더)", isOn: $store.settings.autoExport)
-                Text("vault를 비우면 내보내지 않고 앱 안에서만 읽습니다.").font(.caption).foregroundStyle(.secondary)
-            }
-
-            Section("가져오기") {
-                Toggle("가져온 뒤 바로 번역 시작", isOn: $store.settings.autoTranslate)
-                Toggle("원본 PDF도 받기 (PDF 패널용)", isOn: $store.settings.downloadPDF)
-                Toggle("PDF 폴백일 때 깨진 수식을 LLM으로 LaTeX 복원한 뒤 번역", isOn: $store.settings.restorePDFMath)
-                Toggle("PDF 파일은 레이아웃 유지 모드로 가져오기 (원본 모양 그대로 번역 PDF 생성)", isOn: $store.settings.pdfLayoutMode)
-            }
-
-            Section("읽기") {
-                Stepper("글자 크기: \(store.settings.fontSize)px", value: Binding(
-                    get: { store.settings.fontSize },
-                    set: { store.settings.fontSize = $0; store.reader.setFontSize($0) }), in: 12...28)
-                Picker("본문 글꼴", selection: Binding(get: { store.settings.readerFont }, set: { store.setReaderFont($0) })) {
-                    Text("명조").tag("serif"); Text("고딕").tag("sans")
-                }
-                Picker("테마", selection: Binding(
-                    get: { store.settings.theme },
-                    set: { store.settings.theme = $0; store.applyTheme() })) {
-                    Text("시스템").tag("auto"); Text("라이트").tag("light"); Text("다크").tag("dark")
-                }
-            }
-
-            Section("질문 (메모와 질문 패널)") {
-                Picker("답하는 에이전트", selection: $store.settings.askAgent) {
-                    ForEach(AskAgent.allCases, id: \.rawValue) { Text($0.displayName).tag($0.rawValue) }
-                }
-                ModelPicker(title: "Claude 모델", account: .claude, model: $store.settings.askClaudeModel)
-                askEffortRow("Claude effort", .claude, $store.settings.askClaudeEffort)
-                ModelPicker(title: "Codex 모델", account: .gpt, model: $store.settings.askCodexModel)
-                askEffortRow("Codex effort", .codex, $store.settings.askCodexEffort)
-                ModelPicker(title: "Antigravity 모델", account: .gemini, model: $store.settings.askAntigravityModel)
-                Text("번역 엔진과 따로 고릅니다. 패널의 질문 칸에서도 모델과 effort를 바꿀 수 있습니다. Antigravity는 모델 이름에 effort가 들어 있습니다.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-
-            Section("버전") {
-                HStack {
-                    Text("PaperLens \(UpdateChecker.versionLabel)")
-                    Spacer()
-                    Button("업데이트 확인...") { UpdateChecker.check(userInitiated: true) }
-                }
-            }
+    var title: String {
+        switch self {
+        case .translation: return L("Translation")
+        case .agent: return L("Agent")
+        case .display: return L("Display")
+        case .files: return L("Files")
+        case .advanced: return L("Advanced")
         }
-        .formStyle(.grouped)
-        .frame(width: 600)
-        .padding(.vertical, 8)
-        .onAppear { store.refreshModels(force: true); store.accounts.refresh() }
+    }
+}
+
+struct SettingsJump: Equatable {
+    var section: SettingsSection
+    var number: Int
+}
+
+extension AppStore {
+    func openSettings(_ section: SettingsSection? = nil) {
+        figures.close()
+        if findVisible { closeFind() }
+        showAddSheet = false
+        showSettings = true
+        if let section { settingsJump = SettingsJump(section: section, number: nextJump()) }
     }
 
-    private func askEffortRow(_ title: String, _ agent: AskAgent, _ effort: Binding<String>) -> some View {
-        Picker(title, selection: effort) {
-            EffortChoices(list: store.modelLists[agent.account], model: store.askModel(of: agent), chosen: effort.wrappedValue)
+    func toggleSettings() { if showSettings { showSettings = false } else { openSettings() } }
+}
+
+/// The settings, over the whole window: the contents where the library is, and one sheet with everything.
+struct SettingsScreen: View {
+    @EnvironmentObject var store: AppStore
+    let width: CGFloat
+    /// The section at the top of the page.
+    @State private var section = SettingsSection.translation
+    /// While the page glides to a section, the ones it passes are not marked.
+    @State private var glidingUntil = Date.distantPast
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                contents { go($0, proxy) }.frame(width: width)
+                page
+                    .background(PL.sheet)
+                    .clipShape(RoundedRectangle(cornerRadius: PL.sheetRadius))
+                    .overlay(RoundedRectangle(cornerRadius: PL.sheetRadius).strokeBorder(PL.rim))
+                    .background(RoundedRectangle(cornerRadius: PL.sheetRadius).fill(PL.sheet).shadow(color: .black.opacity(0.05), radius: 5, y: 2))
+                    .padding([.top, .bottom, .trailing], PL.gap)
+            }
+            .onAppear { if let jump = store.settingsJump { store.settingsJump = nil; DispatchQueue.main.async { go(jump.section, proxy) } } }
+            .onChange(of: store.settingsJump) { _, jump in if let jump { store.settingsJump = nil; go(jump.section, proxy) } }
+        }
+        .background { PL.chrome; WindowDragArea() }
+        .background { Button("") { store.showSettings = false }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+        .onAppear { store.refreshModels(force: true); store.accounts.refresh(); store.checkHealth() }
+    }
+
+    private func go(_ s: SettingsSection, _ proxy: ScrollViewProxy) {
+        section = s
+        glidingUntil = Date().addingTimeInterval(0.6)
+        withAnimation(still ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(s == .translation ? Self.top : s.id, anchor: .top) }
+    }
+
+    // MARK: Contents
+
+    private func contents(_ go: @escaping (SettingsSection) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { store.showSettings = false } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 10.5, weight: .semibold))
+                    Text(L("Library")).font(.system(size: 12.5))
+                }
+                .foregroundStyle(PL.muted).padding(.vertical, 5).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .help(L("Back to the library (esc)"))
+            .padding(.leading, 20)
+            Text(L("On this page")).font(.system(size: 11)).foregroundStyle(PL.subtle)
+                .padding(.leading, 34).padding(.top, 20).padding(.bottom, 7)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(SettingsSection.allCases) { s in ContentsRow(title: s.title, on: s == section) { go(s) } }
+            }
+            .padding(.leading, 22)
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("PaperLens \(UpdateChecker.versionLabel)").foregroundStyle(PL.subtle)
+                Button { UpdateChecker.check(userInitiated: true) } label: { Text(L("Check for updates")).underline(color: PL.track).contentShape(Rectangle()) }
+                    .buttonStyle(PressStyle()).foregroundStyle(PL.muted)
+            }
+            .font(.system(size: 11.5))
+            .padding(.leading, 22).padding(.bottom, 20)
+        }
+        .padding(.top, PL.barHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    // MARK: Page
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: 40).id(Self.top)
+                ForEach(SettingsSection.allCases) { s in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if s != .translation { Rectangle().fill(PL.line).frame(height: 1).padding(.bottom, 32) }
+                        Text(s.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(PL.text).padding(.bottom, 8)
+                            .accessibilityAddTraits(.isHeader)
+                        fields(of: s)
+                    }
+                    .padding(.bottom, 32)
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 150 } action: { tops[s] = $0; follow() }
+                    .id(s.id)
+                }
+            }
+            .frame(maxWidth: 480)
+            .padding(.bottom, 150)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height > $0.contentSize.height - 4 } action: { _, now in atEnd = now; follow() }
+    }
+
+    private static let top = "top"
+    @State private var tops: [SettingsSection: Bool] = [:]
+    @State private var atEnd = false
+
+    private func follow() {
+        guard Date() > glidingUntil else { return }
+        section = atEnd ? .advanced : SettingsSection.allCases.last { tops[$0] == true } ?? .translation
+    }
+
+    @ViewBuilder
+    private func fields(of s: SettingsSection) -> some View {
+        switch s {
+        case .translation: translation
+        case .agent: agent
+        case .display: display
+        case .files: FilesSetting()
+        case .advanced: AdvancedSettings()
         }
     }
 
     @ViewBuilder
-    private var codexModelRows: some View {
-        let list = store.modelLists[.gpt]
-        let others = (list?.models ?? []).filter { $0.group != nil }
-        ModelPicker(title: "모델", account: .gpt, model: $store.settings.codexModel, otherProviders: showOtherProviders, showsSource: true)
-        if !others.isEmpty {
-            Toggle("다른 제공자 모델도 목록에 표시 (\(Set(others.compactMap(\.group)).sorted().joined(separator: ", ")), \(others.count)개)", isOn: $showOtherProviders)
-        }
-        Picker("Reasoning", selection: $store.settings.codexEffort) {
-            EffortChoices(list: list, model: store.settings.codexModel, chosen: store.settings.codexEffort)
-        }
+    private var translation: some View {
+        TargetLanguageSetting()
+        TranslatorSetting()
+        Color.clear.frame(height: 14)
+        SettingToggle(title: L("Start translating as soon as a paper is added"), on: $store.settings.autoTranslate)
+        SettingToggle(title: L("Keep the original look of PDFs"), on: $store.settings.pdfLayoutMode)
+        SettingToggle(title: L("Repair broken formulas in PDFs first"), on: $store.settings.restorePDFMath)
+        SettingToggle(title: L("Download the original PDF too"), on: $store.settings.downloadPDF)
     }
 
-    private func chooseVault() {
+    @ViewBuilder
+    private var agent: some View {
+        let agent = store.askAgent, model = store.askModel(of: agent), list = store.modelLists[agent.account]
+        Text(L("Answers your questions while you read")).font(.system(size: 13)).foregroundStyle(PL.text).padding(.top, 9).padding(.bottom, 8)
+        AgentCards(agents: AskAgent.allCases, selection: agent) { store.chooseToAsk($0, model: store.askModel(of: $0)) }
+        ModelRow(agent: agent, sections: store.askSections(agent), model: Binding(get: { model }, set: { store.chooseToAsk(agent, model: $0) }),
+                 effort: store.askEffort(of: agent),
+                 efforts: agent == .antigravity ? EffortNames.all(list?.efforts(for: model) ?? [], chosen: "")
+                    : EffortNames.withDefault(list, model: model, chosen: store.askEffort(of: agent), tool: agent.displayName)) { store.chooseAskEffort($0, of: agent) }
+    }
+
+    @ViewBuilder
+    private var display: some View {
+        AppLanguageSetting()
+        SettingRow(title: L("Theme")) {
+            Segments(items: [("auto", L("System")), ("light", L("Light")), ("dark", L("Dark"))], selection: store.settings.theme) { store.settings.theme = $0; store.applyTheme() }
+        }
+        Color.clear.frame(height: 22)
+        SettingRow(title: L("Typeface")) {
+            Segments(items: [("serif", L("Serif")), ("sans", L("Sans"))], selection: store.settings.readerFont) { store.setReaderFont($0) }
+        }
+        SettingRow(title: L("Text size")) {
+            Slider(value: Binding(get: { Double(store.settings.fontSize) }, set: { store.setFontSize(Int($0.rounded())) }), in: 12...28)
+                .controlSize(.small).tint(PL.accent).frame(width: 130).accessibilityLabel(L("Text size"))
+            Text("\(store.settings.fontSize) px").font(.system(size: 13)).monospacedDigit().foregroundStyle(PL.text2).frame(width: 38, alignment: .trailing)
+        }
+        ReaderSample(language: store.settings.language, serif: store.settings.readerFont == "serif", size: CGFloat(store.settings.fontSize), fonts: store.readerDirectory)
+            .padding(.vertical, 8)
+    }
+}
+
+private struct ContentsRow: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(on || over ? PL.text : PL.muted)
+                .padding(.leading, 12).frame(maxWidth: .infinity, minHeight: 29, alignment: .leading)
+                .overlay(alignment: .leading) { Rectangle().fill(on ? PL.accent : PL.line).frame(width: 2) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over = $0 }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// MARK: - Languages
+
+/// What papers are translated into from now on.
+struct TargetLanguageSetting: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let language = store.settings.language
+        SettingRow(title: L("Translation language"), note: L("For papers you translate from now on")) {
+            HStack(spacing: 7) {
+                if language.isBeta {
+                    Text(L("Beta")).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(PL.warn)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(PL.warn.opacity(0.13)))
+                        .help(L("Tried on a few papers only so far"))
+                }
+                Text(L("English →")).font(.system(size: 13)).foregroundStyle(PL.muted).fixedSize()
+                ChoiceMenu(value: language.name) {
+                    Picker(L("Translation language"), selection: $store.settings.targetLanguage) {
+                        ForEach(TargetLanguage.allCases) { Text($0.menuName).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                }
+                .accessibilityLabel(L("Translation language"))
+            }
+        }
+    }
+}
+
+struct AppLanguageSetting: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        SettingRow(title: L("App language")) {
+            ChoiceMenu(value: UILanguage(rawValue: store.settings.uiLanguage)?.name ?? "English") {
+                Picker(L("App language"), selection: $store.settings.uiLanguage) {
+                    ForEach(UILanguage.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
+            .accessibilityLabel(L("App language"))
+        }
+    }
+}
+
+// MARK: - Sample
+
+/// A few lines in the letters of the reader page. The box keeps its height; what does not fit fades out.
+struct ReaderSample: View {
+    let language: TargetLanguage
+    let serif: Bool
+    let size: CGFloat
+    /// The folder of the reader page, with its fonts.
+    let fonts: URL?
+
+    var body: some View {
+        let font = ReaderLetters.font(language, serif: serif, size: size, page: fonts)
+        Text(language.sample)
+            .font(Font(font as CTFont)).foregroundStyle(PL.text)
+            .lineSpacing(max(0, size * 1.7 - (font.ascender - font.descender + font.leading)))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 15).padding(.vertical, 13)
+            .frame(height: 148, alignment: .top)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 0.98)], startPoint: .top, endPoint: .bottom))
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(PL.chrome))
+            .clipped()
+            .environment(\.locale, Locale(identifier: language.rawValue))
+            .accessibilityLabel(L("Sample text"))
+    }
+}
+
+/// The fonts of reader.css for a language, for text drawn by the app itself.
+enum ReaderLetters {
+    static func font(_ language: TargetLanguage, serif: Bool, size: CGFloat, page: URL?) -> NSFont {
+        var letters: [NSFontDescriptor] = []
+        switch (language, serif) {
+        case (.ko, true): letters = [korean(page)].compactMap { $0 }
+        case (.ja, true): letters = [NSFontDescriptor(name: "HiraMinProN-W3", size: size)]
+        case (.zhHans, true): letters = [NSFontDescriptor(name: "STSongti-SC-Regular", size: size)]
+        case (.zhHant, true): letters = [NSFontDescriptor(name: "STSongti-TC-Regular", size: size)]
+        case (.ja, false): letters = [NSFontDescriptor(name: "HiraginoSans-W3", size: size)]
+        case (.zhHans, false): letters = [NSFontDescriptor(name: "PingFangSC-Regular", size: size)]
+        case (.zhHant, false): letters = [NSFontDescriptor(name: "PingFangTC-Regular", size: size)]
+        default: break
+        }
+        let latin = (serif ? NSFont(name: "STIXTwoText", size: size) : nil) ?? .systemFont(ofSize: size)
+        guard !letters.isEmpty else { return latin }
+        return NSFont(descriptor: latin.fontDescriptor.addingAttributes([.cascadeList: letters]), size: size) ?? latin
+    }
+
+    private static var found: [URL: NSFontDescriptor] = [:]
+
+    /// Noto Serif KR comes with the reader page and is not installed on the Mac. One file holds all weights.
+    private static func korean(_ page: URL?) -> NSFontDescriptor? {
+        guard let url = page?.appendingPathComponent("fonts/NotoSerifKR-Regular.woff2") else { return nil }
+        if let d = found[url] { return d }
+        guard let d = (CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])?.first else { return nil }
+        let weight = 0x77676874 as CFNumber // 'wght'
+        let regular = CTFontDescriptorCreateCopyWithVariation(d, weight, 400) as NSFontDescriptor
+        found[url] = regular
+        return regular
+    }
+}
+
+private extension TargetLanguage {
+    var sample: String {
+        switch self {
+        case .ko: return "attention(어텐션)은 문장의 모든 단어를 한 번에 살펴본다. 그래서 멀리 떨어진 단어 사이의 관계도 바로 찾는다. 문장이 길어도 앞에서 나온 말을 잊지 않고, 지금 읽는 단어와 관계가 깊은 곳에 더 무게를 둔다."
+        case .ja: return "attention(注意機構)は文中のすべての単語を一度に見る。そのため、離れた単語どうしの関係もすぐに捉えられる。文が長くても前に出た語を忘れず、いま読んでいる語と関係の深い部分により大きな重みを置く。"
+        case .zhHans: return "attention(注意力)会同时查看句子中的所有词，因此能直接找到相距很远的词之间的关系。即使句子很长，也不会忘记前面出现的词，并对与当前词关系更密切的部分赋予更大的权重。"
+        case .zhHant: return "attention(注意力)會同時查看句子中的所有詞，因此能直接找到相距很遠的詞之間的關係。即使句子很長，也不會忘記前面出現的詞，並對與當前詞關係更密切的部分賦予更大的權重。"
+        case .es: return "La atención mira todas las palabras de la frase a la vez, así que encuentra directamente la relación entre palabras lejanas. Aunque la frase sea larga, no olvida lo que apareció antes y da más peso a las partes más relacionadas con la palabra actual."
+        case .fr: return "L’attention regarde tous les mots de la phrase à la fois et trouve donc directement le lien entre des mots éloignés. Même si la phrase est longue, elle n’oublie pas ce qui précède et accorde plus de poids aux parties les plus liées au mot en cours."
+        case .de: return "Die Attention betrachtet alle Wörter des Satzes gleichzeitig und findet so direkt den Bezug zwischen weit entfernten Wörtern. Auch bei langen Sätzen geht nichts Früheres verloren, und Stellen mit engem Bezug zum aktuellen Wort erhalten mehr Gewicht."
+        }
+    }
+}
+
+// MARK: - Advanced
+
+private struct AdvancedSettings: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        Text(L("You rarely need these. Look here if translations keep failing or run slowly."))
+            .font(.system(size: 12)).foregroundStyle(PL.muted).padding(.top, -2).padding(.bottom, 8)
+        SettingRow(title: L("Calls at once per paper"), note: L("More is faster, but reaches your limit sooner")) {
+            ChoiceMenu(value: "\(store.settings.concurrency)") {
+                Picker(L("Calls at once per paper"), selection: $store.settings.concurrency) { ForEach(1...6, id: \.self) { Text("\($0)").tag($0) } }
+                    .pickerStyle(.inline).labelsHidden()
+            }
+            .accessibilityLabel(L("Calls at once per paper"))
+        }
+        SettingRow(title: L("Request timeout"), note: L("Raise this if translations fail with a timeout")) {
+            let now = store.settings.timeoutSeconds
+            ChoiceMenu(value: Self.time(now)) {
+                Picker(L("Request timeout"), selection: $store.settings.timeoutSeconds) {
+                    ForEach(Set([60, 180, 300, 600, 900, now]).sorted(), id: \.self) { Text(Self.time($0)).tag($0) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
+            .accessibilityLabel(L("Request timeout"))
+        }
+        ToolRow(account: .claude, health: store.health["claude-cli"], path: $store.settings.claudePath)
+        ToolRow(account: .gpt, health: store.health["codex-cli"], path: $store.settings.codexPath)
+    }
+
+    private static func time(_ seconds: Int) -> String { seconds % 60 == 0 ? L("\(seconds / 60) min") : L("\(seconds) sec") }
+}
+
+/// Where a command is, found by the app or set by hand.
+private struct ToolRow: View {
+    @EnvironmentObject var store: AppStore
+    let account: CLIAccount
+    let health: ProviderHealth?
+    @Binding var path: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.command).font(.system(size: 13)).foregroundStyle(PL.text)
+                HStack(spacing: 6) {
+                    Circle().fill(health?.installed == true ? PL.good : PL.subtle).frame(width: 7, height: 7)
+                    Text(line).lineLimit(1).truncationMode(.middle).help(line)
+                }
+                .font(.system(size: 11.5)).foregroundStyle(PL.muted)
+            }
+            Spacer(minLength: 0)
+            if !path.isEmpty { Button(L("Find it for me")) { path = ""; store.checkHealth() }.buttonStyle(FieldStyle()) }
+            Button(L("Choose...")) { choose() }.buttonStyle(FieldStyle())
+        }
+        .padding(.vertical, 9)
+    }
+
+    private var line: String {
+        guard let health else { return L("Checking...") }
+        guard health.installed, let found = health.executablePath else { return L("Not found") }
+        let version = health.version.map { " · " + $0 } ?? ""
+        return L("Found") + " · " + (found as NSString).abbreviatingWithTildeInPath + version
+    }
+
+    private func choose() {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "선택"
-        if panel.runModal() == .OK, let url = panel.url { store.settings.vaultPath = url.path }
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.showsHiddenFiles = true
+        panel.prompt = L("Choose")
+        if let now = health?.executablePath { panel.directoryURL = URL(fileURLWithPath: now).deletingLastPathComponent() }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        path = url.path
+        store.checkHealth()
     }
 }

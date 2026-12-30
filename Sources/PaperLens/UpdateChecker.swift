@@ -27,7 +27,7 @@ enum UpdateChecker {
     /// "2.0.2 (빌드 3)" for the menu and the settings window.
     static var versionLabel: String {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        return (currentVersion ?? "개발 빌드") + (build.map { " (빌드 \($0))" } ?? "")
+        return (currentVersion ?? L("development build")) + (build.map { L(" (build \($0))") } ?? "")
     }
 
     /// "v2.1.0" > "2.0.9": compares the numeric parts.
@@ -53,7 +53,7 @@ enum UpdateChecker {
 
     static func check(userInitiated: Bool) {
         guard let current = currentVersion else {
-            if userInitiated { inform("버전 정보를 알 수 없습니다", "앱 묶음으로 실행했을 때만 업데이트를 확인합니다.") }
+            if userInitiated { inform(L("Version unknown"), L("Updates can be checked only when PaperLens runs as an app.")) }
             return
         }
         Task {
@@ -61,14 +61,14 @@ enum UpdateChecker {
             guard let release else {
                 NSLog("PaperLens update check: no release info (current %@)", current)
                 if userInitiated {
-                    inform("업데이트를 확인하지 못했습니다", "GitHub에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.")
+                    inform(L("Couldn't check for updates"), L("Couldn't reach GitHub. Check your internet connection and try again in a while."))
                 }
                 return
             }
             let newer = isNewer(release.version, than: current)
             NSLog("PaperLens update check: current %@, latest %@, newer %@", current, release.version, newer ? "yes" : "no")
             guard newer else {
-                if userInitiated { inform("최신 버전입니다", "설치된 버전: PaperLens \(versionLabel)\nGitHub 최신 버전: \(release.version)") }
+                if userInitiated { inform(L("You have the latest version"), L("Installed: PaperLens \(versionLabel)\nLatest on GitHub: \(release.version)")) }
                 return
             }
             if !userInitiated, UserDefaults.standard.string(forKey: skippedKey) == release.version { return }
@@ -81,13 +81,13 @@ enum UpdateChecker {
 
     private static func offer(_ release: Release, current: String) {
         let alert = NSAlert()
-        alert.messageText = "PaperLens \(release.version) 이 나왔습니다"
+        alert.messageText = L("PaperLens \(release.version) is available")
         let notes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        alert.informativeText = "지금 버전은 \(current) 입니다." + (notes.isEmpty ? "" : "\n\n" + String(notes.prefix(600)))
-            + "\n\n\"지금 업데이트\"를 누르면 새 버전을 받아 이 앱을 바꾸고 다시 엽니다. 라이브러리와 번역은 그대로 남습니다."
-        alert.addButton(withTitle: "지금 업데이트")
-        alert.addButton(withTitle: "나중에")
-        alert.addButton(withTitle: "이 버전 건너뛰기")
+        alert.informativeText = L("You have version \(current).") + (notes.isEmpty ? "" : "\n\n" + String(notes.prefix(600)))
+            + L("\n\n\"Update Now\" downloads the new version, replaces this app and opens it again. Your library and translations stay as they are.")
+        alert.addButton(withTitle: L("Update Now"))
+        alert.addButton(withTitle: L("Later"))
+        alert.addButton(withTitle: L("Skip This Version"))
         switch alert.runModal() {
         case .alertFirstButtonReturn: install(release)
         case .alertThirdButtonReturn: UserDefaults.standard.set(release.version, forKey: skippedKey)
@@ -102,7 +102,7 @@ enum UpdateChecker {
     private static func showProgress(_ text: String) {
         if progressWindow == nil {
             let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 84), styleMask: [.titled], backing: .buffered, defer: false)
-            w.title = "PaperLens 업데이트"
+            w.title = L("PaperLens Update")
             let spinner = NSProgressIndicator(frame: NSRect(x: 20, y: 32, width: 20, height: 20))
             spinner.style = .spinning
             spinner.startAnimation(nil)
@@ -122,9 +122,9 @@ enum UpdateChecker {
     private static func install(_ release: Release) {
         Task {
             do {
-                showProgress("새 버전을 받는 중...")
+                showProgress(L("Downloading the new version..."))
                 let staged = try await stage(release)
-                showProgress("앱을 바꾸고 다시 여는 중...")
+                showProgress(L("Replacing the app and opening it again..."))
                 try swapAndRelaunch(staged: staged)
                 NSLog("PaperLens update: swap scheduled, quitting")
                 // A sheet or modal panel can hold up a normal quit; the swap script is already waiting.
@@ -134,10 +134,10 @@ enum UpdateChecker {
                 progressWindow?.close()
                 NSLog("PaperLens update failed: %@", error.localizedDescription)
                 let alert = NSAlert()
-                alert.messageText = "업데이트하지 못했습니다"
-                alert.informativeText = error.localizedDescription + "\n\nDMG를 직접 받아 설치할 수도 있습니다."
-                alert.addButton(withTitle: "DMG 받기")
-                alert.addButton(withTitle: "닫기")
+                alert.messageText = L("Couldn't update")
+                alert.informativeText = error.localizedDescription + L("\n\nYou can also download the DMG and install it yourself.")
+                alert.addButton(withTitle: L("Get the DMG"))
+                alert.addButton(withTitle: L("Close"))
                 if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(downloadURL) }
             }
         }
@@ -145,7 +145,7 @@ enum UpdateChecker {
 
     /// Downloads the release DMG and copies a checked PaperLens.app out of it. Returns the copy.
     private static func stage(_ release: Release) async throws -> URL {
-        guard let asset = release.asset else { throw UpdateError.message("릴리스에 PaperLens.dmg 파일이 없습니다.") }
+        guard let asset = release.asset else { throw UpdateError.message(L("The release has no PaperLens.dmg.")) }
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("PaperLensUpdate-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -154,16 +154,16 @@ enum UpdateChecker {
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         let (downloaded, response) = try await URLSession.shared.download(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw UpdateError.message("내려받기 실패 (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+            throw UpdateError.message(L("Download failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))."))
         }
         let dmg = work.appendingPathComponent("PaperLens.dmg")
         try fm.moveItem(at: downloaded, to: dmg)
 
         let mount = work.appendingPathComponent("mount", isDirectory: true)
-        try await run("/usr/bin/hdiutil", ["attach", dmg.path, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path], "DMG를 열지 못했습니다")
+        try await run("/usr/bin/hdiutil", ["attach", dmg.path, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path], L("Couldn't open the DMG"))
         let staged = work.appendingPathComponent("PaperLens.app", isDirectory: true)
         do {
-            try await run("/usr/bin/ditto", [mount.appendingPathComponent("PaperLens.app").path, staged.path], "앱을 꺼내지 못했습니다")
+            try await run("/usr/bin/ditto", [mount.appendingPathComponent("PaperLens.app").path, staged.path], L("Couldn't take the app out of the DMG"))
         } catch {
             _ = try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force"], "")
             throw error
@@ -175,9 +175,9 @@ enum UpdateChecker {
         let info = NSDictionary(contentsOf: staged.appendingPathComponent("Contents/Info.plist"))
         guard let id = info?["CFBundleIdentifier"] as? String, id == (Bundle.main.bundleIdentifier ?? id),
               let version = info?["CFBundleShortVersionString"] as? String, version == release.version else {
-            throw UpdateError.message("받은 앱이 PaperLens \(release.version) 이 아닙니다.")
+            throw UpdateError.message(L("The downloaded app is not PaperLens \(release.version)."))
         }
-        try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path], "받은 앱의 서명이 올바르지 않습니다")
+        try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path], L("The downloaded app is not signed correctly"))
         _ = try? await run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", staged.path], "")
         return staged
     }
@@ -195,12 +195,12 @@ enum UpdateChecker {
     /// (the old one comes back if that fails) and opens it again.
     private static func swapAndRelaunch(staged: URL) throws {
         let target = Bundle.main.bundleURL
-        guard target.pathExtension == "app" else { throw UpdateError.message("앱 묶음으로 실행 중이 아닙니다.") }
+        guard target.pathExtension == "app" else { throw UpdateError.message(L("PaperLens is not running as an app.")) }
         if target.path.contains("/AppTranslocation/") {
-            throw UpdateError.message("PaperLens를 Applications 폴더로 옮긴 뒤 다시 열어야 업데이트할 수 있습니다.")
+            throw UpdateError.message(L("Move PaperLens to the Applications folder and open it again to update."))
         }
         guard FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
-            throw UpdateError.message("\(target.deletingLastPathComponent().path) 폴더에 쓸 권한이 없습니다.")
+            throw UpdateError.message(L("No permission to write to the folder \(target.deletingLastPathComponent().path)."))
         }
         let work = staged.deletingLastPathComponent()
         let script = work.appendingPathComponent("swap.sh")

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import PaperLensCore
 
 /// Colours, spacing and controls of the "paper and tab" look: a neutral ground with the document as a white
 /// sheet on it. The reader page repeats the sheet and text colours in reader.css; keep the two in step.
@@ -250,7 +251,7 @@ struct Bar: View {
     let value: Double
     var color = PL.accent
     var height: CGFloat = 4
-    var label = "번역 진행"
+    var label = L("Translation progress")
 
     var body: some View {
         GeometryReader { g in

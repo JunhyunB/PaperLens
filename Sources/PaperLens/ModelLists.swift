@@ -45,9 +45,9 @@ extension AppSettings {
 struct ModelSection: Identifiable {
     struct Item: Identifiable {
         let id: String, name: String
-        /// What "CLI 기본값" or a moving name means right now.
+        /// What the default or a moving name means right now.
         var detail: String? = nil
-        var label: String { detail.map { id.isEmpty ? "\(name) (\($0))" : "\(name) · 지금 \($0)" } ?? name }
+        var label: String { detail.map { id.isEmpty ? "\($0) (\(name))" : L("\(name) · now \($0)") } ?? name }
     }
     enum Kind { case standard, moving, fixed, other }
     let id: Int
@@ -55,111 +55,33 @@ struct ModelSection: Identifiable {
     var title: String?
     let items: [Item]
 
-    /// - allowsDefault: whether "no model named" is offered. otherProviders: Codex can also list models of other providers.
+    /// The models by name first; the names that move on with new releases after them.
+    static func byName(_ list: ModelList?, chosen: String, tool: String, allowsDefault: Bool = true, entry: (([ModelOption]) -> ModelOption?)? = nil) -> [ModelSection] {
+        let all = all(of: list, chosen: chosen, tool: tool, allowsDefault: allowsDefault, entry: entry)
+        return [.standard, .fixed, .moving, .other].flatMap { kind in all.filter { $0.kind == kind } }
+    }
+
+    /// - tool: whose default it is ("Codex"). allowsDefault: whether "no model named" is offered.
     /// - entry: puts the levels of one model (Antigravity) into one entry, and says which level that entry picks.
-    static func all(of list: ModelList?, chosen: String, allowsDefault: Bool = true, otherProviders: Bool = false,
-                    entry: (([ModelOption]) -> ModelOption?)? = nil) -> [ModelSection] {
-        let models = (list?.models ?? []).filter { $0.group == nil || otherProviders || $0.id == chosen }
+    private static func all(of list: ModelList?, chosen: String, tool: String, allowsDefault: Bool,
+                            entry: (([ModelOption]) -> ModelOption?)?) -> [ModelSection] {
+        let models = (list?.models ?? []).filter { $0.group == nil || $0.id == chosen }
         let moving = models.filter { $0.current != nil }
         let fixed = models.filter { $0.current == nil && $0.group == nil }
         var out: [ModelSection] = []
         func add(_ kind: Kind, _ title: String?, _ items: [Item]) { if !items.isEmpty { out.append(ModelSection(id: out.count, kind: kind, title: title, items: items)) } }
         if allowsDefault || chosen.isEmpty {
-            add(.standard, nil, [Item(id: "", name: "CLI 기본값", detail: allowsDefault ? list?.defaultModel : nil)])
+            add(.standard, nil, [Item(id: "", name: L("\(tool) default"), detail: allowsDefault ? list?.defaultModel : nil)])
         }
-        add(.moving, "항상 최신", moving.map { Item(id: $0.id, name: $0.id, detail: $0.current) })
+        add(.moving, L("Always the latest"), moving.map { Item(id: $0.id, name: $0.id, detail: $0.current) })
         var seen = Set<String>()
-        add(.fixed, moving.isEmpty ? nil : "버전 고정", fixed.compactMap { m in
+        add(.fixed, moving.isEmpty ? nil : L("Fixed version"), fixed.compactMap { m in
             guard let entry, let family = m.family else { return Item(id: m.id, name: m.displayName) }
             guard seen.insert(family).inserted, let pick = entry(fixed.filter { $0.family == family }) else { return nil }
             return Item(id: pick.id, name: family)
         })
         for group in Set(models.compactMap(\.group)).sorted() { add(.other, group, models.filter { $0.group == group }.map { Item(id: $0.id, name: $0.id) }) }
-        if !chosen.isEmpty, !models.contains(where: { $0.id == chosen }) { add(.other, "직접 입력", [Item(id: chosen, name: chosen)]) }
+        if !chosen.isEmpty, !models.contains(where: { $0.id == chosen }) { add(.other, L("Typed by hand"), [Item(id: chosen, name: chosen)]) }
         return out
-    }
-}
-
-struct ModelChoices: View {
-    let list: ModelList?
-    let chosen: String
-    var allowsDefault = true
-    var otherProviders = false
-
-    var body: some View {
-        ForEach(ModelSection.all(of: list, chosen: chosen, allowsDefault: allowsDefault, otherProviders: otherProviders)) { section in
-            if let title = section.title {
-                Section(title) { ForEach(section.items) { Text($0.label).tag($0.id) } }
-            } else {
-                if section.id > 0 { Divider() }
-                ForEach(section.items) { Text($0.label).tag($0.id) }
-            }
-        }
-    }
-}
-
-/// The effort levels of the chosen model.
-struct EffortChoices: View {
-    let list: ModelList?
-    let model: String
-    let chosen: String
-
-    var body: some View {
-        let efforts = list?.efforts(for: model) ?? []
-        Text("CLI 기본값" + (list?.defaultEffort.map { " (\($0))" } ?? "")).tag("")
-        ForEach(efforts, id: \.self) { Text($0).tag($0) }
-        if !chosen.isEmpty, !efforts.contains(chosen) {
-            Text(list?.option(model) == nil ? chosen : "\(chosen) (이 모델에는 없음)").tag(chosen)
-        }
-    }
-}
-
-/// A row in the settings: a model from the tool's own list, or any name typed by hand.
-struct ModelPicker: View {
-    @EnvironmentObject var store: AppStore
-    let title: String
-    let account: CLIAccount
-    @Binding var model: String
-    var allowsDefault = true
-    var otherProviders = false
-    /// Adds where the list comes from and the button to read it again.
-    var showsSource = false
-    @State private var typing = false
-
-    private static let typed = "__typed__"
-
-    var body: some View {
-        let list = store.modelLists[account]
-        HStack {
-            Picker(title, selection: Binding(get: { typing ? Self.typed : model },
-                                             set: { typing = $0 == Self.typed; if !typing { model = $0 } })) {
-                ModelChoices(list: list, chosen: model, allowsDefault: allowsDefault, otherProviders: otherProviders)
-                Divider()
-                Text("직접 입력...").tag(Self.typed)
-            }
-            if showsSource {
-                if store.readingModels.contains(account) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button { store.refreshModels([account], force: true) } label: { Image(systemName: "arrow.clockwise") }
-                        .help("\(account.toolName)에 모델 목록을 다시 물어봅니다")
-                }
-            }
-        }
-        if typing { TextField("모델 이름", text: $model) }
-        if let problem = store.modelProblems[account], showsSource || store.accounts.status[account]?.installed != false {
-            caption("모델 목록을 새로 받지 못했습니다: \(problem)" + (list == nil ? "" : " 지난번 목록을 보여 줍니다."), warns: true)
-        } else if let list, !model.isEmpty, !typing, list.option(model) == nil {
-            caption("\(model): 설치된 \(tool(list))의 목록에 없는 이름입니다. 그대로 요청합니다. 새로 나온 모델이면 CLI를 업데이트했을 때 목록에 나옵니다.")
-        } else if showsSource, let list {
-            caption("목록 출처: \(tool(list)) (\(list.readAt.formatted(date: .numeric, time: .shortened)) 확인)")
-        }
-    }
-
-    private func tool(_ list: ModelList) -> String { account.toolName + (list.toolVersion.map { " \($0)" } ?? "") }
-
-    private func caption(_ text: String, warns: Bool = false) -> some View {
-        Text(text).font(.caption).foregroundStyle(warns ? AnyShapeStyle(PL.warn) : AnyShapeStyle(.secondary))
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

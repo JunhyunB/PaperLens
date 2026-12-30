@@ -20,7 +20,7 @@ struct LibrarySidebar: View {
                 .overlay { if searching { SearchList(search: search) } }
                 .overlay {
                     if store.library.isEmpty {
-                        Text("아직 논문이 없습니다.\n아래 버튼으로 넣거나\n여기로 끌어다 놓으세요.")
+                        Text(L("No papers yet.\nUse the button below\nor drop files here."))
                             .font(.system(size: 12.5)).lineSpacing(3)
                             .multilineTextAlignment(.center)
                             .foregroundStyle(PL.muted)
@@ -36,13 +36,13 @@ struct LibrarySidebar: View {
                 }
             HStack(spacing: 8) {
                 Button { store.showAddSheet = true } label: {
-                    Label("논문 추가", systemImage: "plus").frame(maxWidth: .infinity)
+                    Label(L("Add paper"), systemImage: "plus").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(GlossyStyle())
-                .help("논문 추가 (⌘N)")
-                Button { store.newFolder() } label: { Label("새 폴더", systemImage: "folder.badge.plus") }
+                .help(L("Add paper (⌘N)"))
+                Button { store.newFolder() } label: { Label(L("New Folder"), systemImage: "folder.badge.plus") }
                     .buttonStyle(IconStyle(size: 34, on: true))
-                    .help("새 폴더")
+                    .help(L("New Folder"))
             }
             .padding(.leading, 14)
             .padding(.trailing, 12)
@@ -85,7 +85,7 @@ struct LibraryRow: View {
                 Bar(value: Double(entry.done) / Double(entry.total), color: entry.failed > 0 ? PL.warn : PL.accent)
                     .padding(.top, 5)
             } else if let bookmark {
-                Bar(value: Double(bookmark.percent) / 100, color: PL.read, height: 3, label: "읽은 만큼")
+                Bar(value: Double(bookmark.percent) / 100, color: PL.read, height: 3, label: L("Read so far"))
                     .padding(.top, 5)
             }
         }
@@ -106,7 +106,8 @@ struct LibraryRow: View {
     }
 
     private var counts: String {
-        [(notes?.memos ?? 0, "메모"), (notes?.questions ?? 0, "질문")].filter { $0.0 > 0 }.map { " · \($0.1) \($0.0)" }.joined()
+        let memos = notes?.memos ?? 0, questions = notes?.questions ?? 0
+        return (memos > 0 ? " · " + L("\(memos, "note")") : "") + (questions > 0 ? " · " + L("\(questions, "question")") : "")
     }
 
     private var statusColor: Color {

@@ -2,6 +2,8 @@
 (function () {
   'use strict';
 
+  const T = window.PLText;
+
   const PH_RE = /⟦([^⟧]+)⟧/g;
   const HAS_PH_RE = /⟦[^⟧]+⟧/;
   const MODES = ['translation', 'compare'];
@@ -163,7 +165,7 @@
     row.id = 'pl-' + para.id;
     if (kind === 'li') row.setAttribute('role', 'listitem');
     const srcCell = el(tag, 'pl-cell pl-src', { lang: 'en' });
-    const koCell = el(tag, 'pl-cell pl-ko', { lang: 'ko' });
+    const koCell = el(tag, 'pl-cell pl-ko', { lang: lang() });
     row.appendChild(srcCell);
     row.appendChild(koCell);
     const entry = { row: row, para: para, kind: kind, prefix: prefix, src: srcCell, ko: koCell };
@@ -172,9 +174,14 @@
     return row;
   }
 
+  /** The language of the translation, and what it puts between two sentences. */
+  function lang() { return (state.doc && state.doc.translation && state.doc.translation.targetLanguage) || 'ko'; }
+  function gap() { return /^(ja|zh)/.test(lang()) ? '' : ' '; }
+  const ABSTRACT = { ko: '초록', ja: '概要', 'zh-Hans': '摘要', 'zh-Hant': '摘要', es: 'Resumen', fr: 'Résumé', de: 'Zusammenfassung' };
+
   function appendSentences(cell, sentences, groupOf, withSid) {
     sentences.forEach(function (s, i) {
-      if (i > 0) cell.appendChild(document.createTextNode(' '));
+      if (i > 0 && (s.text != null || gap())) cell.appendChild(document.createTextNode(' '));
       const span = el('span', 'pl-s');
       if (withSid && s.id) span.dataset.sid = s.id;
       const g = groupOf(s, i);
@@ -231,12 +238,12 @@
       entry.ko.appendChild(koText);
       const status = el('span', 'pl-status');
       if (st === 'pending') {
-        status.appendChild(badge('번역 중', 'pl-badge-pending'));
+        status.appendChild(badge(T('Translating'), 'pl-badge-pending'));
       } else {
-        status.appendChild(badge('실패', 'pl-badge-failed'));
+        status.appendChild(badge(T('Failed'), 'pl-badge-failed'));
         const btn = el('button', 'pl-retry', { type: 'button' });
         btn.dataset.retry = para.id;
-        btn.textContent = '다시 시도';
+        btn.textContent = T('Try again');
         status.appendChild(btn);
         if (tp && (tp.errorDetail || tp.error)) {
           const why = el('span', 'pl-reason');
@@ -374,7 +381,7 @@
     document.querySelectorAll('.pl-mk-on, .pl-far-on, .pl-found, .pl-on').forEach(function (n) { n.classList.remove('pl-mk-on', 'pl-far-on', 'pl-found', 'pl-on'); });
   }
 
-  /* ---------- the bookmark: a line "여기까지 읽음" between two paragraphs ---------- */
+  /* ---------- the bookmark: a line "Read up to here" between two paragraphs ---------- */
 
   let lineEl = null, ghostEl = null, ghostAt = -1, ghostTimer = null, showWhenSet = false;
 
@@ -422,7 +429,7 @@
   function lineBox(cls, when) {
     const line = el('div', cls);
     const label = el('b');
-    label.textContent = '여기까지 읽음';
+    label.textContent = T('Read up to here');
     line.appendChild(label);
     if (when) {
       const time = el('span');
@@ -440,7 +447,7 @@
     const next = i < 0 ? null : blockAfter(i);
     if (i >= 0) {
       lineEl = lineBox('pl-line', state.bookmark.when);
-      lineEl.title = '누르면 지워집니다';
+      lineEl.title = T('Click to remove');
       if (next) next.parentElement.insertBefore(lineEl, next); else state.root.appendChild(lineEl);
     }
     // What lies before the line is fainter; the title stays.
@@ -532,7 +539,7 @@
     const text = pieces.map(function (p) { return p.text; }).join(' ');
     if (!menuEl) {
       menuEl = el('div', 'pl-menu');
-      [['memo', '메모'], ['ask', '질문']].forEach(function (item) {
+      [['memo', T('Note')], ['ask', T('Ask')]].forEach(function (item) {
         const b = el('button', 'pl-menu-btn pl-menu-' + item[0], { type: 'button' });
         b.textContent = item[1];
         b.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -562,7 +569,7 @@
     const row = el('div', 'pl-row pl-label-row ' + cls);
     const a = el('div', 'pl-cell pl-src', { lang: 'en' });
     a.textContent = en;
-    const b = el('div', 'pl-cell pl-ko', { lang: 'ko' });
+    const b = el('div', 'pl-cell pl-ko', { lang: lang() });
     b.textContent = ko;
     row.appendChild(a);
     row.appendChild(b);
@@ -656,17 +663,17 @@
   }
 
   function missingText(btn) {
-    if (state.imagesComing) { btn.textContent = '그림을 받는 중...'; return; }
+    if (state.imagesComing) { btn.textContent = T('Downloading the figures...'); return; }
     const again = el('span', 'pl-img-again');
-    again.textContent = '다시 받기';
-    btn.replaceChildren('그림을 받지 못했습니다. ', again);
+    again.textContent = T('Download again');
+    btn.replaceChildren(T("Couldn't download the figures. "), again);
   }
 
   function figureBlock(b) {
     const fig = el('figure', 'pl-figure', { id: b.id || null });
     const imgs = el('div', 'pl-row pl-span pl-fig-imgs');
     (b.images || []).forEach(function (path, i) {
-      const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': (b.label || 'Figure') + ' 이미지 ' + (i + 1) + ' 크게 보기' });
+      const btn = el('button', 'pl-img-btn', { type: 'button', 'aria-label': T('View figure %1 larger', (b.label || 'Figure') + (b.images.length > 1 ? ' (' + (i + 1) + ')' : '')) });
       btn.dataset.path = path;
       btn.dataset.figure = b.id || '';
       if (b.svg && b.svg[path]) {
@@ -799,7 +806,7 @@
 
     if (paper.abstract) {
       const abs = el('section', 'pl-abstract', { id: 'abstract' });
-      abs.appendChild(labelRow('pl-abstract-label', 'Abstract', '초록'));
+      abs.appendChild(labelRow('pl-abstract-label', 'Abstract', ABSTRACT[lang()] || 'Abstract'));
       abs.appendChild(paraRow(paper.abstract, 'p', null));
       root.appendChild(abs);
     }
@@ -861,7 +868,7 @@
     if (retry) {
       const id = retry.dataset.retry;
       retry.disabled = true;
-      retry.textContent = '요청함';
+      retry.textContent = T('Requested');
       post('retry', { id: id });
       return;
     }
@@ -1148,7 +1155,7 @@
       paintAllMarks();
     },
 
-    /* b: { id: paragraph above the line, when: "어제 23:10" } or null; go: scroll there. */
+    /* b: { id: paragraph above the line, when: "yesterday 23:10" } or null; go: scroll there. */
     setBookmark: function (b, go) {
       state.bookmark = b || null;
       preserveAnchor(paintBookmark);
@@ -1259,13 +1266,13 @@
       state.basePath = basePath && !basePath.endsWith('/') ? basePath + '/' : basePath || '';
       state.mathCache.clear();
       // The label stands before the caption by itself; captions from PDFs and web pages begin with it, too.
-      const NAME = /^\s*(figure|fig\.?|그림|table|표)\s*(\d+|[a-z]\.?\d*)\s*([.:|]\s*|$)/i;
+      const NAME = /^\s*(figure|fig\.?|그림|図|图|圖|figura|abbildung|abb\.?|table|표|表|tabla|tableau|tabelle)\s*(\d+|[a-z]\.?\d*)\s*([.:|：．]\s*|$)/i;
       const words = function (sentences, label) {
-        const span = el('span');
+        const span = el('span', null, { lang: sentences[0] && sentences[0].text == null ? lang() : 'en' });
         const texts = sentences.map(function (s) { return s.text != null ? s.text : s.ko; });
         if (label && texts.length) texts[0] = texts[0].replace(NAME, '');
         texts.filter(function (t) { return t.trim(); }).forEach(function (t, i) {
-          if (i) span.appendChild(document.createTextNode(' '));
+          if (i && (sentences[0].text != null || gap())) span.appendChild(document.createTextNode(' '));
           appendRich(span, t);
         });
         return span;

@@ -678,7 +678,7 @@ final class SelectionBar: NSView {
         layer?.shadowOpacity = 0.2
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: -3)
-        let stack = NSStackView(views: [button("메모", "memo", PL.memoNS), button("질문", "ask", PL.askNS)])
+        let stack = NSStackView(views: [button(L("Note"), "memo", PL.memoNS), button(L("Ask"), "ask", PL.askNS)])
         stack.orientation = .horizontal
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11)

@@ -33,13 +33,13 @@ public enum CallTrouble {
     /// Which limit it is, in Korean: "5시간 한도", "주간 한도", "Opus 한도".
     public static func limitName(_ detail: String) -> String {
         let t = detail.replacingOccurrences(of: "’", with: "'")
-        guard let m = t.firstMatch(of: #/hit your (.+?) limit/#.ignoresCase()) else { return "사용 한도" }
+        guard let m = t.firstMatch(of: #/hit your (.+?) limit/#.ignoresCase()) else { return L("usage limit") }
         switch m.1.lowercased() {
-        case "5-hour", "session": return "5시간 한도"
-        case "weekly": return "주간 한도"
-        case "monthly spend": return "월 지출 한도"
-        case "usage": return "사용 한도"
-        default: return "\(m.1) 한도"
+        case "5-hour", "session": return L("5-hour limit")
+        case "weekly": return L("weekly limit")
+        case "monthly spend": return L("monthly spending limit")
+        case "usage": return L("usage limit")
+        default: return L("\(m.1) limit")
         }
     }
 

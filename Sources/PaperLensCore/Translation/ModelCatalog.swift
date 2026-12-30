@@ -89,7 +89,7 @@ public enum EffortMark: Equatable, Sendable {
     /// nil: the model has no levels.
     public init?(_ effort: String?, of efforts: [String]) {
         guard !efforts.isEmpty else { return nil }
-        guard let effort, !effort.isEmpty else { self = .name("기본"); return }
+        guard let effort, !effort.isEmpty else { self = .name(L("default")); return }
         let row = efforts.filter { !Self.named.contains($0) && !["none", "off"].contains($0) }
         if ["none", "off"].contains(effort), efforts.contains(effort), row.count > 1 { self = .bars(count: row.count, filled: 0); return }
         guard let at = row.firstIndex(of: effort), row.count > 1, row.count <= 7 else { self = .name(effort); return }
@@ -104,9 +104,9 @@ public enum ModelListError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .notInstalled(let a): return "\(a.command) 명령을 찾지 못했습니다."
-        case .signIn(let a): return "\(a.displayName) 로그인이 필요합니다."
-        case .failed(let m): return m.isEmpty ? "알 수 없는 답을 받았습니다." : m
+        case .notInstalled(let a): return L("The \(a.command) command was not found.")
+        case .signIn(let a): return L("You need to sign in to \(a.displayName).")
+        case .failed(let m): return m.isEmpty ? L("Got an answer that could not be read.") : m
         }
     }
 }
@@ -134,7 +134,7 @@ public enum ModelCatalog {
             list?.defaultEffort = config["model_reasoning_effort"]
         }
         guard var list else {
-            if result.timedOut { throw ModelListError.failed("30초 안에 답이 없었습니다.") }
+            if result.timedOut { throw ModelListError.failed(L("No answer within 30 seconds.")) }
             if CLIAccount.looksSignedOut(result.stderr + result.stdout) { throw ModelListError.signIn(account) }
             throw ModelListError.failed(CLIAccount.reason(stdout: result.stdout, stderr: result.stderr))
         }

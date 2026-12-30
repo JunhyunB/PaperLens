@@ -1,7 +1,7 @@
 // PaperLens web page mode. Injected into the ORIGINAL page (live site).
 // extract(): finds translatable text units and returns their source text ("key") with inline
 //            elements replaced by ⟦mN⟧ placeholders (atoms: one token, formatted spans: open/close pair).
-// apply():   swaps each unit's text for the Korean translation IN PLACE, reusing the original inline
+// apply():   swaps each unit's text for the translation IN PLACE, reusing the original inline
 //            elements, so layout, styles, links and the site's own scripts/hover keep working.
 (function () {
   if (window.__paperlens) return;
@@ -19,11 +19,13 @@
   const MAX_PLACEHOLDERS = 60;
   const TOKEN = /⟦m(\d+)⟧/g;
 
+  const T = window.PLText;          // words.js
   const Marks = window.__plMarks;   // marks.js, put before this file by WebPageScript.source()
 
   const state = {
     translations: {},          // key -> {id, s: [{ko, src, sids}]}
     linked: false,             // side-by-side: report hover/scroll to the app, no tooltip
+    lang: 'ko',                // of the text put into the page
     side: 'ko',                // 'src' in the pane with the original text
     suppressUntil: 0,          // ignore our own programmatic scrolls until then
     applied: new Map(),        // element -> record
@@ -267,6 +269,9 @@
     return span;
   }
 
+  /// What stands between two sentences in the language on screen.
+  function gap() { return /^(ja|zh)/.test(state.lang) ? '' : ' '; }
+
   function build(unit, sentences) {
     const { tokens, ok } = tokenize(sentences, unit.slots);
     const fragment = document.createDocumentFragment();
@@ -276,7 +281,7 @@
       if (tok.t === 'text') {
         if (tok.text) cursor.appendChild(sentenceSpan(tok.text, tok.i));
       } else if (tok.t === 'gap') {
-        cursor.appendChild(document.createTextNode(' '));
+        if (gap()) cursor.appendChild(document.createTextNode(' '));
       } else if (tok.t === 'atom') {
         cursor.appendChild(unit.slots[tok.n].node);
       } else if (ok && tok.t === 'open') {
@@ -289,7 +294,7 @@
       }
       // Broken nesting: formatted spans are dropped (their text stays), atoms are still placed.
     }
-    if (fragment.lastChild && fragment.lastChild.nodeType === 3) fragment.removeChild(fragment.lastChild);
+    if (gap() && fragment.lastChild && fragment.lastChild.nodeType === 3) fragment.removeChild(fragment.lastChild);
     return fragment;
   }
 
@@ -327,9 +332,12 @@
       host.replaceChildren(build(unit, sentences));
     }
     host.setAttribute('data-pl', '1');
+    // The right letters for Chinese and Japanese; a page in Korean stays as it always was.
+    const lang = host.getAttribute('lang');
+    if (state.lang !== 'ko' && state.lang !== 'en') host.setAttribute('lang', state.lang);
     if (entry.id) host.setAttribute('data-pl-id', entry.id);
     const translated = [...host.childNodes];
-    state.applied.set(host, { original, translated, sources, run: !!unit.run, sids: sentences.map(x => x.sids || []) });
+    state.applied.set(host, { original, translated, sources, run: !!unit.run, sids: sentences.map(x => x.sids || []), lang });
   }
 
   function apply() {
@@ -358,7 +366,7 @@
         if (!host.isConnected) continue;
         for (const [node, kids] of rec.original.inner) node.replaceChildren(...kids);
         if (rec.run) host.replaceWith(...rec.original.nodes);
-        else { host.replaceChildren(...rec.original.nodes); host.removeAttribute('data-pl'); host.removeAttribute('data-pl-id'); }
+        else { host.replaceChildren(...rec.original.nodes); host.removeAttribute('data-pl'); host.removeAttribute('data-pl-id'); if (rec.lang == null) host.removeAttribute('lang'); else host.setAttribute('lang', rec.lang); }
       }
       state.applied.clear();
       placesChanged();
@@ -755,7 +763,7 @@
       menu = document.createElement('div');
       menu.id = 'paperlens-menu';
       menu.setAttribute('data-pl', 'ui');
-      for (const [action, label] of [['memo', '메모'], ['ask', '질문']]) {
+      for (const [action, label] of [['memo', T('Note')], ['ask', T('Ask')]]) {
         const b = document.createElement('button');
         b.type = 'button';
         b.dataset.a = action;
@@ -783,7 +791,7 @@
     menu.style.top = (last.bottom + window.scrollY + 8) + 'px';
   }
 
-  // ---- the bookmark: a line "여기까지 읽음" under the last paragraph read -------------------------------
+  // ---- the bookmark: a line "Read up to here" under the last paragraph read -------------------------------
   // The line lies over the page (outside <body>) and follows its paragraph; nothing is put into the page's own
   // tree. Where two paragraphs stand too close, the upper one gets some room below it.
 
@@ -868,7 +876,7 @@
     box.setAttribute('data-pl', 'ui');
     const label = document.createElement('b');
     label.style.fontWeight = 'inherit';
-    label.textContent = '여기까지 읽음';
+    label.textContent = T('Read up to here');
     box.appendChild(label);
     if (when) {
       const time = document.createElement('i');
@@ -902,7 +910,7 @@
     const u = below(all[at].el);
     if (u.free < 20) giveRoom(u.box);
     line = lineBox('paperlens-line', state.bookmark.when);
-    line.title = '누르면 지워집니다';
+    line.title = T('Click to remove');
     line.addEventListener('click', e => { e.stopPropagation(); post({ type: 'bookmark', id: null }); });
     line.under = all[at].el;
     follow();
@@ -1206,6 +1214,7 @@
 
   function setOptions(o) {
     if (o && (o.side === 'ko' || o.side === 'src')) state.side = o.side;
+    if (o && o.lang) state.lang = o.lang;
     if (o && typeof o.linked === 'boolean') {
       state.linked = o.linked;
       hideTip();

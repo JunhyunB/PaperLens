@@ -1,4 +1,4 @@
-"""Draws the pictures of README.md (light and dark). Text becomes outlines, so they look the same on every computer.
+"""Draws the pictures of README.md and, with "-ko" in the name, README.ko.md (light and dark). Text becomes outlines, so they look the same on every computer.
 
     python3 docs/readme/draw.py [folder with the fonts]        # needs fonttools
 
@@ -83,21 +83,27 @@ class Sheet:
 def save(name,text):
     os.makedirs(OUT,exist_ok=True); p=os.path.join(OUT,name); open(p,'w').write(text); print(name,round(len(text)/1024),'KB'); return p
 ST=Font('STIX2.ttf',wght=400); SB=Font('STIX2.ttf',wght=700); SI=Font('STIX2I.ttf',wght=400); KS=Font('NotoSerifKR.ttf',wght=450); KSB=Font('NotoSerifKR.ttf',wght=700); KG=Font('NotoSansKR.ttf',wght=450); KGB=Font('NotoSansKR.ttf',wght=700)
+# The words in the pictures that differ between the two pages.
+WORDS=dict(en=dict(sub='Click the abstract and read it in seven languages.',tabs=('Translation','Compare'),tab=(336,98),line='Read up to here',btn='Download PaperLens.dmg',alt='The original slides out from behind the translation, and the sentence under the pointer lights up on both sides'),
+  ko=dict(sub='Click any English paragraph. 영어 문단을 누르면 번역이 열립니다.',tabs=('번역','대조'),tab=(372,66),line='여기까지 읽음',btn='PaperLens.dmg 받기',alt='번역 화면 뒤에서 원문이 열려 나오고, 가리킨 문장의 원문이 함께 밝아진다'))
+def out(kind,lang,d): return '%s%s-%s.svg'%(kind,'' if lang=='en' else '-'+lang,'dark' if d else 'light')
 def pal(d): return dict(bg='#0d1117',fg='#e6edf3',mut='#8b949e',rule='#30363d',acc='#6ea2ff',hl='#6ea2ff',card='#151b23',arx='#7d8590') if d else dict(bg='#ffffff',fg='#1f2328',mut='#59636e',rule='#d1d9e0',acc='#2563eb',hl='#2563eb',card='#f6f8fa',arx='#7d8590')
-def head(d):
+def head(d,lang):
+    word=WORDS[lang]
     p=pal(d); s=Sheet(); W,H=880,250
     b='<rect width="880" height="250" fill="%s"/>'%p['bg']
     b+='<g transform="translate(40 236) rotate(-90)">%s</g>'%s.text(ST,'PaperLens:latest  [macOS]',0,0,19,p['arx'])
     b+='<path d="M96 34H846" stroke="%s" stroke-width="3.4"/><path d="M96 148H846" stroke="%s" stroke-width="1.2"/>'%(p['fg'],p['fg'])
     b+=s.text(SB,'You Are Already Using It:',471,80,33,p['fg'],'middle')+s.text(SB,'A README That Translates Itself',471,122,33,p['fg'],'middle')
-    b+=s.text([ST,KS],'Click any English paragraph. 영어 문단을 누르면 번역이 열립니다.',471,190,19.5,p['fg'],'middle')
+    b+=s.text([ST,KS],word['sub'],471,190,19.5,p['fg'],'middle')
     b+=s.text([SI,ST],'macOS 15 or later, Apple Silicon',471,222,17,p['mut'],'middle')
     # a pointer that clicks
     b+='<g><path d="M0 0v19l4.8-4.2 3.2 7 3.4-1.5-3.2-6.9 6.4-.6z" fill="%s" stroke="%s" stroke-width="1.4"/><animateTransform attributeName="transform" type="translate" dur="5s" repeatCount="indefinite" keyTimes="0;.3;.7;1" values="760 214;420 196;420 196;760 214" calcMode="spline" keySplines=".4 0 .2 1;0 0 1 1;.4 0 .2 1"/></g><circle cx="421" cy="197" r="4" fill="none" stroke="%s" stroke-width="2" opacity="0"><animate attributeName="r" dur="5s" repeatCount="indefinite" keyTimes="0;.36;.48;1" values="4;4;22;22"/><animate attributeName="opacity" dur="5s" repeatCount="indefinite" keyTimes="0;.359;.36;.48;1" values="0;0;.9;0;0"/></circle>'%(p['fg'],p['bg'],p['acc'])
-    save('head-%s.svg'%('dark' if d else 'light'),s.svg(W,H,b,'','','A README that translates itself'))
+    save(out('head',lang,d),s.svg(W,H,b,'','','A README that translates itself'))
 KO=[["렌즈가 문장 위에 놓이면","그 문장의 원문이 함께 밝아진다."],["수식과 그림은 번역하지 않고","있던 자리에 그대로 둔다."],["읽던 자리에는 선을 그어 두고","다음에 거기서 다시 시작한다."]]
 EN=[["When the lens rests on a sentence,","the original lights up with it."],["Equations and figures are left","untranslated, where they were."],["A line marks where you stopped, and","the next reading starts there."]]
-def fig(d):
+def fig(d,lang):
+    word=WORDS[lang]; tx,tw=word['tab']
     p=pal(d); s=Sheet(); W,H=880,446; T=13.0
     pc=lambda t:'%.2f%%'%(100*t/T)
     css='.a{animation-duration:%gs;animation-iteration-count:infinite;animation-timing-function:cubic-bezier(.3,0,.1,1)}'%T
@@ -105,7 +111,7 @@ def fig(d):
     b+='<rect x="30" y="10" width="820" height="424" rx="12" fill="%s" stroke="%s"/>'%(p['card'],p['rule'])
     b+=''.join('<circle cx="%d" cy="34" r="6" fill="%s"/>'%(54+i*20,c) for i,c in enumerate(('#ff5f57','#febc2e','#28c840')))
     # segmented control
-    b+='<rect x="372" y="20" width="136" height="28" rx="8" fill="%s" fill-opacity=".10"/><rect class="a sg" x="374" y="22" width="66" height="24" rx="6.5" fill="%s" stroke="%s"/>'%(p['fg'],p['bg'],p['rule'])+s.text(KG,'번역',407,39,14,p['fg'],'middle')+s.text(KG,'대조',473,39,14,p['fg'],'middle')
+    b+='<rect x="%g" y="20" width="%g" height="28" rx="8" fill="%s" fill-opacity=".10"/><rect class="a sg" x="%g" y="22" width="%g" height="24" rx="6.5" fill="%s" stroke="%s"/>'%(tx,2*tw+4,p['fg'],tx+2,tw,p['bg'],p['rule'])+''.join(s.text(KG,t,tx+2+tw*(i+.5),39,14,p['fg'],'middle') for i,t in enumerate(word['tabs']))
     b+='<path d="M30 58H850" stroke="%s"/>'%p['rule']
     # panes: left slides from the centre, right comes out from behind it
     def para(rows,f,sz,cls,x,lang):
@@ -130,20 +136,21 @@ def fig(d):
     css+='@keyframes lp{0%%,%s{transform:translateX(212px)}%s,%s{transform:translateX(-200px)}%s,100%%{transform:translateX(212px)}}.lp{animation-name:lp}'%(pc(o),pc(o+.9),pc(c),pc(c+.8))
     css+='@keyframes rp{0%%,%s{transform:translateX(-150px)}%s,%s{transform:translateX(0)}%s,100%%{transform:translateX(-150px)}}.rp{animation-name:rp}'%(pc(o),pc(o+.9),pc(c),pc(c+.8))
     css+='@keyframes ed{0%%,%s{opacity:0}%s,%s{opacity:1}%s,100%%{opacity:0}}.ed{animation-name:ed}'%(pc(o),pc(o+.2),pc(c+.5),pc(c+.8))
-    css+='@keyframes sg{0%%,%s{transform:translateX(0)}%s,%s{transform:translateX(66px)}%s,100%%{transform:translateX(0)}}.sg{animation-name:sg}'%(pc(o),pc(o+.35),pc(c),pc(c+.35))
+    css+='@keyframes sg{0%%,%s{transform:translateX(0)}%s,%s{transform:translateX(%gpx)}%s,100%%{transform:translateX(0)}}.sg{animation-name:sg}'%(pc(o),pc(o+.35),pc(c),tw,pc(c+.35))
     hs=[(3.2,5.6),(5.9,8.2),(8.6,10.9)]
     for i,(a,e) in enumerate(hs): css+='@keyframes h%d{0%%,%s{opacity:0}%s,%s{opacity:.2}%s,100%%{opacity:0}}.h%d{animation-name:h%d}'%(i,pc(a),pc(a+.18),pc(e),pc(e+.18),i,i)
-    pts=[(0,560,300),(o-.35,478,42),(o+.7,478,42),(3.2,230,156),(5.4,300,160),(5.9,210,230),(8.0,290,233),(8.6,220,378),(10.7,300,380),(c-.3,407,42),(c+.5,407,42),(T,560,300)]
+    pts=[(0,560,300),(o-.35,tx+2+tw*1.55,42),(o+.7,tx+2+tw*1.55,42),(3.2,230,156),(5.4,300,160),(5.9,210,230),(8.0,290,233),(8.6,220,378),(10.7,300,380),(c-.3,tx+2+tw*.5,42),(c+.5,tx+2+tw*.5,42),(T,560,300)]
     css+='@keyframes cu{'+''.join('%s{transform:translate(%gpx,%gpx)}'%(pc(t),x,y) for t,x,y in pts)+'}.cu{animation-name:cu;animation-timing-function:cubic-bezier(.4,0,.2,1)}'
     b+='<path class="a cu" d="M0 0v19l4.8-4.2 3.2 7 3.4-1.5-3.2-6.9 6.4-.6z" fill="%s" stroke="%s" stroke-width="1.4"/>'%(p['fg'],p['bg'])
     b+='<rect x="30" y="10" width="820" height="424" rx="12" fill="none" stroke="%s"/>'%p['rule']
     defs='<clipPath id="win"><path d="M30.5 58.500H849.5V422a12 12 0 01-12 11.500H42.500a12 12 0 01-12-11.500z"/></clipPath><linearGradient id="sh"><stop offset="0" stop-color="#000" stop-opacity="%s"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>'%('.45' if d else '.12')
-    save('fig-%s.svg'%('dark' if d else 'light'),s.svg(W,H,b,css,defs,'번역 화면 뒤에서 원문이 열려 나오고, 가리킨 문장의 원문이 함께 밝아진다'))
-def line(d):
-    p=pal(d); p['acc']='#f0604f' if d else '#d9402f'; s=Sheet(); b='<rect width="880" height="40" fill="%s"/>'%p['bg']; t='여기까지 읽음'; w=s.width(KGB,t,14)
+    save(out('fig',lang,d),s.svg(W,H,b,css,defs,word['alt']))
+def line(d,lang):
+    p=pal(d); p['acc']='#f0604f' if d else '#d9402f'; s=Sheet(); b='<rect width="880" height="40" fill="%s"/>'%p['bg']; t=WORDS[lang]['line']; w=s.width(KGB,t,14)
     b+='<path d="M0 20H%g" stroke="%s" stroke-width="2"/>'%(880-w-24,p['acc'])+s.text(KGB,t,880,25,14,p['acc'],'end')+'<circle r="4.5" cx="4" cy="20" fill="%s"/>'%p['acc']
-    save('line-%s.svg'%('dark' if d else 'light'),s.svg(880,40,b))
-def btn(d):
-    p=pal(d); s=Sheet(); b='<rect width="330" height="52" rx="4" fill="%s"/>'%p['fg']+s.text([SB,KSB],'PaperLens.dmg 받기',165,34,20,p['bg'],'middle')
-    save('btn-%s.svg'%('dark' if d else 'light'),s.svg(330,52,b))
-for d in (False,True): head(d);fig(d);line(d);btn(d)
+    save(out('line',lang,d),s.svg(880,40,b))
+def btn(d,lang):
+    p=pal(d); s=Sheet(); b='<rect width="330" height="52" rx="4" fill="%s"/>'%p['fg']+s.text([SB,KSB],WORDS[lang]['btn'],165,34,20,p['bg'],'middle')
+    save(out('btn',lang,d),s.svg(330,52,b))
+for lang in WORDS:
+    for d in (False,True): head(d,lang);fig(d,lang);line(d,lang);btn(d,lang)

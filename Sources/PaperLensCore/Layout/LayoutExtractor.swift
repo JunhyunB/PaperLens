@@ -15,8 +15,8 @@ public enum LayoutExtractor {
 
         public var errorDescription: String? {
             switch self {
-            case .unreadable(let p): return "PDF를 열 수 없습니다: \(p)"
-            case .noText: return "PDF에 텍스트 레이어가 없습니다 (스캔본은 지원하지 않음)"
+            case .unreadable(let p): return L("Couldn't open the PDF: \(p)")
+            case .noText: return L("This PDF has no text layer (scans are not supported)")
             }
         }
     }

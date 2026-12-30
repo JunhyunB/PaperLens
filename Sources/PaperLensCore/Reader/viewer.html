@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,28 +9,29 @@
 <link rel="stylesheet" href="viewer.css">
 <link rel="stylesheet" href="drawing.css">
 <script src="katex/katex.min.js"></script>
+<script src="words.js"></script>
 <script src="reader.js"></script>
 </head>
 <body>
 <div id="stage"><div id="pic"></div></div>
-<div id="wait" hidden>그림을 가져오는 중...</div>
+<div id="wait" data-w="Getting the figure..." hidden></div>
 <div id="cap" hidden><div class="in"></div></div>
-<button id="prev" class="ar" type="button" aria-label="이전 그림" title="이전 그림 (←)"></button>
-<button id="next" class="ar" type="button" aria-label="다음 그림" title="다음 그림 (→)"></button>
+<button id="prev" class="ar" type="button" data-t="Previous figure" data-k="←"></button>
+<button id="next" class="ar" type="button" data-t="Next figure" data-k="→"></button>
 <div id="ttl"><b></b><span></span></div>
 <div id="tools">
   <div class="g">
-    <button id="out" type="button" aria-label="축소" title="축소 (⌘-)"></button>
-    <button id="pct" type="button" title="실제 크기 (⌘1)"></button>
-    <button id="in" type="button" aria-label="확대" title="확대 (⌘+)"></button>
-    <button id="fit" type="button" aria-label="화면에 맞추기" title="화면에 맞추기 (⌘0)"></button>
+    <button id="out" type="button" data-t="Zoom out" data-k="⌘-"></button>
+    <button id="pct" type="button" data-t="Actual size" data-k="⌘1"></button>
+    <button id="in" type="button" data-t="Zoom in" data-k="⌘+"></button>
+    <button id="fit" type="button" data-t="Fit to window" data-k="⌘0"></button>
   </div>
   <div class="g">
-    <button id="copy" class="w" type="button" title="그림 복사 (⌘C)"><i></i><span>복사</span></button>
-    <button id="save" class="w" type="button" title="파일로 저장 (⌘S)"><i></i><span>저장</span></button>
-    <button id="detach" class="w" type="button" title="별도 창으로 빼기"><i></i><span>따로 띄우기</span></button>
+    <button id="copy" class="w" type="button" data-t="Copy the figure" data-k="⌘C"><i></i><span data-w="Copy"></span></button>
+    <button id="save" class="w" type="button" data-t="Save to a file" data-k="⌘S"><i></i><span data-w="Save"></span></button>
+    <button id="detach" class="w" type="button" data-t="Open in its own window"><i></i><span data-w="Own window"></span></button>
   </div>
-  <div class="g" id="closer"><button id="close" type="button" aria-label="닫기" title="닫기 (esc)"></button></div>
+  <div class="g" id="closer"><button id="close" type="button" data-t="Close" data-k="esc"></button></div>
 </div>
 <div id="toast" role="status" hidden></div>
 <script src="viewer.js"></script>

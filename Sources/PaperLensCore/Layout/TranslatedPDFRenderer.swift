@@ -4,17 +4,34 @@ import CoreText
 import AppKit
 
 /// Draws the translated PDF: every page of the original, with each translated unit's rectangles
-/// painted over and refilled with the Korean text (shrunk until it fits), and writes the render
+/// painted over and refilled with the translation (shrunk until it fits), and writes the render
 /// index that maps sentences to rectangles on both sides.
 public enum TranslatedPDFRenderer {
-    public static let version = "render-2"
+    public static let version = "render-3"
     public static let pdfFileName = "translated.pdf"
 
     public struct Options: Sendable {
-        public var fontName = "AppleSDGothicNeo-Regular"
-        public var boldFontName = "AppleSDGothicNeo-Bold"
+        public var language = TargetLanguage.ko
+        var fontName: String {
+            switch language {
+            case .ko: return "AppleSDGothicNeo-Regular"
+            case .ja: return "HiraginoSans-W3"
+            case .zhHans: return "PingFangSC-Regular"
+            case .zhHant: return "PingFangTC-Regular"
+            case .es, .fr, .de: return "HelveticaNeue"
+            }
+        }
+        var boldFontName: String {
+            switch language {
+            case .ko: return "AppleSDGothicNeo-Bold"
+            case .ja: return "HiraginoSans-W6"
+            case .zhHans: return "PingFangSC-Semibold"
+            case .zhHant: return "PingFangTC-Semibold"
+            case .es, .fr, .de: return "HelveticaNeue-Bold"
+            }
+        }
         public var mathFontName = "TimesNewRomanPS-ItalicMT"
-        /// Korean glyphs are wider than Latin: start a little smaller than the original size.
+        /// The translation takes more room than the English: start a little smaller than the original size.
         public var initialScale = 0.96
         public var minScale = 0.62
         public var scaleStep = 0.04
@@ -37,8 +54,8 @@ public enum TranslatedPDFRenderer {
 
         public var errorDescription: String? {
             switch self {
-            case .unreadable(let p): return "PDF를 열 수 없습니다: \(p)"
-            case .cannotCreate(let p): return "PDF를 만들 수 없습니다: \(p)"
+            case .unreadable(let p): return L("Couldn't open the PDF: \(p)")
+            case .cannotCreate(let p): return L("Couldn't make the PDF: \(p)")
             }
         }
     }
@@ -50,6 +67,8 @@ public enum TranslatedPDFRenderer {
                               options: Options = Options()) throws -> Result {
         guard let pdf = PDFDocument(url: pdfURL) else { throw RenderError.unreadable(pdfURL.path) }
         var result = Result()
+        var options = options
+        options.language = doc.translation.language
         let byID = Dictionary(uniqueKeysWithValues: layout.blocks.map { ($0.id, $0) })
         let paragraphs = Dictionary(uniqueKeysWithValues: doc.paper.translatableParagraphs().map { ($0.id, $0) })
 
@@ -181,6 +200,13 @@ public enum TranslatedPDFRenderer {
                            inlineMath: [String: String], allBlocks: [LayoutBlock], options: Options) -> LaidOutUnit {
         let segments = flowSegments(blocks: blocks, paragraph: paragraph, translated: t, allBlocks: allBlocks)
         let extensions = segments.map { freeSpaceBelow($0.blocks[$0.blocks.count - 1], among: allBlocks) }
+        // A heading of one line may be longer than the English one: it takes the room beside it before it breaks.
+        let lines = segments.map { segment -> CGRect? in
+            guard segment.blocks.count == 1, let block = segment.blocks.first, block.lines.count == 1, block.role == .heading || block.centered else { return nil }
+            let text = unitText(t, indices: segment.sentenceIndices, blocks: segment.blocks, inlineMath: inlineMath, scale: options.initialScale, options: options)
+            let needed = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text.attributed), nil, nil, nil)) + 2
+            return needed > block.rect.width ? widened(block, to: needed, among: allBlocks) : nil
+        }
         var scale = options.initialScale
         var extended = false
         var best: (frames: [PlacedFrame], texts: [UnitText], fits: Bool)? = nil
@@ -196,7 +222,7 @@ public enum TranslatedPDFRenderer {
                 var start = 0
                 let total = text.attributed.length
                 for (i, block) in segment.blocks.enumerated() {
-                    var rect = block.rect.insetBy(dx: -0.5, dy: 0)
+                    var rect = (lines[si] ?? block.rect).insetBy(dx: -0.5, dy: 0)
                     rect.origin.y -= 0.5; rect.size.height += 1
                     if i == segment.blocks.count - 1, extended { rect.origin.y -= extensions[si]; rect.size.height += extensions[si] }
                     let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: start, length: 0), CGPath(rect: rect, transform: nil), nil)
@@ -306,6 +332,27 @@ public enum TranslatedPDFRenderer {
         return false
     }
 
+    /// The block's place, made wider within its column up to `width`: to both sides when it stands in the middle, else to the right.
+    static func widened(_ block: LayoutBlock, to width: CGFloat, among all: [LayoutBlock]) -> CGRect {
+        let page = all.filter { $0.page == block.page && $0.id != block.id }
+        let r = block.rect
+        // The paragraphs of the column it stands in, or the whole text area for a title above two columns.
+        let column = page.filter { $0.role == .body && $0.lines.count > 1 && $0.rect.minX <= r.minX + 3 && $0.rect.maxX >= r.maxX - 3 }
+        let area = (column.isEmpty ? page.filter { $0.role != .meta } : column).map(\.rect) + [r]
+        var left = area.map(\.minX).min()!, right = area.map(\.maxX).max()!
+        for other in page where other.rect.maxY > r.minY && other.rect.minY < r.maxY {
+            if other.rect.minX >= r.maxX - 1 { right = min(right, other.rect.minX - 6) }
+            if other.rect.maxX <= r.minX + 1 { left = max(left, other.rect.maxX + 6) }
+        }
+        let more = width - r.width
+        let middle = (area.map(\.minX).min()! + area.map(\.maxX).max()!) / 2
+        if block.centered || abs(r.midX - middle) < 4 {
+            let side = max(0, min(more / 2, r.minX - left, right - r.maxX))
+            return r.insetBy(dx: -side, dy: 0)
+        }
+        return CGRect(x: r.minX, y: r.minY, width: r.width + max(0, min(more, right - r.maxX)), height: r.height)
+    }
+
     /// Distance from the block's bottom to the next block below it in the same column (minus a margin).
     static func freeSpaceBelow(_ block: LayoutBlock, among all: [LayoutBlock]) -> CGFloat {
         var limit = block.rect.minY - 36   // page margin fallback
@@ -344,6 +391,8 @@ public enum TranslatedPDFRenderer {
             kCTFontAttributeName as NSAttributedString.Key: font,
             kCTParagraphStyleAttributeName as NSAttributedString.Key: style,
             kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor.black,
+            // Where lines may break, and which form a Chinese character has.
+            kCTLanguageAttributeName as NSAttributedString.Key: options.language.rawValue,
         ]
         let mathAttrs: [NSAttributedString.Key: Any] = [kCTFontAttributeName as NSAttributedString.Key: mathFont]
 
@@ -352,7 +401,7 @@ public enum TranslatedPDFRenderer {
         for k in indices {
             let (plain, mathRanges) = LaTeXPlainText.substitute(t.sentences[k].ko, inlineMath: inlineMath)
             guard !plain.isEmpty else { continue }
-            if out.length > 0 { out.append(NSAttributedString(string: " ", attributes: base)) }
+            if out.length > 0 { out.append(NSAttributedString(string: options.language.sentenceGap, attributes: base)) }
             let start = out.length
             out.append(NSAttributedString(string: plain, attributes: base))
             for r in mathRanges where r.length > 0 { out.addAttributes(mathAttrs, range: NSRange(location: start + r.location, length: r.length)) }

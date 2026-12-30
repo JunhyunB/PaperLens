@@ -1,7 +1,9 @@
 import Foundation
 
 public struct TranslationOptions: Sendable {
-    public var promptVersion = TranslationPrompt.version
+    /// nil = the language the paper is in. Another one replaces the whole translation, as soon as the first
+    /// paragraphs in it have come: a paper never holds two languages, and one that cannot be translated keeps what it has.
+    public var language: TargetLanguage? = nil
     public var concurrency = 2
     public var maxParagraphsPerBatch = 10
     public var maxCharactersPerBatch = 6000
@@ -24,6 +26,8 @@ public enum TranslationEvent: Sendable {
     case started(total: Int, batches: Int)
     case batchStarted(ids: [String])
     case paragraphUpdated(TranslatedParagraph)
+    /// The old translation is gone: the paper is in this language from now on.
+    case languageChanged(TargetLanguage)
     case batchFinished(ids: [String], seconds: Double)
     /// One call failed. Its paragraphs get one more try before they are marked as failed.
     case batchFailed(ids: [String], error: String)
@@ -56,7 +60,12 @@ public actor TranslationRunner {
 
     public func run(options: TranslationOptions = TranslationOptions(),
                     onEvent: @escaping @Sendable (TranslationEvent) -> Void) async throws -> PaperDocument {
-        var pending = document.pendingParagraphs(promptVersion: options.promptVersion, retryFailed: options.retryFailed, force: options.force)
+        let language = options.language ?? document.translation.language
+        let promptVersion = TranslationPrompt.version(for: language)
+        next = language == document.translation.language ? nil : language
+        // Nothing worth keeping: the paper takes the new language right away.
+        if let next, document.progress.done == 0 { change(to: next); onEvent(.languageChanged(next)) }
+        var pending = document.pendingParagraphs(promptVersion: promptVersion, retryFailed: options.retryFailed, force: options.force || next != nil)
         if let only = options.onlyParagraphIDs { pending = pending.filter { only.contains($0.id) } }
         // What failed before goes last, so it cannot keep the rest of the paper waiting again and again.
         let failedBefore = Set(document.translation.paragraphs.values.filter { $0.status == .failed }.map(\.paragraphId))
@@ -70,9 +79,7 @@ public actor TranslationRunner {
         }
 
         let title = document.paper.title.text
-        let line = Line(queue: queue, place: options.place, provider: providerFactory)
-        let promptVersion = options.promptVersion
-
+        let line = Line(queue: queue, place: options.place, provider: providerFactory, language: language)
         try await withThrowingTaskGroup(of: TranslationError?.self) { group in
             var iterator = batches.makeIterator()
             var running = 0
@@ -81,10 +88,11 @@ public actor TranslationRunner {
                 group.addTask {
                     try Task.checkCancellation()
                     let started = Date()
-                    let (results, error) = try await Self.translateBatch(batch, title: title, line: line, promptVersion: promptVersion, onEvent: onEvent)
+                    let (results, error) = try await Self.translateBatch(batch, title: title, line: line, onEvent: onEvent)
                     try Task.checkCancellation()
-                    await self.apply(results)
-                    for r in results { onEvent(.paragraphUpdated(r)) }
+                    if let changed = await self.apply(results) { onEvent(.languageChanged(changed)) }
+                    // While the old language is still there, a failure has not been written down.
+                    if await self.next == nil { for r in results { onEvent(.paragraphUpdated(r)) } }
                     onEvent(.batchFinished(ids: batch.map(\.id), seconds: Date().timeIntervalSince(started)))
                     return error
                 }
@@ -108,11 +116,29 @@ public actor TranslationRunner {
         let queue: CallQueue
         let place: Int
         let provider: @Sendable () -> any TranslationProvider
+        var language = TargetLanguage.ko
     }
 
-    private func apply(_ results: [TranslatedParagraph]) {
+    /// The language this run changes the paper to, until the first paragraphs in it are there.
+    private var next: TargetLanguage?
+
+    private func change(to language: TargetLanguage) {
+        document.translation = Translation(targetLanguage: language.rawValue)
+        next = nil
+    }
+
+    /// Returns the language when these results changed it.
+    private func apply(_ results: [TranslatedParagraph]) -> TargetLanguage? {
+        var changed: TargetLanguage?
+        if let next {
+            // Failures alone are no reason to give up the translation that is there.
+            guard results.contains(where: { $0.status == .done }) else { return nil }
+            change(to: next)
+            changed = next
+        }
         for r in results { document.translation.paragraphs[r.paragraphId] = r }
         do { try document.save(to: directory) } catch { /* keep going; next save retries */ }
+        return changed
     }
 
     /// True when the "translation" is the source text itself and that text has ordinary English words.
@@ -138,17 +164,18 @@ public actor TranslationRunner {
     }
 
     /// The error is that of the last call, when the batch got nothing translated.
-    nonisolated static func translateBatch(_ batch: [Paragraph], title: String, line: Line, promptVersion: String,
+    nonisolated static func translateBatch(_ batch: [Paragraph], title: String, line: Line,
                                            onEvent: @escaping @Sendable (TranslationEvent) -> Void) async throws -> ([TranslatedParagraph], TranslationError?) {
         // The one that made the latest call: the person may change engine or model while the batch waits in line.
         var provider = line.provider()
+        let promptVersion = TranslationPrompt.version(for: line.language)
         var callError: TranslationError?
 
         func failed(_ p: Paragraph) -> TranslatedParagraph {
             TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .failed, alignment: .paragraph,
                                 sentences: [], provider: provider.id, model: provider.model, promptVersion: promptVersion,
                                 error: callError?.code ?? "MISSING_OUTPUT",
-                                errorDetail: callError?.localizedDescription ?? "답에 이 문단의 번역이 들어 있지 않았습니다.")
+                                errorDetail: callError?.localizedDescription ?? L("The answer had no translation of this paragraph."))
         }
         func done(_ p: Paragraph, _ sentences: [TranslatedSentence], _ alignment: AlignmentLevel) -> TranslatedParagraph {
             TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done, alignment: alignment,
@@ -167,7 +194,7 @@ public actor TranslationRunner {
                 (provider, outputs) = try await line.queue.run(place: line.place) {
                     let provider = line.provider()
                     onEvent(.batchStarted(ids: ids))
-                    return (provider, try await provider.translate(TranslationRequest(paperTitle: title, paragraphs: paragraphs)))
+                    return (provider, try await provider.translate(TranslationRequest(paperTitle: title, paragraphs: paragraphs, language: line.language)))
                 }
             } catch {
                 if endsTheRun(error) { throw error }
@@ -179,7 +206,7 @@ public actor TranslationRunner {
             var retry: [Paragraph] = []
             for p in paragraphs {
                 guard let out = outputs.first(where: { $0.id == p.id }) else {
-                    onEvent(.log("\(p.id): 출력 누락"))
+                    onEvent(.log(L("\(p.id): missing in the output")))
                     retry.append(p)
                     continue
                 }
@@ -191,7 +218,7 @@ public actor TranslationRunner {
                     // if it comes back the same again (a name, an identifier) the first answer stands.
                     if firstPass, Self.leftUntranslated(sentences, paragraph: p) { retry.append(p) }
                 case .invalid(let reason):
-                    onEvent(.log("\(p.id): 대응 검증 실패 (\(reason))"))
+                    onEvent(.log(L("\(p.id): sentence alignment check failed (\(reason))")))
                     if sentences.contains(where: { !$0.ko.isEmpty }) { fallback[p.id] = sentences }
                     retry.append(p)
                 }

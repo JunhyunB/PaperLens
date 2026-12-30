@@ -8,14 +8,14 @@ struct NotesPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PillTabs(items: [.init(value: PanelModel.Tab.memo, title: title("메모", panel.notes.memos.count)),
-                             .init(value: PanelModel.Tab.ask, title: title("질문", panel.notes.conversations.count))],
+            PillTabs(items: [.init(value: PanelModel.Tab.memo, title: title(L("Notes"), panel.notes.memos.count)),
+                             .init(value: PanelModel.Tab.ask, title: title(L("Agent"), panel.notes.conversations.count))],
                      selection: panel.tab, raised: true) { panel.tab = $0 }
                 .padding(.leading, 18)
                 .padding(.top, 4)
                 .padding(.bottom, 10)
             if panel.paperID == nil {
-                placeholder("논문을 고르면 메모와 질문이 여기에 나옵니다")
+                placeholder(L("Pick a paper to see its notes and questions here"))
             } else if panel.tab == .memo {
                 MemoList(panel: panel)
             } else {
@@ -50,7 +50,7 @@ struct QuoteView: View {
                         .foregroundStyle(over ? PL.text2 : PL.muted).lineLimit(3)
                         .multilineTextAlignment(.leading)
                     if anchor.missing == true {
-                        Text("페이지가 바뀌어 이 문장을 찾지 못했습니다").font(.system(size: 11.5)).foregroundStyle(PL.warn)
+                        Text(L("The page changed and this sentence could not be found")).font(.system(size: 11.5)).foregroundStyle(PL.warn)
                     }
                 }
                 Spacer(minLength: 0)
@@ -60,7 +60,7 @@ struct QuoteView: View {
         }
         .buttonStyle(.plain)
         .onHover { over = $0 }
-        .help("본문에서 이 부분 보기")
+        .help(L("Show this place in the text"))
     }
 }
 
@@ -75,7 +75,7 @@ struct MemoList: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if memos.isEmpty {
-                            Text("본문에서 문장을 끌어 고른 뒤 \"메모\"를 누르면 여기에 적을 수 있습니다.")
+                            Text(L("Drag over a sentence in the text and choose \"Note\" to write here."))
                                 .font(.system(size: 12.5)).lineSpacing(3).foregroundStyle(PL.muted).padding(.top, 10)
                         }
                         ForEach(memos) { memo in
@@ -92,10 +92,10 @@ struct MemoList: View {
                 .onChange(of: panel.focusMemoID) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
             }
             Button { store.addMemo(anchor: nil) } label: {
-                Label("논문 전체 메모", systemImage: "plus").frame(maxWidth: .infinity)
+                Label(L("Note on the whole paper"), systemImage: "plus").frame(maxWidth: .infinity)
             }
             .buttonStyle(PlainCardStyle(height: 34))
-            .help("문장에 붙이지 않는 메모")
+            .help(L("A note not tied to a sentence"))
             .padding(.leading, 18)
             .padding(.trailing, 16)
             .padding(.top, 8)
@@ -126,19 +126,19 @@ struct MemoCard: View {
             if drawn { answer } else { field }
             HStack(spacing: 7) {
                 if let agent = memo.agent.flatMap(AskAgent.init(rawValue:)) {
-                    Text(agent.displayName + "의 답").font(.system(size: 11)).foregroundStyle(PL.text2)
+                    Text(L("Answer by \(agent.displayName)")).font(.system(size: 11)).foregroundStyle(PL.text2)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(PL.pill, in: Capsule())
                 }
-                Text(memo.updatedAt.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11.5)).foregroundStyle(PL.subtle)
+                Text(memo.updatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: UILanguage.current.locale))).font(.system(size: 11.5)).foregroundStyle(PL.subtle)
                 Spacer()
                 if drawn {
-                    Button { raw = true; DispatchQueue.main.async { editing = true } } label: { Label("메모 고치기", systemImage: "pencil") }
-                        .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help("메모 고치기")
+                    Button { raw = true; DispatchQueue.main.async { editing = true } } label: { Label(L("Edit note"), systemImage: "pencil") }
+                        .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help(L("Edit note"))
                         .opacity(over || active ? 1 : 0.45)
                 }
-                Button { store.deleteMemo(memo.id) } label: { Label("메모 삭제", systemImage: "trash") }
-                    .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help("메모 삭제")
+                Button { store.deleteMemo(memo.id) } label: { Label(L("Delete note"), systemImage: "trash") }
+                    .buttonStyle(IconStyle(size: 24)).foregroundStyle(PL.subtle).help(L("Delete note"))
                     .opacity(over || active || editing ? 1 : 0.45)
             }
         }
@@ -160,7 +160,7 @@ struct MemoCard: View {
     }
 
     private var field: some View {
-        TextField("", text: $text, prompt: Text("메모").foregroundStyle(PL.subtle), axis: .vertical)
+        TextField("", text: $text, prompt: Text(L("Note")).foregroundStyle(PL.subtle), axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: 13.5))
             .lineSpacing(4)
@@ -181,7 +181,7 @@ struct MemoCard: View {
             Text(AnswerText.readable(text)).font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(PL.text)
                 .lineLimit(open || !long ? nil : 9).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if long {
-                Button(open ? "접기" : "모두 보기") { open.toggle() }
+                Button(open ? L("Show less") : L("Show all")) { open.toggle() }
                     .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(PL.accent)
             }
         }
@@ -223,7 +223,7 @@ struct AskView: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(conversation.map(title(of:)) ?? "새 질문").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(conversation.map(title(of:)) ?? L("New question")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     if !panel.notes.conversations.isEmpty { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(PL.subtle) }
                 }
                 .foregroundStyle(PL.text)
@@ -233,14 +233,14 @@ struct AskView: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .disabled(panel.notes.conversations.isEmpty)
-            .help("다른 질문 보기")
+            .help(L("Other questions"))
             Spacer(minLength: 4)
             if let conversation {
-                Button { store.deleteConversation(conversation.id) } label: { Label("질문 삭제", systemImage: "trash") }
-                    .buttonStyle(IconStyle(size: 28)).help("이 질문과 답 삭제")
+                Button { store.deleteConversation(conversation.id) } label: { Label(L("Delete question"), systemImage: "trash") }
+                    .buttonStyle(IconStyle(size: 28)).help(L("Delete this question and its answers"))
             }
-            Button { store.startQuestion(anchor: nil) } label: { Label("새 질문", systemImage: "square.and.pencil") }
-                .buttonStyle(IconStyle(size: 28)).help("논문 전체에 새 질문")
+            Button { store.startQuestion(anchor: nil) } label: { Label(L("New question"), systemImage: "square.and.pencil") }
+                .buttonStyle(IconStyle(size: 28)).help(L("New question about the whole paper"))
         }
         .padding(.leading, 20)
         .padding(.trailing, 14)
@@ -248,7 +248,7 @@ struct AskView: View {
     }
 
     private func title(of c: Conversation) -> String {
-        let first = c.messages.first { $0.role == .user }?.text ?? "질문"
+        let first = c.messages.first { $0.role == .user }?.text ?? L("Question")
         return String(first.prefix(40))
     }
 
@@ -256,7 +256,7 @@ struct AskView: View {
         let empty = panel.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             TextField("", text: $panel.input,
-                      prompt: Text(panel.conversation == nil ? "질문하기" : "이어서 질문하기").foregroundStyle(PL.subtle), axis: .vertical)
+                      prompt: Text(panel.conversation == nil ? L("Ask a question") : L("Ask a follow-up")).foregroundStyle(PL.subtle), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5))
                 .lineSpacing(3)
@@ -270,12 +270,12 @@ struct AskView: View {
                 Spacer(minLength: 4)
                 if store.isAsking {
                     Button { store.stopAsking() } label: { Image(systemName: "stop.fill").font(.system(size: 10)).frame(width: 30) }
-                        .buttonStyle(GlossyStyle(height: 30, radius: 15)).help("답 중단")
+                        .buttonStyle(GlossyStyle(height: 30, radius: 15)).help(L("Stop answering"))
                 } else {
                     Button { store.sendQuestion() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).frame(width: 30) }
                         .buttonStyle(GlossyStyle(height: 30, radius: 15))
                         .disabled(empty)
-                        .help("보내기 (Return)")
+                        .help(L("Send (Return)"))
                 }
             }
         }

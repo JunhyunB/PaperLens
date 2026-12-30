@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 import PaperLensCore
 
-/// What the page of the "질문" tab shows (chat.js).
+/// What the page of the "Agent" tab shows (chat.js).
 struct ChatPage: Encodable, Equatable {
     struct Item: Encodable, Equatable {
         var id: String
@@ -17,6 +17,8 @@ struct ChatPage: Encodable, Equatable {
     }
 
     var id: String
+    /// Of the answers: the language of the translation.
+    var lang: String?
     var quote: String?
     var missing = false
     var hint: String?
@@ -55,8 +57,10 @@ final class ChatController: NSObject {
         reload()
     }
 
-    private func reload() {
+    /// Also after the app's language changed.
+    func reload() {
         ready = false
+        PageWords.install(in: webView)
         if let home { webView.loadFileURL(home.page, allowingReadAccessTo: home.access) }
     }
 

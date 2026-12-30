@@ -73,3 +73,6 @@ button { font: inherit; color: inherit; }
 .md .display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .md .display .katex-display { margin: .2em 0; }
 .md input[type=checkbox] { margin: 0 .4em 0 0; }
+
+/* Japanese and Chinese have no spaces to break at. */
+.q:lang(ja), .q:lang(zh), .md:lang(ja), .md:lang(zh) { word-break: normal; }

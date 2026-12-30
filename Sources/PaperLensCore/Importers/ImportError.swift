@@ -9,11 +9,11 @@ public enum ImportError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidArxivID(let s): return "arXiv id를 찾을 수 없습니다: \(s)"
-        case .htmlUnavailable(let id): return "arXiv HTML을 받을 수 없습니다 (arxiv.org, ar5iv 모두): \(id)"
-        case .network(let s): return "네트워크 오류: \(s)"
-        case .parse(let s): return "파싱 오류: \(s)"
-        case .unsupportedInput(let s): return "지원하지 않는 입력: \(s)"
+        case .invalidArxivID(let s): return L("No arXiv ID found: \(s)")
+        case .htmlUnavailable(let id): return L("The arXiv HTML is not available (arxiv.org and ar5iv): \(id)")
+        case .network(let s): return L("Network error: \(s)")
+        case .parse(let s): return L("Couldn't read the page: \(s)")
+        case .unsupportedInput(let s): return L("Not supported: \(s)")
         }
     }
 }
