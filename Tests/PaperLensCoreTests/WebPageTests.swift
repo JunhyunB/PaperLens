@@ -65,6 +65,57 @@ final class WebPageTests: XCTestCase {
         XCTAssertEqual(back, "4 1")
     }
 
+    private static let article = """
+    <body style="margin:0"><article><h1>A page</h1>
+    <p>The first paragraph tells what was measured, and on whom.</p>
+    <figure><a href="#"><img alt="A linked one" src="DOT" style="width:300px;height:200px"></a><figcaption>Figure 1: A figure that is a link.</figcaption></figure>
+    <p>The second paragraph stands before a drawing without a figure around it.</p>
+    <div><svg width="500" height="300"><rect width="400" height="200" fill="navy"/><text y="250">54% of people</text><text y="280">Figure 2:</text><text x="80" y="280">Drawn with its caption.</text>
+    <g style="visibility:hidden"><text>a closed menu</text></g></svg></div>
+    <p>The third paragraph stands before a picture that says nothing about itself.</p>
+    <img src="DOT" style="width:300px;height:200px">
+    <p>And here is the face of the author.</p><img src="DOT" style="width:130px;height:130px">
+    <nav><figure><img src="DOT" style="width:300px;height:200px"></figure></nav></article></body>
+    """.replacingOccurrences(of: "DOT", with: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+    /// A video takes figures that are links and drawings without a figure around them; the viewer opens neither.
+    @MainActor
+    func testFiguresForAVideo() async throws {
+        let dir = try tempDir(), page = dir.appendingPathComponent("page.html"), out = dir.appendingPathComponent("out")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try Self.article.write(to: page, atomically: true, encoding: .utf8)
+        let session = WebPageSession()
+        try await session.load(page, settle: 0.2)
+        let seen = try await PagePictureFiles(session.webView, page: page).list, all = try await PagePictureFiles(session.webView, page: page, all: true).list
+        XCTAssertEqual(seen.map(\.files.count), [1, 1], "the picture alone and the face")
+        XCTAssertNil(seen.first?.words)
+        XCTAssertEqual(all.map(\.files.count), [1, 0, 1])
+        XCTAssertEqual(all.first?.shown, "Figure 1: A figure that is a link.")
+        XCTAssertEqual(all.map(\.words), ["A linked one", "54% of people Figure 2: Drawn with its caption.", ""])
+        XCTAssertEqual(all.last?.after, "The third paragraph stands before a picture that says nothing about itself.")
+
+        let paper = Paper(id: "web-1", source: .web, arxivId: nil, title: Paragraph(id: "p0", sentences: [Sentence(id: "p0-s1", text: "A page")]), authors: [], abstract: nil, sections: [],
+                          inlineMath: [:], meta: PaperMeta(extractorVersion: "t", sourceURL: "https://www.example.com/a"))
+        let taken = try await PagePictureFiles.take(from: page, paper: PaperDocument(paper: paper, translation: Translation()), into: out)
+        XCTAssertEqual(taken.paper.figures.map(\.label), ["Figure 1", "Figure 2", nil])
+        XCTAssertEqual(taken.paper.figures.map { $0.caption?.text.prefix(17) }, ["Figure 1: A figur", "Figure 2: Drawn w", "[no caption; it f"])
+        XCTAssertEqual(try taken.paper.figures.flatMap(\.images).map { String(decoding: try Data(contentsOf: out.appendingPathComponent($0)).prefix(4), as: UTF8.self) }, ["GIF8", "%PDF", "GIF8"])
+        XCTAssertTrue(Storyboard.numbers(of: taken.paper).contains(54), "a number in a drawing is a number of the article")
+
+        let subject = FilmRenderer.Subject(paper: paper, figures: taken, base: out)
+        XCTAssertEqual(subject.by, "example.com")
+        XCTAssertEqual(subject.of, "글의")
+    }
+
+    func testFiguresAreTakenFromAllOverTheText() {
+        func figures(_ labels: [String?]) -> [Figure] { labels.enumerated().map { Figure(id: "web\($0.offset + 1)", images: [], caption: nil, label: $0.element) } }
+        XCTAssertEqual(PagePictureFiles.spread(figures([nil, "Figure 1", nil]), 20).count, 3)
+        XCTAssertEqual(PagePictureFiles.spread(figures((1...60).map { "Figure \($0)" }), 3).map(\.id), ["web1", "web21", "web41"])
+        // Those with a number go first, and all stay in their order.
+        XCTAssertEqual(PagePictureFiles.spread(figures([nil, nil, "Figure 1", nil, nil, "Figure 2"]), 4).map(\.id), ["web1", "web3", "web4", "web6"])
+    }
+
     func testBuildMakesOneParagraphPerUnitAndKeepsKeys() throws {
         let dir = try tempDir()
         let url = URL(string: "https://example.com/a")!

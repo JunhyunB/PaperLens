@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Korean the videos are made of: how numbers and letters are read aloud, and a few words on the title card.
+/// The Korean the videos are made of: how numbers and letters are read aloud, and a few words on the pictures.
 /// The app's own words are in `Language/`.
 extension Narrator {
     /// "28.4" -> "이십팔점사", "DK" -> "디케이". Also how many syllables may hide in the words that stay as they are.
@@ -42,4 +42,6 @@ extension Narrator {
 enum FilmKorean {
     /// "Ashish Vaswani 외 7명"
     static func others(_ count: Int) -> String { " 외 \(count)명" }
+    /// Before the name of a figure or a table: "논문의 Figure 2".
+    static func of(_ source: PaperSource) -> String { source == .web ? "글의" : "논문의" }
 }

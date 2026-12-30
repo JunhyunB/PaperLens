@@ -27,16 +27,19 @@ public final class FilmRenderer {
         /// Folder the figures' paths start from.
         public var base: URL
         public var title: String
-        /// "Ashish Vaswani 외 7명 · 2017 · arXiv 1706.03762"
+        /// "Ashish Vaswani 외 7명 · 2017 · arXiv 1706.03762", or the site of a web page.
         public var by: String
+        /// "논문의", "글의"
+        public var of: String
 
         public init(paper: Paper, figures: PaperDocument, base: URL) {
             self.figures = figures; self.base = base
             // Some old papers came without a title and carry their number instead.
             title = paper.title.text == paper.arxivId ? "" : PaperText.plain(paper.title.text, inlineMath: paper.inlineMath)
-            let names = paper.authors
+            of = FilmKorean.of(paper.source)
+            let names = paper.authors, site = paper.source == .web ? paper.meta.sourceURL.flatMap { URL(string: $0)?.host()?.replacing(#/^www\./#, with: "") } : nil
             by = [names.isEmpty ? nil : names[0] + (names.count > 1 ? FilmKorean.others(names.count - 1) : ""),
-                  paper.meta.published.map { String($0.prefix(4)) }, paper.arxivId.map { "arXiv \($0)" }].compactMap { $0 }.joined(separator: " · ")
+                  paper.meta.published.map { String($0.prefix(4)) }, paper.arxivId.map { "arXiv \($0)" }, site].compactMap { $0 }.joined(separator: " · ")
         }
     }
 
@@ -99,7 +102,7 @@ public final class FilmRenderer {
     }
 
     private struct Input: Encodable {
-        struct About: Encodable { var title: String; var by: String }
+        struct About: Encodable { var title: String; var by: String; var of: String }
         var storyboard: Storyboard?
         var timing: FilmTiming?
         var paper: PaperDocument
@@ -110,7 +113,7 @@ public final class FilmRenderer {
     /// Opens a page with the paper's figures and the storyboard on it; answers what the page could not draw.
     private func open(_ page: Page, _ subject: Subject, _ board: Storyboard?, _ timing: FilmTiming?) async throws -> [Storyboard.Problem] {
         if page.view.url == nil || board == nil { try await page.load(reader.appendingPathComponent("film.html"), reading: root) }
-        let input = Input(storyboard: board, timing: timing, paper: subject.figures, basePath: subject.base.absoluteString, about: .init(title: subject.title, by: subject.by))
+        let input = Input(storyboard: board, timing: timing, paper: subject.figures, basePath: subject.base.absoluteString, about: .init(title: subject.title, by: subject.by, of: subject.of))
         let json = String(decoding: try JSONCoding.encoder.encode(input), as: UTF8.self)
         guard let answer = try await page.view.callAsyncJavaScript("return JSON.stringify(await Film.open(JSON.parse(json)))", arguments: ["json": json], contentWorld: .page) as? String else {
             throw FilmError.page(L("The page did not answer"))
@@ -127,6 +130,7 @@ public final class FilmRenderer {
     // MARK: Before the video
 
     /// Pictures of the paper's figures for the agent, on white, each as the video will show it. Writes PNG files into `folder`.
+    /// More than ten are drawn smaller, so that the agent does not have to read more dots.
     public func pictures(of subject: Subject, into folder: URL, most: Int = 10, longSide: CGFloat = 1100) async throws -> [StoryboardPrompt.Picture] {
         let page = page(0)
         _ = try await open(page, subject, nil, nil)
@@ -135,7 +139,9 @@ public final class FilmRenderer {
         let items = try JSONDecoder().decode([Item].self, from: Data(json.utf8))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var out: [StoryboardPrompt.Picture] = []
+        let longSide = longSide * min(1, (10 / CGFloat(max(1, min(most, items.count)))).squareRoot())
         let figures = Dictionary(subject.figures.paper.figures.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let words = Dictionary(subject.figures.paper.translatableParagraphs().map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
         // In the order of the paper.
         for f in subject.figures.paper.figures {
             guard out.count < most, let item = items.first(where: { $0.id == f.id }) else { continue }
@@ -150,7 +156,7 @@ public final class FilmRenderer {
             let file = folder.appendingPathComponent(item.id + ".png")
             try png.write(to: file)
             let caption = figures[f.id]?.caption.map { PaperText.latex($0.text, inlineMath: subject.figures.paper.inlineMath) } ?? ""
-            out.append(.init(id: item.id, label: item.label.isEmpty ? nil : item.label, caption: caption, file: file))
+            out.append(.init(id: item.id, label: item.label.isEmpty ? nil : item.label, caption: caption, words: words[PagePictureFiles.wordsID(f.id)], file: file))
         }
         return out
     }

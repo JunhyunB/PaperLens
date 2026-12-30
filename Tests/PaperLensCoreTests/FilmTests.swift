@@ -163,6 +163,14 @@ final class FilmTests: XCTestCase {
         XCTAssertTrue(x.stdin.hasSuffix("할 일"))
     }
 
+    func testWordsInAPictureGoAlongWithIt() {
+        let paper = Paper(id: "t", source: .web, arxivId: nil, title: Paragraph(id: "p0", sentences: [Sentence(id: "p0-s1", text: "T")]), authors: [], abstract: nil, sections: [],
+                          inlineMath: [:], meta: PaperMeta(extractorVersion: "t", sourceURL: "https://example.com"))
+        let file = URL(fileURLWithPath: "/tmp/a.png")
+        let text = StoryboardPrompt.first(paper: paper, pictures: [.init(id: "web1", label: "Figure 1", caption: "Figure 1: Who needs how many.", words: "54% of people", file: file), .init(id: "web2", label: nil, caption: "", file: file)])
+        XCTAssertTrue(text.hasSuffix("1. web1 (Figure 1): Figure 1: Who needs how many.\n   그림 속 글자: 54% of people\n2. web2: \n"), text)
+    }
+
     func testEveryKindIsExplainedToTheAgent() {
         for kind in Storyboard.Kind.allCases { XCTAssertTrue(StoryboardPrompt.system.contains("- \(kind.rawValue): "), kind.rawValue) }
     }

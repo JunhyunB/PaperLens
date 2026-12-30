@@ -154,8 +154,10 @@ public enum StoryboardPrompt {
         public var id: String
         public var label: String?
         public var caption: String
+        /// The words in it, as far as the page tells.
+        public var words: String?
         public var file: URL
-        public init(id: String, label: String?, caption: String, file: URL) { self.id = id; self.label = label; self.caption = caption; self.file = file }
+        public init(id: String, label: String?, caption: String, words: String? = nil, file: URL) { self.id = id; self.label = label; self.caption = caption; self.words = words; self.file = file }
     }
 
     /// The part every call begins with.
@@ -165,7 +167,7 @@ public enum StoryboardPrompt {
         out += "\n</paper>\n\n"
         if pictures.isEmpty { return out + "이 글에는 쓸 수 있는 그림이 없다. figure 장면을 쓰지 않는다." }
         out += "붙은 그림은 이 순서다. figure에는 앞의 이름을 쓴다.\n"
-        for (i, p) in pictures.enumerated() { out += "\(i + 1). \(p.id)" + (p.label.map { " (\($0))" } ?? "") + ": \(p.caption.prefix(300))\n" }
+        for (i, p) in pictures.enumerated() { out += "\(i + 1). \(p.id)" + (p.label.map { " (\($0))" } ?? "") + ": \(p.caption.prefix(300))\n" + (p.words.map { "   그림 속 글자: \($0.prefix(700))\n" } ?? "") }
         return out
     }
 
