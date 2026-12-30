@@ -1,7 +1,7 @@
 import SwiftUI
 import PaperLensCore
 
-/// Right panel: the memos of the selected paper, and questions to an agent.
+/// Right panel: the memos of the selected paper, questions to an agent, and the summary video.
 struct NotesPanel: View {
     @EnvironmentObject var store: AppStore
     @ObservedObject var panel: PanelModel
@@ -9,7 +9,8 @@ struct NotesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PillTabs(items: [.init(value: PanelModel.Tab.memo, title: title(L("Notes"), panel.notes.memos.count)),
-                             .init(value: PanelModel.Tab.ask, title: title(L("Agent"), panel.notes.conversations.count))],
+                             .init(value: PanelModel.Tab.ask, title: title(L("Agent"), panel.notes.conversations.count))]
+                             + (store.showsFilm ? [.init(value: PanelModel.Tab.film, title: L("Video"))] : []),
                      selection: panel.tab, raised: true) { panel.tab = $0 }
                 .padding(.leading, 18)
                 .padding(.top, 4)
@@ -18,6 +19,8 @@ struct NotesPanel: View {
                 placeholder(L("Pick a paper to see its notes and questions here"))
             } else if panel.tab == .memo {
                 MemoList(panel: panel)
+            } else if panel.tab == .film {
+                FilmPanel(films: store.films)
             } else {
                 AskView(accounts: store.accounts, panel: panel)
             }

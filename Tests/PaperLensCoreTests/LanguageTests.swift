@@ -122,10 +122,11 @@ final class LanguageTests: XCTestCase {
     }
 
     /// Korean belongs in Korean.swift. The rest are names people know in Korean, instructions to a model,
-    /// the vault's own words, and tools only the developer sees.
+    /// the vault's own words, the Korean of the summary videos, and tools only the developer sees.
     func testNoKoreanInTheSource() {
         let allowed: Set<String> = ["Korean.swift", "UILanguage.swift", "TargetLanguage.swift", "TranslationPrompt.swift", "AskPrompt.swift", "MathRestorer.swift",
-                                    "VaultExporter.swift", "PaperSearch.swift", "PaperFigures.swift", "SettingsView.swift", "AppSettings.swift", "DebugHooks.swift", "CLI.swift"]
+                                    "VaultExporter.swift", "PaperSearch.swift", "PaperFigures.swift", "SettingsView.swift", "AppSettings.swift", "DebugHooks.swift", "CLI.swift",
+                                    "StoryboardPrompt.swift", "Storyboard.swift", "FilmKorean.swift"]
         var left: [String] = []
         for s in Self.sources where s.name.hasSuffix(".swift") && !allowed.contains(s.name) {
             for l in Self.literals(s.text) where l.raw.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { left.append("\(s.name): \(l.raw)") }

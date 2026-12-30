@@ -23,6 +23,7 @@ final class AppStore: ObservableObject {
                 // Another engine or model may have room: do not sit out the old one's wait.
                 if (settings.providerID, settings.claudeModel, settings.codexModel) != (oldValue.providerID, oldValue.claudeModel, oldValue.codexModel) { tryCallsNow() }
                 if settings.uiLanguage != oldValue.uiLanguage { languageChanged() }
+                if !showsFilm, panel.tab == .film { panel.tab = .memo }
             }
         }
     }
@@ -48,7 +49,9 @@ final class AppStore: ObservableObject {
     @Published var noteCounts: [String: NoteCount] = [:]
     @Published var bookmarks: [String: Bookmark] = [:]
     /// Right panel (memos and questions).
-    @Published var panelVisible = false
+    @Published var panelVisible = false { didSet { if !panelVisible { films.player.pause(); stopSample() } } }
+    /// The panel is on the video, which gets a width of its own.
+    @Published private(set) var panelShowsFilm = false
     @Published var sidebarVisible = true
     let panel = PanelModel()
     let search = LibrarySearch()
@@ -108,6 +111,8 @@ final class AppStore: ObservableObject {
     let reader = ReaderController()
     /// Pictures shown large (FigureViewer.swift).
     let figures = FigureViewer(own: false)
+    /// Summary videos (SummaryVideo.swift).
+    let films = FilmModel()
     let chat = ChatController()
     let rootDirectory: URL
     let papersDirectory: URL
@@ -155,12 +160,15 @@ final class AppStore: ObservableObject {
         }
         // Picture files the viewer had made the last time.
         try? FileManager.default.removeItem(at: rootDirectory.appendingPathComponent("viewer", isDirectory: true))
+        // Pieces of a summary video that was not finished.
+        try? FileManager.default.removeItem(at: rootDirectory.appendingPathComponent("video-work", isDirectory: true))
         do {
             readerDirectory = try ReaderBundle.install(into: rootDirectory)
         } catch {
             statusMessage = L("Couldn't set up the reader: \(error.localizedDescription)")
         }
         reader.delegate = self
+        panel.onTab = { [weak self] in self?.panelShowsFilm = $0 == .film }
         if let readerDirectory {
             reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory)
             connectChat()
@@ -1010,6 +1018,7 @@ final class AppStore: ObservableObject {
         noteCounts[id] = nil
         bookmarks[id] = nil
         askTasks[id]?.cancel()
+        films.forget(id)
         imageTasks.removeValue(forKey: id)?.cancel()
         addReports.removeValue(forKey: id)?.report(.failed(L("Deleted in the app while it was being added")))
         library.removeAll { $0.id == id }

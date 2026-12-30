@@ -18,7 +18,7 @@ public enum ReaderBundle {
         let root = try resourceURL()
         var data = Data()
         for name in ["words.js", "marks.js", "reader.js", "reader.css", "reader.html", "viewer.js", "viewer.css", "viewer.html", "drawing.css",
-                     "chat.js", "chat.css", "chat.html", "marked/marked.umd.js"] {
+                     "chat.js", "chat.css", "chat.html", "marked/marked.umd.js", "film.js", "film.css", "film.html"] {
             data.append((try? Data(contentsOf: root.appendingPathComponent(name))) ?? Data())
         }
         return String(Hashing.sha256(data).prefix(12))

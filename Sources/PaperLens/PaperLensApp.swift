@@ -52,9 +52,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         CommandInbox.shared.stop()
         AppStore.shared.accounts.cancelAll()
+        AppStore.shared.films.cancel()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A summary video goes on without a window; a click on the Dock icon brings one back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { AppStore.shared.films.job == nil }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let job = AppStore.shared.films.job, ProcessInfo.processInfo.environment["PAPERLENS_UI_PROBE"] == nil else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = L("A summary video is being made")
+        alert.informativeText = L("\(job.title)\n\nIf you quit now, it has to be made again from the start.")
+        alert.addButton(withTitle: L("Keep making it"))
+        alert.addButton(withTitle: L("Quit anyway"))
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in
@@ -146,6 +158,10 @@ struct AppCommands: Commands {
             Button(store.saveLabel) { store.saveSelected() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store.selectedID == nil || store.settings.keepFiles == "app")
+            if store.showsFilm {
+                Button(L("Summary video")) { store.toggleFilm() }
+                    .disabled(store.selectedID == nil)
+            }
             Button(L("Show in Finder")) { store.revealSelected() }
                 .disabled(store.selectedID == nil)
         }

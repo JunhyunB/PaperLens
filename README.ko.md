@@ -185,6 +185,13 @@
 
 </details>
 
+<details>
+<summary><b>Summary video.</b> A button makes a narrated video that explains the paper, in Korean. It is offered when you translate into Korean.</summary>
+
+> **요약 영상.** 위 막대의 ▶ 버튼을 누릅니다. 고른 AI(Claude 또는 Codex)가 대본을 쓰고, 이 Mac의 웹 화면이 그리고, Hugging Face의 음성 모델이 읽습니다. [`uv`](https://docs.astral.sh/uv/)가 필요하고, 처음 한 번 음성 도구(약 0.5GB)와 음성 모델(3.1GB, ZONOS3는 1.4GB)을 받습니다. 영상은 글 옆 패널에서 재생합니다.
+
+</details>
+
 ## 4&ensp;Inputs
 
 <details>

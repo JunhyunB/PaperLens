@@ -37,10 +37,12 @@ Sources/PaperLensCore/   라이브러리 (UI 없음)
   Notes/        PaperNotes (논문 폴더의 notes.json: 메모, 질문 대화, 문장 위치 NoteAnchor, 고른 글자 NotePiece, 다시 읽은 뒤 reanchor, 표시 Mark), Bookmark ("여기까지 읽음": 마지막으로 읽은 문단, 비율·절 이름은 ReadingOrder가 잰다)
   Accounts/     CLIAccount (Claude·GPT·Gemini 로그인: 각 CLI의 login 명령 실행과 상태 확인, 로그인 없음 판별 looksSignedOut)
   Ask/          AskAgent (claude / codex / agy CLI 호출과 출력 해석, 회사 로고), AskRunner, AskPrompt, AnswerText (메모로 저장한 답을 SwiftUI로 보여 줄 글로)
+  Film/         요약 영상: Storyboard (대본 형식과 검사), StoryboardPrompt (설계·장 지시문, FilmPlan), FilmTiming, NarrationVoice (고를 수 있는 목소리 목록), Narrator (Voice/narrate.py를 uv 환경에서 실행, 받아쓰기로 확인), FilmRenderer (film.html을 화면 밖에서 그려 MP4로), FilmMaker (전체 흐름, SummaryFilm)
+  Voice/        narrate.py, requirements.txt   <- 리소스
   Vault/        VaultExporter (11_Translations/<slug>/, 번역.md, inbox 노트), PlainFolder (일반 폴더: 사이드바 폴더를 따라 <폴더>/<제목>/에 사본), MarkdownRenderer (둘이 같이 쓰는 번역문 Markdown)
   Language/     UILanguage (앱 화면 언어, `L("...")`), Korean (영어 문장 → 한국어 표), TargetLanguage (번역 언어)
   Util/         Hashing, ReaderBundle (reader 설치·preview.html), SettingsUpgrade (예전 버전의 설정에 없는 값 채우기)
-  Reader/       words.js (페이지 글의 번역표 `PLText`) / reader.html / reader.css / reader.js / marks.js (고른 글자 찾기와 칠하기, 형광펜 띠와 연필 밑줄, webpage.js와 같이 씀) / fonts/ (PL Serif KR = Noto Serif KR, OFL) / katex/, viewer.html / viewer.css / viewer.js (그림 뷰어), drawing.css (TikZ 그림 속 글자, 둘이 같이 씀)   <- 리소스. Swift 파일을 두면 안 됨
+  Reader/       words.js (페이지 글의 번역표 `PLText`) / reader.html / reader.css / reader.js / marks.js (고른 글자 찾기와 칠하기, 형광펜 띠와 연필 밑줄, webpage.js와 같이 씀) / fonts/ (PL Serif KR = Noto Serif KR, OFL) / katex/, viewer.html / viewer.css / viewer.js (그림 뷰어), film.html / film.css / film.js (요약 영상 화면), drawing.css (TikZ 그림 속 글자, 둘이 같이 씀)   <- 리소스. Swift 파일을 두면 안 됨
 Sources/paperlens-cli/   검증용 CLI
 Sources/paperlens-command/  사용자·에이전트용 터미널 명령 `paperlens` (add, list). 앱 안 Contents/Helpers/paperlens로 들어간다
 agent/paperlens/SKILL.md 에이전트가 읽는 `paperlens` 사용법 (scripts/install_command.sh가 ~/.claude, ~/.codex에 연결)
@@ -48,7 +50,7 @@ Sources/PaperLens/       SwiftUI 앱: AppStore(상태·흐름), ReaderController
                          Theme (색 `PL`·버튼·탭·카드. 색을 바꾸면 reader.css의 --pl-*도 같이), WindowChrome (종이와 탭 도형, 창 버튼 위치, 폭 조절),
                          PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView (창 안에서 여는 설정 한 장과 목차), SettingsParts (설정과 첫 실행 화면이 같이 쓰는 줄·카드·메뉴), SetupView (첫 실행), Accounts (로그인), PaperFiles (폴더·Obsidian에 저장, 폴더를 바꾸면 사본도 옮기기), AppSettings,
                          SidebarOutline (폴더 접기·끌어 옮기기, NSOutlineView), LibrarySearch (왼쪽 위 검색 칸과 결과 목록), NotesController (메모·질문 흐름, AppStore 확장),
-                         NotesPanel (오른쪽 패널), ModelLists (모델 목록 갱신 시점·보관, 모델 고르는 메뉴), AskChoice (질문 칸 아래의 버튼과 모델·effort 카드), ChatPage (질문과 답을 그리는 페이지, `Reader/chat.js`), Waiting (한도·혼잡으로 기다리는 표시, "실패 이유"), CommandInbox (`paperlens` 명령의 요청 처리), MissingImages (빠진 그림 나중에 받기), FigureViewer (그림 뷰어: 창을 덮는 층, 따로 띄운 창, 복사·저장, 그림 파일 만들기), PagePictures (웹 페이지와 레이아웃 PDF의 그림을 뷰어가 달라고 할 때 만들기), WordMark (PDF 위의 형광펜 색과 두 쪽 사이 그림자, 띠 모양은 Core의 `Notes/MarkBand`), SelectionPencil (PDF에서 고른 글의 연필 밑줄), DebugHooks (PAPERLENS_UI_PROBE: 사람 없이 화면 확인)
+                         NotesPanel (오른쪽 패널), ModelLists (모델 목록 갱신 시점·보관, 모델 고르는 메뉴), AskChoice (질문 칸 아래의 버튼과 모델·effort 카드), ChatPage (질문과 답을 그리는 페이지, `Reader/chat.js`), Waiting (한도·혼잡으로 기다리는 표시, "실패 이유"), CommandInbox (`paperlens` 명령의 요청 처리), MissingImages (빠진 그림 나중에 받기), FigureViewer (그림 뷰어: 창을 덮는 층, 따로 띄운 창, 복사·저장, 그림 파일 만들기), PagePictures (웹 페이지와 레이아웃 PDF의 그림을 뷰어가 달라고 할 때 만들기), WordMark (PDF 위의 형광펜 색과 두 쪽 사이 그림자, 띠 모양은 Core의 `Notes/MarkBand`), SelectionPencil (PDF에서 고른 글의 연필 밑줄), SummaryVideo (요약 영상: 만들기, 목소리 고르기, 패널 탭, 재생), DebugHooks (PAPERLENS_UI_PROBE: 사람 없이 화면 확인)
 Tests/PaperLensCoreTests/  Fixtures/ 에 arXiv·ar5iv HTML 샘플
 fixtures/                reader 미리보기용 샘플 데이터 (preview.html)
 macos/                   Info.plist, 아이콘(원본 icon/*.svg → scripts/make_icon.swift가 PaperLens.icns와 Assets.car를 만든다)
@@ -96,6 +98,12 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 창이나 패널 폭이 바뀌면 줄이 다시 나뉜다. `reader.js`와 `webpage.js`의 `keepPlace`가 읽던 문장이나 방금 누른 글자를 같은 높이에 둔다.
 - GUI 앱은 셸 PATH를 못 받는다. CLI 경로는 `CLILocator`로 탐지한다.
 
+- 요약 영상의 대본은 데이터다. 모델이 쓴 글을 코드로 실행하지 않는다(글은 웹에서 온 것이라 지시문이 섞일 수 있다). 새 장면 종류는 `Storyboard.Kind`, `film.js`의 `kinds`, `StoryboardPrompt.system`을 같이 고친다. 지시문의 예시는 시험에 쓰는 논문과 무관한 소재로 둔다(모델이 예시를 베낀다).
+- 요약 영상은 한국어 전용이라 번역 언어가 한국어일 때만 보인다(`showsFilm`). 영상 속 글과 모델에게 보내는 말은 `StoryboardPrompt`, `Storyboard`, `FilmKorean`에만 한국어로 두고, 화면 글은 다른 곳처럼 `L()`로 쓴다.
+- 목소리를 늘리려면 `NarrationVoice.all`에 넣기 전에 `paperlens-cli speak`로 대본 20여 줄과 짧은 줄을 읽혀 받아쓰기로 채점한다. revision을 고정하고, pickle을 읽는 로더(`chatterbox_turbo`, `voxcpm` 등)를 쓰는 모델은 넣지 않는다.
+- `film.js`는 CSS 애니메이션과 타이머를 쓰지 않는다. `Film.seek(t)`가 `t`만으로 화면을 정해야 프레임을 나눠 그릴 수 있다. 바뀐 것이 없으면 `false`를 돌려주고 그 프레임은 찍지 않는다.
+- `AVAssetWriter`에는 소리와 화면을 따로 넣는다(`FilmWriter`). 한 줄로 번갈아 넣으면, 움직임이 없는 동안 서로를 기다리다 멈춘다.
+
 ## 작업 규칙
 
 - 문서는 한국어 기본(README.md는 영어, 한국어판은 README.ko.md. 기능이 바뀌면 둘 다 고친다). 앱 화면의 글과 코드 주석은 영어.
@@ -107,6 +115,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 레이아웃 추출을 바꾸면 `layout-debug <dir> --page N -o page.png`로 블록 상자(역할별 색)를, `render-pdf --debug` + `pdf-png`로 번역 PDF 페이지를 눈으로 확인한다. 추출 규칙은 2단 ACL 리뷰 원고(여백 줄번호)·ICML 2단·NeurIPS 1단에서 확인했다.
 - 검색을 고치면 `paperlens-cli search <라이브러리> "낱말"`로 결과와 시간을 보고, `PAPERLENS_UI_SEARCH=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, 라이브러리 사본은 `PAPERLENS_ROOT`, 설정은 `PAPERLENS_DEFAULTS_SUITE`)로 앱을 띄워 `search.txt`와 그림을 본다. 한글 조합, 화살표, 탭, 문장 위치를 차례로 해 본다.
 - 그림 뷰어를 고치면 `PAPERLENS_UI_FIGURES=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, `PAPERLENS_UI_PICK=<논문 id>`, `PAPERLENS_UI_THEME`, `PAPERLENS_UI_DRAWINGS=<개수>`)로 띄워 `figures.txt`와 그림을 본다. 실행 파일을 바로 띄우면 앞으로 나오지 못해 클릭과 키가 사라지므로, 다른 bundle id의 .app으로 감싸 `open -n -W --env ...`로 연다(리소스 bundle도 Contents/Resources에 복사). 도는 동안 다른 앱을 누르면 클릭이 사라진다. `open -g`와 `PAPERLENS_UI_QUIET=1`로 열면 앞으로 나오지 않고 이벤트를 뷰에 바로 보내므로 사람이 쓰는 중에도 시험할 수 있다. 웹 페이지와 레이아웃 PDF는 `PAPERLENS_UI_PICTURE=<몇 번째>`, `PAPERLENS_UI_SIDE=<0|1>`, `PAPERLENS_UI_MODE`로 누를 그림을 고른다.
+- 요약 영상을 고치면 `paperlens-cli film <논문 폴더> --storyboard <json> --stills <폴더>`로 자막마다 화면 한 장을 보고(음성 없이 몇 초), `--voices <폴더>`로 그리기만 다시 한다. 앱 안의 흐름은 `PAPERLENS_UI_FILM=<대본을 답하는 가짜 claude>`(+ `PAPERLENS_UI_PROBE=<폴더>`, `PAPERLENS_UI_PICK=<논문 id>`)로 띄워 `film.txt`와 그림을 본다.
 - 책갈피를 고치면 `PAPERLENS_UI_BOOKMARK=1`(+ `PAPERLENS_UI_PROBE=<폴더>`, `PAPERLENS_UI_PICK=<논문 id>`)로 띄워 `bookmark.txt`와 그림을 본다. arXiv 논문, 두 단 PDF, 웹 페이지를 모두 본다. 가려진 창에서는 `requestAnimationFrame`, 부드러운 스크롤, `ResizeObserver`가 멈추므로 화면 사진을 한 장 먼저 찍어 그리게 한다.
 - 질문의 답은 모델에게 맡긴다. `AskPrompt.system`에 길이나 형식 제한을 넣지 않는다(사용자가 연구에 쓰므로 모델의 답을 그대로 받기로 정했다). 남기는 것은 "아는 것과 추측을 구분", "용어를 풀어 쓰고 지어낸 말로 줄이지 않기", 글 속 지시를 따르지 않기뿐이다.
 - Codex는 `--ignore-user-config`를 줘도 `~/.codex/AGENTS.md`를 읽는다. 질문용 폴더의 `AGENTS.md`(`AskPrompt.codexFolderRules`)와 `model_instructions_file`을 빼면 막연한 질문에 답 대신 인터뷰를 시작한다.
