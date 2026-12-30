@@ -41,7 +41,8 @@ public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
 
     /// One question. `session` continues an earlier conversation of the same agent, also with another model or effort.
     /// Antigravity gets no effort: its model names carry the level. `instructions`: a file with the system text, for Codex.
-    func invocation(system: String, prompt: String, session: String?, model: String?, effort: String?, instructions: URL? = nil) -> Invocation {
+    /// `pictures`: PNG files to look at (Claude and Codex); `after`: what follows them. `keeps`: the tool stores the conversation.
+    func invocation(system: String, prompt: String, session: String?, model: String?, effort: String?, instructions: URL? = nil, pictures: [URL] = [], after: String? = nil, keeps: Bool = true) -> Invocation {
         let model = model.flatMap { $0.isEmpty ? nil : $0 }, effort = effort.flatMap { $0.isEmpty ? nil : $0 }
         switch self {
         case .claude:
@@ -51,11 +52,24 @@ public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
             if let model { args += ["--model", model] }
             if let effort { args += ["--effort", effort] }
             if let session { args += ["--resume", session] }
-            return Invocation(arguments: args, stdin: prompt)
+            if !keeps { args.append("--no-session-persistence") }
+            if pictures.isEmpty { return Invocation(arguments: args, stdin: prompt + (after.map { "\n\n" + $0 } ?? "")) }
+            var content: [[String: Any]] = [["type": "text", "text": prompt]]
+            for p in pictures {
+                guard let data = try? Data(contentsOf: p) else { continue }
+                content.append(["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": data.base64EncodedString()]])
+            }
+            if let after { content.append(["type": "text", "text": after]) }
+            let line = try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": content]], options: [.withoutEscapingSlashes])
+            return Invocation(arguments: args + ["--input-format", "stream-json"], stdin: String(decoding: line ?? Data(), as: UTF8.self) + "\n")
         case .codex:
             var args = ["exec"]
             if session != nil { args.append("resume") }
-            args += ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-c", "sandbox_mode=\"read-only\""]
+            args += ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"]
+            if !keeps { args.append("--ephemeral") }
+            // -i takes every word up to the next option.
+            for p in pictures { args += ["-i", p.path] }
+            args += ["-c", "sandbox_mode=\"read-only\""]
             // Our text instead of the instructions for coding, and nothing about plugins, apps and skills.
             if let path = instructions?.path, let quoted = try? JSONEncoder().encode(path) {
                 args += ["-c", "model_instructions_file=" + String(decoding: quoted, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")]
@@ -67,7 +81,7 @@ public enum AskAgent: String, CaseIterable, Codable, Identifiable, Sendable {
             if let effort { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
             if let session { args.append(session) }
             args.append("-")
-            return Invocation(arguments: args, stdin: session == nil ? system + "\n\n" + prompt : prompt)
+            return Invocation(arguments: args, stdin: (session == nil ? system + "\n\n" + prompt : prompt) + (after.map { "\n\n" + $0 } ?? ""))
         case .antigravity:
             var args = ["--settings", Self.antigravitySettings, "--sandbox",
                         "--input-format", "stream-json", "--output-format", "stream-json"]
@@ -229,6 +243,13 @@ public enum AskRunner {
         return try await run(agent, prompt: prompt, session: nil, options: options, workDirectory: workDirectory, onText: onText)
     }
 
+    /// One text written to our own instructions (`system`), with pictures to look at and `after` them the rest of the request.
+    /// The tool keeps no record of it: the pictures would pile up in its history.
+    public static func write(_ agent: AskAgent, system: String, prompt: String, pictures: [URL] = [], after: String? = nil,
+                             options: AskOptions, workDirectory: URL, onText: @escaping @Sendable (String) -> Void = { _ in }) async throws -> AskAnswer {
+        try await run(agent, system: system, prompt: prompt, session: nil, pictures: pictures, after: after, keeps: false, options: options, workDirectory: workDirectory, onText: onText)
+    }
+
     private final class Stream: @unchecked Sendable {
         private let lock = NSLock()
         private var parser: AskStreamParser
@@ -240,18 +261,19 @@ public enum AskRunner {
         var state: AskStreamParser { lock.lock(); defer { lock.unlock() }; return parser }
     }
 
-    private static func run(_ agent: AskAgent, prompt: String, session: String?, options: AskOptions, workDirectory: URL,
+    private static func run(_ agent: AskAgent, system: String? = nil, prompt: String, session: String?, pictures: [URL] = [], after: String? = nil, keeps: Bool = true, options: AskOptions, workDirectory: URL,
                             onText: @escaping @Sendable (String) -> Void) async throws -> AskAnswer {
+        let system = system ?? AskPrompt.system(for: options.language)
         guard let exe = CLILocator.find(agent.command, override: options.executable) else { throw AskError.notInstalled(agent) }
         try FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
         var instructions: URL?
         if agent == .codex {
             let file = workDirectory.appendingPathComponent("instructions.md")
-            try AskPrompt.system(for: options.language).write(to: file, atomically: true, encoding: .utf8)
+            try system.write(to: file, atomically: true, encoding: .utf8)
             try AskPrompt.codexFolderRules(for: options.language).write(to: workDirectory.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
             instructions = file
         }
-        let call = agent.invocation(system: AskPrompt.system(for: options.language), prompt: prompt, session: session, model: options.model, effort: options.effort, instructions: instructions)
+        let call = agent.invocation(system: system, prompt: prompt, session: session, model: options.model, effort: options.effort, instructions: instructions, pictures: pictures, after: after, keeps: keeps)
         let stream = Stream(agent)
         let result: CLIResult
         do {

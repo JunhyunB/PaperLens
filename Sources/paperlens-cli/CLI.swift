@@ -1,6 +1,7 @@
 import Foundation
 import PDFKit
 import AppKit
+import AVFoundation
 import PaperLensCore
 
 @main
@@ -34,6 +35,8 @@ struct CLI {
             case "search": await runSearch(args)
             case "layout-figures": try runLayoutFigures(args)
             case "fetch-images": try await runFetchImages(args)
+            case "film": try await runFilm(args)
+            case "speak": try await runSpeak(args)
             default: usage(); exit(2)
             }
         } catch {
@@ -68,6 +71,9 @@ struct CLI {
           ask <dir> "질문" ["이어서 질문"...] [--agent claude|codex|antigravity] [--sentence p9-s3] [--model M]
                                                                            앱의 질문 패널과 같은 경로로 물어보기
           search <library-root> "검색어"... [--limit N]                    앱의 논문 검색과 같은 결과 (임시 라이브러리로)
+          film <dir> [--storyboard <json>] [--script-only] [--length brief|full|deep] [--voice <id>] [--agent claude|codex] [--model M] [--effort E] [--stills <폴더>] [-o <mp4>] [--library <폴더>]
+                                                                           앱의 요약 영상과 같은 경로. --stills: 자막마다 화면 한 장. 대본은 <mp4 옆>.json
+          speak <lines.json> -o <폴더> [--voice <id>] [--library <폴더>]     [["이름", "읽을 글"], ...]를 요약 영상의 목소리로 읽는다 (다시 읽기 포함)
           fetch-images <dir>... [--vault <vault>]                          가져올 때 빠진 그림만 다시 받기 (arXiv 논문). vault에 내보낸 사본에도 넣는다
         """)
     }
@@ -128,13 +134,112 @@ struct CLI {
         }
     }
 
+    /// A summary video without the app: script, voice, pictures. `--storyboard` skips the agent; `--stills` writes one PNG
+    /// for each caption (with guessed lengths, so without the voice).
+    @MainActor
+    static func runFilm(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first, let agent = AskAgent(rawValue: opts.values["agent"] ?? "claude") else { usage(); exit(2) }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let fm = FileManager.default, dir = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        let doc = try PaperDocument.load(from: dir)
+        let library = opts.values["library"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? fm.temporaryDirectory.appendingPathComponent("paperlens-film", isDirectory: true)
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+        let out = URL(fileURLWithPath: opts.values["out"] ?? dir.appendingPathComponent("summary.mp4").path)
+        let renderer = FilmRenderer(reader: try ReaderBundle.install(into: library), root: URL(fileURLWithPath: "/", isDirectory: true))
+        var figures = (document: doc.figuresOnly(in: dir), base: dir)
+        if doc.paper.meta.layoutPath != nil, let pdf = PDFDocument(url: dir.appendingPathComponent("paper.pdf")) {
+            let folder = library.appendingPathComponent("cut/\(UUID().uuidString)", isDirectory: true), found = LayoutFigures.find(in: try LayoutModel.load(from: dir), pdf: pdf)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for f in found { try LayoutFigures.cut(f, from: pdf, to: folder.appendingPathComponent(f.path)) }
+            figures = (doc.pictures(of: found), folder)
+        }
+        let subject = FilmRenderer.Subject(paper: doc.paper, figures: figures.document, base: figures.base)
+        final class Clock: @unchecked Sendable { var at = Date(); var last = "" }
+        let clock = Clock()
+        setlinebuf(stdout)
+        let say: @Sendable (FilmMaker.Step) -> Void = { step in
+            let done: String
+            switch step {
+            case .voice(.speaking(let n, let of)): done = n == of ? "voice \(n)/\(of)" : ""
+            case .drawing(let p): done = p == 0 ? "drawing" : p == 1 ? "drawn" : ""
+            case .correcting(let what): done = "correcting\n" + what.map { "          - " + $0 }.joined(separator: "\n")
+            default: done = "\(step)"
+            }
+            guard !done.isEmpty, done != clock.last else { return }
+            print(String(format: "%6.1fs  %@", Date().timeIntervalSince(clock.at), done))
+            clock.last = done
+        }
+        let work = library.appendingPathComponent("video-work/\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        let board: Storyboard
+        if let file = opts.values["storyboard"] {
+            board = try Storyboard.read(String(contentsOfFile: file, encoding: .utf8))
+            let ids = Set(try await renderer.pictures(of: subject, into: work.appendingPathComponent("figures")).map(\.id))
+            let problems = board.problems(known: Storyboard.numbers(of: doc.paper), figures: ids)
+            for p in try await problems + (problems.contains(where: \.drops) ? [] : renderer.problems(of: board, subject)) { print("  고칠 곳: \(p.text)\(p.drops ? "  [장면 빠짐]" : "")") }
+        } else {
+            let maker = FilmMaker(library: library, reader: library.appendingPathComponent("reader"), root: URL(fileURLWithPath: "/"))
+            let made = try await maker.script(doc.paper, subject, length: FilmLength(rawValue: opts.values["length"] ?? "full") ?? .full, agent: agent, options: AskOptions(model: opts.values["model"], effort: opts.values["effort"], timeout: 1800), renderer: renderer, work: work, onStep: say)
+            board = made.0
+            for line in maker.log { print("          · \(line)") }
+            try JSONCoding.encoder.encode(board).write(to: out.deletingPathExtension().appendingPathExtension("json"))
+            print(String(format: "%6.1fs  대본 %@: 장면 %d, 줄 %d (%@)", Date().timeIntervalSince(clock.at), made.model ?? "-", board.scenes.count, board.spoken.count, board.scenes.map(\.kind.rawValue).joined(separator: " ")))
+        }
+        if let folder = opts.values["stills"].map({ URL(fileURLWithPath: $0, isDirectory: true) }) {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let timing = FilmTiming(board, seconds: board.spoken.map { Double($0.count) / 6.4 })
+            for (i, image) in try await renderer.stills(of: board, subject, timing: timing).enumerated() {
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(String(format: "%03d.png", i + 1)))
+            }
+            print("화면 \(timing.voices.count)장: \(folder.path)")
+        }
+        if opts.flags.contains("script-only") || opts.values["stills"] != nil && opts.values["out"] == nil { return }
+        // --voices: the recordings of an earlier run (--keep-voice), to look at the pictures again without speaking.
+        if let folder = opts.values["voices"].map({ URL(fileURLWithPath: $0, isDirectory: true) }) {
+            let files = board.spoken.indices.map { folder.appendingPathComponent("line\($0 + 1).0.wav") }
+            let timing = FilmTiming(board, seconds: try files.map { let f = try AVAudioFile(forReading: $0); return Double(f.length) / f.fileFormat.sampleRate })
+            say(.drawing(0))
+            try await renderer.film(board, subject, timing: timing, voices: files, to: out) { say(.drawing($0)) }
+            print(String(format: "%6.1fs  %@ (%.1f초)", Date().timeIntervalSince(clock.at), out.path, timing.duration))
+            return
+        }
+        let voice = NarrationVoice.named(opts.values["voice"] ?? "")
+        let timing = try await FilmMaker.film(board, subject, renderer: renderer, narrator: Narrator(directory: library.appendingPathComponent("voice"), voice: voice), work: work, to: out, onStep: say)
+        let record = SummaryFilm(madeAt: Date(), seconds: timing.duration, agent: agent.rawValue, model: opts.values["model"], voice: voice.title, storyboard: board, starts: timing.voices)
+        try JSONCoding.encoder.encode(record).write(to: out.deletingPathExtension().appendingPathExtension("record.json"))
+        if opts.flags.contains("keep-voice") { try? fm.removeItem(at: out.deletingPathExtension()); try fm.copyItem(at: work.appendingPathComponent("voice"), to: out.deletingPathExtension()) }
+        print(String(format: "%6.1fs  %@ (%.1f초)", Date().timeIntervalSince(clock.at), out.path, timing.duration))
+    }
+
+    /// The lines read by the voice of summary videos, one file each (`<folder>/<id>.<name>.wav`).
+    static func runSpeak(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first, let out = opts.values["out"] else { usage(); exit(2) }
+        let lines = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let fm = FileManager.default, voice = NarrationVoice.named(opts.values["voice"] ?? "")
+        let library = opts.values["library"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? fm.temporaryDirectory.appendingPathComponent("paperlens-film", isDirectory: true)
+        let folder = URL(fileURLWithPath: out, isDirectory: true), work = folder.appendingPathComponent("takes-\(voice.id)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let started = Date()
+        let read = try await Narrator(directory: library.appendingPathComponent("voice"), voice: voice).read(lines.map { $0[1] }, into: work) { _ in }
+        for (line, take) in zip(lines, read) {
+            let to = folder.appendingPathComponent("\(voice.id).\(line[0]).wav")
+            try? fm.removeItem(at: to)
+            try fm.copyItem(at: take.file, to: to)
+        }
+        print(String(format: "%@: %d lines, %.1f s of audio in %.1f s", voice.id, read.count, read.map(\.seconds).reduce(0, +), Date().timeIntervalSince(started)))
+    }
+
     // MARK: Options
 
     struct Opts {
         var positional: [String] = []
         var flags: Set<String> = []
         var values: [String: String] = [:]
-        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "lang", "mode", "vault", "page", "scale", "y", "batch", "width", "height", "agent", "sentence"]
+        static let valued: Set<String> = ["limit", "provider", "model", "concurrency", "out", "timeout", "effort", "lang", "mode", "vault", "page", "scale", "y", "batch", "width", "height", "agent", "sentence", "storyboard", "stills", "library", "length", "voices", "voice"]
 
         init(_ args: [String]) {
             var i = 0

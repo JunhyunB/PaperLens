@@ -18,7 +18,7 @@ let package = Package(
         .target(
             name: "PaperLensCore",
             dependencies: ["SwiftSoup"],
-            resources: [.copy("Reader"), .copy("Logos")]
+            resources: [.copy("Reader"), .copy("Logos"), .copy("Voice")]
         ),
         .executableTarget(
             name: "paperlens-cli",

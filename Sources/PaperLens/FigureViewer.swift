@@ -392,7 +392,7 @@ struct FigurePage: NSViewRepresentable {
 }
 
 /// The app window behind the picture, out of focus and dark.
-private struct DarkGround: View {
+struct DarkGround: View {
     private struct Blur: NSViewRepresentable {
         func makeNSView(context: Context) -> NSVisualEffectView {
             let v = NSVisualEffectView()

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import PDFKit
 import SwiftUI
 import WebKit
@@ -29,6 +30,7 @@ enum DebugHooks {
         if env["PAPERLENS_UI_FIGURES"] == "1" { figuresTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_BOOKMARK"] == "1" { bookmarkTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_MARKS"] == "1" { marksTour(into: dir, store: store); return }
+        if let claude = env["PAPERLENS_UI_FILM"] { filmTour(into: dir, claude: claude, store: store); return }
         if let claude = env["PAPERLENS_UI_CHAT"] { chatTour(into: dir, claude: claude, store: store); return }
         if let claude = env["PAPERLENS_UI_ASKCHOICE"] { askTour(into: dir, claude: claude, store: store); return }
         if let fakes = env["PAPERLENS_UI_ACCOUNTS"], !fakes.isEmpty { accountsTour(into: dir, fakes: URL(fileURLWithPath: fakes), store: store); return }
@@ -1211,6 +1213,99 @@ enum DebugHooks {
             store.chooseToAsk(.claude, model: ""); store.chooseAskEffort("", of: .claude); note("back"); AppSettings.defaults.set(368.0, forKey: "paperlens.panelWidth")
             lines.append("kept: " + store.panel.notes.conversations.flatMap(\.messages).map { "\($0.role.rawValue) \($0.model ?? "-") \($0.effort ?? "-") \($0.text.prefix(30)) \($0.error ?? "")" }.joined(separator: " / "))
             try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("ask.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+
+    /// PAPERLENS_UI_FILM=<stand-in claude that answers with a storyboard, or "real">: a summary video from the button to the
+    /// picture that plays, and how long the app stands still meanwhile. PAPERLENS_UI_PICK=<paper>, PAPERLENS_UI_VOICE=<voice id>.
+    /// PAPERLENS_UI_DO=sample (the voice's "들어 보기"), cancel (while
+    /// the voice reads), quit (the same, by ending the app), delete (the paper goes) or close (the panel is closed meanwhile),
+    /// closewindow (ends the app by its window, to see it start again).
+    /// The window stays off the screen.
+    private static func filmTour(into dir: URL, claude: String, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        var lines: [String] = [], stage = "start", stands: [String: Double] = [:], beat = Date()
+        let began = Date()
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) { _ = captureWindow(window, to: dir.appendingPathComponent("film-\(name).png")) }
+        func note(_ what: String) {
+            lines.append(String(format: "%6.1f  ", -began.timeIntervalSinceNow) + what)
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("film.txt"), atomically: true, encoding: .utf8)
+        }
+        let clock = Timer(timeInterval: 0.005, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let gap = -beat.timeIntervalSinceNow
+                beat = Date()
+                stands[stage] = max(stands[stage] ?? 0, gap)
+                if gap > 0.15 { note(String(format: "stood still for %.0f ms", gap * 1000)) }
+            }
+        }
+        RunLoop.main.add(clock, forMode: .common)
+        func key(_ code: UInt16) {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+        }
+        Task { @MainActor in
+            if claude != "real" { store.settings.claudePath = claude }
+            // No copy of the test paper goes to a folder or a vault.
+            store.settings.keepFiles = "app"; store.settings.autoExport = false; store.settings.vaultPath = ""; store.settings.setupDone = true; store.showSetup = false
+            store.settings.theme = ProcessInfo.processInfo.environment["PAPERLENS_UI_THEME"] ?? "light"; store.applyTheme()
+            window.setContentSize(NSSize(width: 1360, height: 880))
+            window.setFrameOrigin(NSPoint(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 4000) + 200, y: 100))
+            store.selectedID = (store.library.first { $0.id.contains(ProcessInfo.processInfo.environment["PAPERLENS_UI_PICK"] ?? "") } ?? store.library.first)?.id
+            let what = ProcessInfo.processInfo.environment["PAPERLENS_UI_DO"] ?? ""
+            await wait(2); shot("0-button")
+            if what == "closewindow" { note("closes the window"); window.performClose(nil); return }
+            guard let id = store.selectedID else { note("no paper"); exit(1) }
+            store.toggleFilm(); await wait(0.8); if let v = ProcessInfo.processInfo.environment["PAPERLENS_UI_VOICE"] { store.settings.filmVoice = v; await wait(0.4) }
+            note("panel \(store.panelVisible && store.panel.tab == .film ? "open" : "closed"), voice \(store.filmVoice.id), needs \(store.needs(of: store.filmVoice) ?? "nothing")"); shot("1-panel")
+            if what == "sample" {
+                store.playSample(of: store.filmVoice)
+                var seen = ""
+                for _ in 0..<1200 {
+                    let now = store.films.sample.map { $0.playing ? "playing" : "\($0.step.map { "\($0)" } ?? "-")" } ?? (store.films.sampleTrouble ?? "idle")
+                    let kind = String(now.prefix { $0 != "(" })
+                    if kind != seen { seen = kind; note(now); shot("sample-" + kind.filter(\.isLetter).prefix(20)) }
+                    if store.films.sample?.playing == true || store.films.sampleTrouble != nil { break }
+                    await wait(0.25)
+                }
+                await wait(1.5); note("sample \(store.films.sample?.playing == true ? "playing, " + String(format: "%.1f s", store.films.speaker?.duration ?? 0) : "not playing")"); shot("sample-end")
+                exit(0)
+            }
+            if store.films.film == nil || ProcessInfo.processInfo.environment["PAPERLENS_UI_FILM_AGAIN"] == "1" { store.makeFilm(id); await wait(0.5) }
+            while let job = store.films.job {
+                let name = String("\(job.step)".prefix { $0 != "(" }) + ("\(job.step)".contains("speaking") ? " speaking" : "")
+                if name != stage { stage = name; note("\(job.step)"); await wait(1.2); shot("2-" + name.replacingOccurrences(of: " ", with: "-")) }
+                if case .voice(.speaking(let n, _)) = job.step, n >= 2, !what.isEmpty {
+                    switch what {
+                    case "cancel": store.films.cancel()
+                    case "quit": note("quits"); NSApp.terminate(nil); return
+                    case "delete": store.remove(id)
+                    default: if store.panelVisible { store.panelVisible = false; note("closed the panel"); await wait(0.5); shot("2-closed") }
+                    }
+                    if what == "cancel" || what == "delete" {
+                        await wait(4)
+                        note("\(what): job \(store.films.job == nil ? "gone" : "still there"), message \(store.statusMessage ?? "-")")
+                        exit(0)
+                    }
+                }
+                await wait(0.1)
+            }
+            stage = "playing"
+            if what == "close" { await wait(0.5); note("done behind the paper: \(store.statusMessage ?? "-"), new \(store.films.fresh.contains(id))"); shot("2-ready"); store.toggleFilm(); await wait(0.3) }
+            guard let film = store.films.film else { note("no video: \(store.films.trouble[id]?.text ?? "-")"); shot("3-failed"); exit(1) }
+            note(String(format: "made: %.1f s, %d scenes, %d lines, %@", film.seconds, film.storyboard.scenes.count, film.storyboard.spoken.count, film.model ?? "-"))
+            store.films.player.play(); await wait(2.5)
+            let a = store.films.player.currentTime().seconds; await wait(1); let b = store.films.player.currentTime().seconds
+            note(String(format: "plays: %.2f -> %.2f", a, b)); shot("3-playing")
+            await store.films.player.seek(to: CMTime(seconds: film.seconds * 0.4, preferredTimescale: 600)); await wait(2.2)
+            note(String(format: "sought to %.0f%%: %.1f s", 40.0, store.films.player.currentTime().seconds)); shot("4-later")
+            store.films.enlarge(true); await wait(1); shot("5-large"); key(49); await wait(0.5); note("large, space: \(store.films.player.timeControlStatus == .paused ? "paused" : "still playing")")
+            key(53); await wait(0.6); note("esc: \(store.films.isLarge ? "still large" : "beside the text again")")
+            store.panel.tab = .memo; await wait(0.6); shot("6-memo"); store.films.player.play(); store.toggleFilm(); await wait(0.6)
+            store.toggleFilm(); await wait(0.6); note("button again: panel \(store.panelVisible ? "open" : "closed"), \(store.films.player.timeControlStatus == .paused ? "paused" : "still playing")"); shot("7-closed")
+            note("longest standstill: " + stands.sorted { $0.key < $1.key }.map { String(format: "%@ %.0f ms", $0.key, $0.value * 1000) }.joined(separator: ", "))
             exit(0)
         }
     }

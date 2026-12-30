@@ -12,9 +12,10 @@ struct NoteCount: Hashable {
 /// only, not the sidebar or the reader.
 @MainActor
 final class PanelModel: ObservableObject {
-    enum Tab: Hashable { case memo, ask }
+    enum Tab: Hashable { case memo, ask, film }
 
-    @Published var tab: Tab = .memo
+    @Published var tab: Tab = .memo { didSet { if tab != oldValue { onTab(tab) } } }
+    var onTab: (Tab) -> Void = { _ in }
     @Published var paperID: String?
     @Published var notes = PaperNotes()
     /// The conversation on screen; nil = a new question that has not been sent yet.

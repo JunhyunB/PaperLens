@@ -43,6 +43,14 @@ struct AppSettings: Codable, Equatable {
     var askAntigravityModel = ""
     var askClaudeEffort = ""
     var askCodexEffort = "low"
+    /// Summary videos: who writes them ("" = the agent of the questions), and a model and effort per agent, apart from the questions.
+    var filmAgent = ""
+    var filmClaudeModel = ""
+    var filmCodexModel = ""
+    var filmClaudeEffort = ""
+    var filmCodexEffort = ""
+    /// Who reads them (`NarrationVoice.id`).
+    var filmVoice = NarrationVoice.standard.id
     /// False until the first-run setup sheet is finished (or skipped).
     var setupDone = false
 

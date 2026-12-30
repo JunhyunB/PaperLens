@@ -6,12 +6,15 @@ struct ContentView: View {
     @EnvironmentObject var store: AppStore
 
     @AppStorage("paperlens.sidebarWidth", store: AppSettings.defaults) private var sidebarWidth = 272.0
-    @AppStorage("paperlens.panelWidth", store: AppSettings.defaults) private var panelWidth = 368.0
+    @AppStorage("paperlens.panelWidth", store: AppSettings.defaults) private var notesWidth = 368.0
+    @AppStorage("paperlens.filmWidth", store: AppSettings.defaults) private var filmWidth = 520.0
     /// Set only when opening the panel folded the sidebar, so closing the panel brings it back.
     @State private var sidebarFoldedByPanel = false
     @State private var tabWidth: CGFloat = 200
     @State private var fullScreen = false
     @Environment(\.accessibilityReduceMotion) private var still
+
+    private var panelWidth: Double { store.panelShowsFilm ? filmWidth : notesWidth }
 
     var body: some View {
         GeometryReader { g in
@@ -63,7 +66,7 @@ struct ContentView: View {
                         .offset(x: sidebarWidth - 10, y: PL.barHeight)
                 }
                 if panel {
-                    ColumnHandle(width: $panelWidth, range: 290...540, edge: .leading)
+                    ColumnHandle(width: store.panelShowsFilm ? $filmWidth : $notesWidth, range: store.panelShowsFilm ? 360...900 : 290...540, edge: .leading)
                         .frame(height: max(0, g.size.height - PL.barHeight))
                         .offset(x: width - panelWidth, y: PL.barHeight)
                 }
@@ -84,6 +87,7 @@ struct ContentView: View {
                 .frame(width: width, height: PL.barHeight)
 
                 FigureOverlay(viewer: store.figures, fullScreen: fullScreen)
+                FilmOverlay(films: store.films, fullScreen: fullScreen)
 
                 if store.showSettings {
                     SettingsScreen(width: max(sidebarWidth, 220))
@@ -93,7 +97,9 @@ struct ContentView: View {
             .animation(still ? nil : .easeOut(duration: 0.16), value: store.showSettings)
             .animation(still ? nil : PL.fold, value: side)
             .animation(still ? nil : PL.fold, value: panel)
+            .animation(still ? nil : PL.fold, value: store.panelShowsFilm)
             .onChange(of: panel) { makeRoom(width) }
+            .onChange(of: store.panelShowsFilm) { makeRoom(width) }
             .onChange(of: store.readerMode) { makeRoom(width) }
         }
         // Dates, and symbols with letters in them.
@@ -109,7 +115,7 @@ struct ContentView: View {
     /// The panel next to a document (or next to two) needs the room the sidebar takes on a narrow window.
     private func makeRoom(_ width: CGFloat) {
         let sideBySide = store.readerMode == .compare || store.readerMode == .layoutPDF
-        if store.panelVisible, store.sidebarVisible, width - sidebarWidth - panelWidth < (sideBySide ? 860 : 560) {
+        if store.panelVisible, store.sidebarVisible, width - sidebarWidth - panelWidth < (sideBySide ? 860 : store.panelShowsFilm ? 480 : 560) {
             sidebarFoldedByPanel = true
             store.sidebarVisible = false
         } else if !store.panelVisible, sidebarFoldedByPanel {
@@ -252,6 +258,7 @@ struct ActionStrip: View {
             Button { store.saveSelected() } label: { Label(store.saveLabel, systemImage: "folder") }
                 .disabled(store.selectedID == nil || store.settings.keepFiles == "app")
                 .help(store.settings.keepFiles == "app" ? L("Files are kept only in PaperLens. Choose a folder or Obsidian in the settings.") : store.saveLabel + " (⇧⌘E)")
+            if store.showsFilm { FilmButton(films: store.films) }
             Button { store.togglePanel() } label: { Label(L("Notes and agent"), systemImage: "sidebar.right") }
                 .buttonStyle(IconStyle(on: store.panelVisible))
                 .help(L("Notes and agent (⌥⌘0)"))

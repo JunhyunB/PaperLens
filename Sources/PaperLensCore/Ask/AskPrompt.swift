@@ -86,8 +86,8 @@ public enum AskPrompt {
         return out + "</selection>"
     }
 
-    /// The paper's original text with headings and display equations, cut to `limit` characters.
-    static func paperText(_ paper: Paper, around paragraphID: String?, limit: Int) -> String {
+    /// The paper's original text with headings and display equations, cut to `limit` characters (each table to `cells`).
+    static func paperText(_ paper: Paper, around paragraphID: String?, limit: Int, cells most: Int = 4000) -> String {
         var pieces: [(ids: [String], text: String)] = []
         func add(_ p: Paragraph, prefix: String = "") {
             let t = PaperText.latex(p.text, inlineMath: paper.inlineMath)
@@ -105,7 +105,7 @@ public enum AskPrompt {
                     if let c = t.caption { add(c, prefix: (t.label ?? "Table") + ": ") }
                     let cells = TextNormalizer.collapseWhitespace(t.html.replacingOccurrences(of: "</t[dh]>", with: " | ", options: .regularExpression)
                         .replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression))
-                    if !cells.isEmpty { pieces.append(([t.id], String(cells.prefix(4000)))) }
+                    if !cells.isEmpty { pieces.append(([t.id], String(cells.prefix(most)))) }
                 case .list(let l): l.items.forEach { add($0, prefix: "- ") }
                 case .code(let c): pieces.append(([c.id], c.text))
                 }
