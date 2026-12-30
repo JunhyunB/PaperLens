@@ -20,7 +20,8 @@ cp "macos/Info.plist" "$APP/Contents/Info.plist"
 # SwiftSoup is linked into the app; its license asks to travel with it.
 mkdir -p "$APP/Contents/Resources/Licenses"
 install -m 644 ".build/checkouts/SwiftSoup/LICENSE" "$APP/Contents/Resources/Licenses/SwiftSoup.txt"
-cp "macos/PaperLens.icns" "$APP/Contents/Resources/PaperLens.icns"
+# The icon, twice: Assets.car for macOS 26 and later, the .icns for older systems and the disk image. scripts/make_icon.swift draws both.
+cp "macos/PaperLens.icns" "macos/Assets.car" "$APP/Contents/Resources/"
 echo "APPL????" > "$APP/Contents/PkgInfo"
 
 # Finder metadata / xattrs on copied assets make codesign refuse the bundle.
