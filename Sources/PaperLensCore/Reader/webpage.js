@@ -10,11 +10,17 @@
     'PRE', 'SVG', 'MATH', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD']);
   const ATOM_TAGS = new Set(['CODE', 'KBD', 'SAMP', 'VAR', 'SUP', 'SUB', 'IMG', 'SVG', 'BR', 'PICTURE', 'MATH', 'INPUT',
     'SELECT', 'TEXTAREA', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'WBR', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
-  const ATOM_SELECTOR = '.katex, .katex-display, .MathJax, mjx-container, .notranslate, [translate="no"]';
+  const ATOM_SELECTOR = '.katex, .katex-display, .MathJax, .MathJax_CHTML, .MathJax_SVG, .mjpage, .mjx-chtml, mjx-container, .notranslate, [translate="no"]';
   const INLINE_TAGS = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DFN', 'EM', 'FONT', 'I', 'MARK', 'Q', 'S', 'SMALL',
     'SPAN', 'STRONG', 'TIME', 'U', 'LABEL', 'INS', 'DEL']);
   const LABEL_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TH', 'DT', 'BUTTON', 'SUMMARY', 'LABEL', 'FIGCAPTION',
     'CAPTION', 'A', 'LEGEND']);
+  // What is in one of these is not part of the line around it, also where they stand side by side.
+  const BOX_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE',
+    'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'SECTION', 'TABLE', 'TBODY',
+    'TD', 'TH', 'THEAD', 'TR', 'UL']);
+  // These only give words a look.
+  const LOOK_TAGS = new Set(['B', 'BDI', 'BDO', 'DEL', 'EM', 'FONT', 'I', 'INS', 'MARK', 'S', 'SMALL', 'SPAN', 'STRONG', 'U']);
   const REFERENCES = /^(references|bibliography|works cited|reference list)$/i;
   const MAX_PLACEHOLDERS = 60;
   const TOKEN = /⟦m(\d+)⟧/g;
@@ -37,12 +43,21 @@
 
   function tagOf(el) { return el.tagName.toUpperCase(); }
 
+  /// Shows something else than the words in it: a formula of a Distill article holds its LaTeX.
+  function isDrawn(el) { return !!el.shadowRoot && !el.shadowRoot.querySelector('slot'); }
+
   function isAtom(el) {
-    return ATOM_TAGS.has(tagOf(el)) || el.matches(ATOM_SELECTOR) || el.isContentEditable;
+    return ATOM_TAGS.has(tagOf(el)) || el.matches(ATOM_SELECTOR) || el.isContentEditable || isDrawn(el);
+  }
+
+  function isBox(el) {
+    const tag = tagOf(el);
+    return tag === 'LI' || (BOX_TAGS.has(tag) && getComputedStyle(el).display !== 'inline');
   }
 
   function isInline(el) {
     if (isAtom(el)) return true;
+    if (isBox(el)) return false;
     const display = getComputedStyle(el).display;
     if (display === 'none' || display === '') return INLINE_TAGS.has(tagOf(el));
     return display.startsWith('inline') || display === 'ruby';
@@ -50,6 +65,60 @@
 
   function hasText(node) {
     return /\S/.test(node.textContent || '');
+  }
+
+  // ---- what stands in a line without being part of it -------------------------------------------
+
+  /// Words that are hidden by themselves, not by something around them. (What has no words keeps its token: whether a line break
+  /// shows depends on the width of the window, and the key must not.)
+  function isShut(el) {
+    if (isAtom(el) || !hasText(el)) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none') return true;
+    if (!/absolute|fixed/.test(style.position)) return false;
+    // A tip that opens over the text, or words for screen readers in a box of one pixel.
+    return style.opacity === '0' || parseFloat(style.width) <= 1 || parseFloat(style.height) <= 1 ||
+      (style.visibility === 'hidden' && getComputedStyle(el.parentElement).visibility !== 'hidden');
+  }
+
+  /// A note that shows only its number here: a footnote of a Distill article keeps its words in a closed box.
+  function isNote(el) {
+    if (tagOf(el) === 'D-FOOTNOTE') return true;
+    const slots = el.shadowRoot ? [...el.shadowRoot.querySelectorAll('slot')] : [];
+    const closed = n => !!n && (getComputedStyle(n).display === 'none' || closed(n.parentElement));
+    return slots.length > 0 && slots.every(closed);
+  }
+
+  function isApart(el) { return isNote(el) || isShut(el); }
+
+  /// Whether `el` or something between it and `top` is a note or hidden.
+  function inAside(el, top) { return !!el && el !== top && (isApart(el) || inAside(el.parentElement, top)); }
+
+  function inNote(el) { return !!el && (isNote(el) || inNote(el.parentElement)); }
+
+  /// Sentences, and not the labels and patterns ("{count} people") that a page keeps for its scripts.
+  function isProse(el) {
+    const text = el.textContent.replace(/\s+/g, ' ').trim();
+    return !SKIP_TAGS.has(tagOf(el)) && /[.!?…]["'”’)\]]*$/.test(text) && text.split(' ').length > 4 && !/\{\w*\}/.test(text);
+  }
+
+  /// The notes and hidden sentences among `nodes` and in their lines. They are translated on their own.
+  function asides(nodes) {
+    const out = [];
+    for (const n of nodes) {
+      if (n.nodeType !== 1) continue;
+      if (isApart(n)) { if (isNote(n) || isProse(n)) out.push(n); }
+      else if (!isAtom(n)) out.push(...asides(n.children));
+    }
+    return out;
+  }
+
+  /// A box breaks the line it stands in.
+  function holdsBox(el) {
+    return [...el.children].some(c => {
+      if (isAtom(c) || SKIP_TAGS.has(tagOf(c)) || !hasText(c) || isApart(c)) return false;
+      return isBox(c) ? !/absolute|fixed/.test(getComputedStyle(c).position) && getComputedStyle(c).float === 'none' : holdsBox(c);
+    });
   }
 
   // ---- unit discovery -------------------------------------------------------------------------
@@ -94,41 +163,47 @@
   }
 
   /// Walks the tree and returns units: {el} (a whole element) or {el, run:[nodes]} (an inline run
-  /// between block children of `el`).
+  /// between block children of `el`). The notes and hidden sentences in a unit come after it, as units of their own.
   function findUnits(root) {
     const bodyRoot = root === document.body;
     const units = [];
+    const breaks = n => hasText(n) && !isNote(n) && (!isInline(n) || (!isShut(n) && holdsBox(n)));
     (function walk(el) {
+      if (el.hasAttribute('data-pl')) { asides(el.children).forEach(walk); return; }   // translated already, a note in it perhaps not
       if (skipElement(el, bodyRoot)) return;
       const children = [...el.childNodes];
-      const blockChildren = children.filter(n => n.nodeType === 1 && !isInline(n) && hasText(n));
-      if (blockChildren.length === 0) {
-        if (!hasText(el) || el.querySelector('[data-pl]')) return;
-        // A wrapper holding exactly one formatted element: take the inner element as the unit.
-        let unit = el;
-        for (;;) {
-          const meaningful = [...unit.childNodes].filter(n => n.nodeType === 1 || (n.nodeType === 3 && /\S/.test(n.data)));
-          if (meaningful.length === 1 && meaningful[0].nodeType === 1 && !isAtom(meaningful[0]) &&
-              !SKIP_TAGS.has(tagOf(meaningful[0])) && !meaningful[0].hasAttribute('data-pl')) unit = meaningful[0];
-          else break;
+      if (!children.some(n => n.nodeType === 1 && breaks(n))) {
+        if (!hasText(el)) return;
+        if (![...el.querySelectorAll('[data-pl]')].some(n => !inAside(n, el))) {
+          // A wrapper holding exactly one formatted element: take the inner element as the unit.
+          let unit = el;
+          for (;;) {
+            const meaningful = [...unit.childNodes].filter(n => n.nodeType === 1 || (n.nodeType === 3 && /\S/.test(n.data)));
+            if (meaningful.length === 1 && meaningful[0].nodeType === 1 && !isAtom(meaningful[0]) && !isApart(meaningful[0]) &&
+                !SKIP_TAGS.has(tagOf(meaningful[0])) && !meaningful[0].hasAttribute('data-pl')) unit = meaningful[0];
+            else break;
+          }
+          if (!unit.hasAttribute('data-pl')) units.push({ el: unit });
         }
-        if (!unit.hasAttribute('data-pl')) units.push({ el: unit });
+        asides(el.children).forEach(walk);
         return;
       }
       let run = [];
       const flush = () => {
+        const own = asides(run);
         if (run.some(n => (n.nodeType === 3 && /\S/.test(n.data)) || (n.nodeType === 1 && !isAtom(n) && hasText(n)))) {
           while (run.length && run[0].nodeType === 3 && !/\S/.test(run[0].data)) run.shift();
           while (run.length && run[run.length - 1].nodeType === 3 && !/\S/.test(run[run.length - 1].data)) run.pop();
           units.push({ el, run });
         }
         run = [];
+        own.forEach(walk);
       };
       for (const n of children) {
         if (n.nodeType === 3) run.push(n);
         else if (n.nodeType === 1) {
-          if (n.hasAttribute('data-pl')) { flush(); continue; }
-          if (!isInline(n) && hasText(n)) { flush(); walk(n); }
+          if (isNote(n) || (isInline(n) && isShut(n))) run.push(n);   // also with its translation in it
+          else if (n.hasAttribute('data-pl') || breaks(n)) { flush(); walk(n); }
           else if (!SKIP_TAGS.has(tagOf(n)) || isAtom(n)) run.push(n);
         }
       }
@@ -139,33 +214,53 @@
 
   // ---- serialization --------------------------------------------------------------------------
 
-  /// Source text of a unit. slots[n] = {type:'atom'|'open'|'close', node}
-  function serialize(unit) {
-    const slots = {};
-    let counter = 0;
-    let tooMany = false;
-    function ser(node) {
-      if (node.nodeType === 3) return node.data.replace(/\s+/g, ' ');
-      if (node.nodeType !== 1) return '';
-      if (isAtom(node) || SKIP_TAGS.has(tagOf(node)) || !hasText(node)) {
-        // Invisible leftovers (empty spans) carry nothing for the translator.
-        if (!isAtom(node) && !node.childNodes.length && !node.attributes.length) return '';
-        counter += 1; slots[counter] = { type: 'atom', node };
-        return tagOf(node) === 'BR' ? ' ⟦m' + counter + '⟧ ' : '⟦m' + counter + '⟧';
+  /// Source text of a unit (`key`). slots[n] = {type:'atom'|'open'|'close', node}
+  /// A note has one token. What is hidden has none and stays beside what it follows: in `next` of that slot, or in `start` or
+  /// `end` of what it is in. `stay` = all that must not get lost, whatever the model does with the tokens.
+  /// `whole`: with the words of notes and hidden elements in the text, as 0.0.8 and the versions before it read pages.
+  function serialize(unit, whole) {
+    const slots = {}, inner = new Map(), stay = [], top = { start: [], end: [] };
+    let counter = 0, words = false, special = false;
+    function slot(type, node) { return slots[++counter] = { type, node, next: [], start: [], end: [] }; }
+    function line(nodes, box) {
+      let text = '', last = null;
+      for (const n of nodes) {
+        if (!whole && n.nodeType === 1 && isShut(n)) {
+          (last ? last.next : /\S/.test(text) ? box.end : box.start).push(n);
+          stay.push({ node: n, first: !words });
+          special = true;
+          continue;
+        }
+        const before = counter, t = ser(n);
+        text += t;
+        if (counter > before) last = slots[counter]; else if (/\S/.test(t)) last = null;
       }
-      counter += 1; const open = counter; slots[open] = { type: 'open', node };
-      let inner = '';
-      for (const c of node.childNodes) inner += ser(c);
-      counter += 1; const close = counter; slots[close] = { type: 'close', node, open };
-      slots[open].close = close;
-      return '⟦m' + open + '⟧' + inner + '⟦m' + close + '⟧';
+      return text;
     }
-    let text = '';
-    const nodes = unit.run || [...unit.el.childNodes];
-    for (const n of nodes) text += ser(n);
-    if (counter > MAX_PLACEHOLDERS) tooMany = true;
-    text = text.replace(/\s+/g, ' ').trim();
-    return { text, slots, tooMany };
+    function ser(node) {
+      if (node.nodeType === 3) { words = words || /\S/.test(node.data); return node.data.replace(/\s+/g, ' '); }
+      if (node.nodeType !== 1) return '';
+      const note = isNote(node), drawn = isDrawn(node) && hasText(node);
+      special = special || note || drawn;
+      if (whole ? isAtom(node) && !drawn : note || isAtom(node)) return atom(node, note);
+      if (SKIP_TAGS.has(tagOf(node)) || !hasText(node)) {
+        // Invisible leftovers (empty spans) carry nothing for the translator.
+        return node.childNodes.length || node.attributes.length ? atom(node) : '';
+      }
+      const open = slot('open', node), n = counter;
+      inner.set(node, [...node.childNodes]);
+      const text = line(node.childNodes, open);
+      slot('close', node).open = n;
+      open.close = counter;
+      return '⟦m' + n + '⟧' + text + '⟦m' + counter + '⟧';
+    }
+    function atom(node, note) {
+      slot('atom', node);
+      if (note || isPicture(node)) stay.push({ node, first: !words });
+      return tagOf(node) === 'BR' ? ' ⟦m' + counter + '⟧ ' : '⟦m' + counter + '⟧';
+    }
+    const key = line(unit.run || unit.el.childNodes, top).replace(/\s+/g, ' ').trim();
+    return { key, slots, inner, stay, special, start: top.start, end: top.end };
   }
 
   function plain(text) { return text.replace(TOKEN, ' ').replace(/\s+/g, ' ').trim(); }
@@ -194,6 +289,44 @@
     return !!(el.offsetParent || el.getClientRects().length);
   }
 
+  /// Letters on both sides of tokens: in 0.0.8 and before, all formatting of a paragraph went when this was anywhere in it.
+  const TOUCH = /\p{L}(⟦m\d+⟧)+\p{L}/u;
+  /// The same inside a word. (In Chinese and Japanese every sign is a word.)
+  const CUT = /(\p{Script=Latin})((?:⟦m\d+⟧)+)(?=(\p{Script=Latin}))/gu;
+
+  /// Takes out the tokens of formatting that cuts words ("<b>S</b>parse", a span around every letter), because the pieces cannot
+  /// be translated one by one, and those of all formatting where there is too much of it. False: the text stays as it is.
+  function lighten(unit) {
+    const { key, slots } = unit, drop = new Set();
+    const first = n => slots[n].type === 'close' ? slots[n].open : +n;
+    const look = n => slots[n].type !== 'atom' && LOOK_TAGS.has(tagOf(slots[n].node));
+    const short = n => /^\p{L}{1,2}$/u.test(key.split('⟦m' + n + '⟧')[1].split('⟦m' + slots[n].close + '⟧')[0].replace(TOKEN, ''));
+    let pieces = false;
+    unit.special = unit.special || TOUCH.test(key) || Object.keys(slots).length > MAX_PLACEHOLDERS;
+    for (const [, left, tokens, right] of key.matchAll(CUT)) {
+      const at = [...tokens.matchAll(TOKEN)].map(t => +t[1]).filter(look);
+      const meet = at.some(n => slots[n].type === 'close') && at.some(n => slots[n].type === 'open');
+      if (meet && /\p{Ll}/u.test(left) && /\p{Lu}/u.test(right)) continue;   // two words that only stand close
+      pieces = pieces || meet;
+      for (const n of at) if (meet || short(first(n))) drop.add(first(n));
+    }
+    // Pieces of words in different colours are a picture made of words: how strongly a model reacts to each token.
+    if (pieces && Object.values(slots).some(x => x.type === 'open' && !/^(transparent|rgba\(.*, 0\))$/.test(getComputedStyle(x.node).backgroundColor))) return false;
+    let rest = Object.keys(slots).filter(n => slots[n].type === 'atom' || !drop.has(first(n)));
+    if (rest.length > MAX_PLACEHOLDERS) {
+      // Only what gives words a look or makes them a link can go: buttons and cells of a table made of spans can not.
+      if (!rest.every(n => (look(n) || tagOf(slots[n].node) === 'A') && getComputedStyle(slots[n].node).display === 'inline')) return false;
+      rest = [];
+    }
+    unit.key = tidy(key, n => rest.includes(n));
+    unit.slots = Object.fromEntries(rest.map(n => [n, slots[n]]));
+    unit.lighter = rest.length < Object.keys(slots).length;
+    return true;
+  }
+
+  /// A text with only the tokens that `keep` wants.
+  function tidy(text, keep) { return text.replace(TOKEN, (token, n) => keep(n) ? token : '').replace(/\s+/g, ' ').trim(); }
+
   /// Units that qualify for translation, each with its key and slots.
   function collect() {
     const root = pickRoot();
@@ -201,21 +334,8 @@
     const out = [];
     for (const unit of findUnits(root)) {
       if (inRanges(unit.el, refs)) continue;
-      const s = serialize(unit);
-      if (!translatable(unit, s.text)) continue;
-      unit.key = s.text; unit.slots = s.slots;
-      // Words cut into separate elements (per-letter animation spans): the pieces cannot be
-      // translated one by one, so the unit becomes plain text.
-      const atoms = Object.values(s.slots).some(x => x.type === 'atom');
-      if (s.tooMany && atoms) continue;
-      if (s.tooMany || /\p{L}(⟦m\d+⟧)+\p{L}/u.test(s.text)) {
-        const without = keep => s.text.replace(TOKEN, (token, n) => keep && s.slots[n].type === 'atom' ? token : '').replace(/\s+/g, ' ').trim();
-        unit.key = without(true);
-        unit.slots = Object.fromEntries(Object.entries(s.slots).filter(([, x]) => x.type === 'atom'));
-        // Pages read before 0.0.8 have the text without its pictures and formulas.
-        unit.bare = without(false);
-      }
-      out.push(unit);
+      Object.assign(unit, serialize(unit));
+      if (lighten(unit) && translatable(unit, unit.key)) out.push(unit);
     }
     return out;
   }
@@ -238,7 +358,22 @@
 
   // ---- applying translations ------------------------------------------------------------------
 
-  function translationOf(unit) { return state.translations[unit.key] || (unit.bare && state.translations[unit.bare]); }
+  /// The form of a unit that has a translation: the unit itself, or the way an older version read it. That had the words of notes
+  /// and hidden elements in the text, and when anything in a paragraph touched letters on both sides, it dropped the tokens of
+  /// all formatting (0.0.8), or of pictures and formulas, too (0.0.7).
+  function known(unit) {
+    if (state.translations[unit.key]) return unit;
+    if (!unit.special) return null;
+    const old = serialize(unit, true), all = Object.keys(old.slots), forms = [old];
+    if (all.length > MAX_PLACEHOLDERS || TOUCH.test(old.key)) {
+      const atoms = all.filter(n => old.slots[n].type === 'atom');
+      // What is in a note or hidden stays there.
+      const free = atoms.filter(n => !unit.stay.some(s => s.node !== old.slots[n].node && s.node.contains(old.slots[n].node)));
+      forms[0] = Object.assign({}, old, { key: tidy(old.key, n => atoms.includes(n)), slots: Object.fromEntries(free.map(n => [n, old.slots[n]])) });
+      forms.push(Object.assign({}, old, { key: tidy(old.key, () => false), slots: {} }));
+    }
+    return forms.find(f => state.translations[f.key]) || null;
+  }
 
   /// A picture in the text, also one inside a link.
   function isPicture(el) {
@@ -286,10 +421,10 @@
   /// What stands between two sentences in the language on screen.
   function gap() { return /^(ja|zh)/.test(state.lang) ? '' : ' '; }
 
-  function build(unit, sentences) {
-    const { tokens, ok } = tokenize(sentences, unit.slots);
+  function build(unit, form, sentences) {
+    const slots = form.slots, { tokens, ok } = tokenize(sentences, slots);
     const fragment = document.createDocumentFragment();
-    const lost = new Set(Object.keys(unit.slots).filter(n => unit.slots[n].type === 'atom' && isPicture(unit.slots[n].node)).map(Number));
+    fragment.append(...form.start);
     let cursor = fragment;
     const parents = [];
     for (const tok of tokens) {
@@ -298,23 +433,25 @@
       } else if (tok.t === 'gap') {
         if (gap()) cursor.appendChild(document.createTextNode(' '));
       } else if (tok.t === 'atom') {
-        cursor.appendChild(unit.slots[tok.n].node);
-        lost.delete(tok.n);
+        cursor.append(slots[tok.n].node, ...slots[tok.n].next);
       } else if (ok && tok.t === 'open') {
-        const node = unit.slots[tok.n].node;
-        node.replaceChildren();
+        const node = slots[tok.n].node;
+        node.replaceChildren(...slots[tok.n].start);
         cursor.appendChild(node);
         parents.push(cursor); cursor = node;
       } else if (ok && tok.t === 'close') {
+        cursor.append(...slots[slots[tok.n].open].end);
         cursor = parents.pop() || fragment;
+        cursor.append(...slots[tok.n].next);
       }
       // Broken nesting: formatted spans are dropped (their text stays), atoms are still placed.
     }
     if (gap() && fragment.lastChild && fragment.lastChild.nodeType === 3) fragment.removeChild(fragment.lastChild);
+    fragment.append(...form.end);
     // Whatever the model did with its token, a picture stays: before the text where it was the first thing, else after it.
-    const first = [...lost].filter(n => !plain(unit.key.split('⟦m' + n + '⟧')[0]));
-    fragment.prepend(...first.map(n => unit.slots[n].node));
-    fragment.append(...[...lost].filter(n => !first.includes(n)).map(n => unit.slots[n].node));
+    const lost = unit.stay.filter(s => !fragment.contains(s.node));
+    fragment.prepend(...lost.filter(s => s.first).map(s => s.node));
+    fragment.append(...lost.filter(s => !s.first).map(s => s.node));
     return fragment;
   }
 
@@ -323,6 +460,7 @@
       const slot = slots[+n];
       if (!slot || slot.type !== 'atom') return '';
       const node = slot.node;
+      if (isNote(node)) return '';
       const tex = node.querySelector && node.querySelector('annotation');
       if (tex) return tex.textContent;
       if (tagOf(node) === 'BR') return ' ';
@@ -330,26 +468,31 @@
     }).replace(/\s+/g, ' ').trim();
   }
 
-  function applyUnit(unit, entry) {
+  function applyUnit(unit, form, entry) {
     const sentences = entry.s;
-    const original = { nodes: unit.run ? unit.run.slice() : [...unit.el.childNodes], inner: new Map() };
-    for (const n in unit.slots) {
-      const slot = unit.slots[n];
-      if (slot.type === 'open') original.inner.set(slot.node, [...slot.node.childNodes]);
-    }
-    const sources = sentences.map(s => sourceDisplay(s.src || unit.key, unit.slots));
-    let host;
-    if (unit.run) {
+    const original = { nodes: unit.run ? unit.run.slice() : [...unit.el.childNodes], inner: new Map([...unit.inner, ...form.inner]) };
+    const sources = sentences.map(s => sourceDisplay(s.src || form.key, form.slots));
+    let host = unit.el, run = unit.run;
+    if (run) {
       // Place the wrapper first: building the fragment moves the run's own elements out of the page.
       host = document.createElement('span');
       host.className = 'pl-run';
-      unit.el.insertBefore(host, unit.run[0]);
-      const fragment = build(unit, sentences);
-      for (const n of unit.run) if (n.parentNode === unit.el) unit.el.removeChild(n);
-      host.appendChild(fragment);
+      unit.el.insertBefore(host, run[0]);
+    }
+    const fragment = build(unit, form, sentences), only = fragment.childNodes.length === 1 && fragment.firstChild;
+    if (run && run.length === 1 && run[0] === only) {
+      // An element alone needs none of ours around it: the site's own rules ("div > button", "ul + a") go on for it.
+      host.replaceWith(only);
+      host = only;
+      original.nodes = original.inner.get(only);
+      run = null;
     } else {
-      host = unit.el;
-      host.replaceChildren(build(unit, sentences));
+      if (run) for (const n of run) if (n.parentNode === unit.el) unit.el.removeChild(n);
+      if (getComputedStyle(host).display.startsWith('inline')) {   // the space between these words and what stands beside them
+        if (/^\s/.test(original.nodes[0].data)) fragment.prepend(' ');
+        if (/\s$/.test(original.nodes[original.nodes.length - 1].data)) fragment.append(' ');
+      }
+      host.replaceChildren(fragment);
     }
     host.setAttribute('data-pl', '1');
     // The right letters for Chinese and Japanese; a page in Korean stays as it always was.
@@ -357,7 +500,7 @@
     if (state.lang !== 'ko' && state.lang !== 'en') host.setAttribute('lang', state.lang);
     if (entry.id) host.setAttribute('data-pl-id', entry.id);
     const translated = [...host.childNodes];
-    state.applied.set(host, { original, translated, sources, run: !!unit.run, sids: sentences.map(x => x.sids || []), lang });
+    state.applied.set(host, { original, translated, sources, run: !!run, sids: sentences.map(x => x.sids || []), lang });
   }
 
   function apply() {
@@ -366,9 +509,11 @@
     let count = 0;
     try {
       for (const unit of collect()) {
-        const entry = translationOf(unit);
+        const form = known(unit), entry = form && state.translations[form.key];
         if (!entry || !entry.s || !entry.s.length) continue;
-        try { applyUnit(unit, entry); count += 1; } catch (e) { console.warn('paperlens apply', e); }
+        // Names stay as they are, with the formatting that would go ("<b>G</b>eorgios").
+        if (unit.lighter && state.side === 'ko' && entry.s.map(s => s.ko).join(' ') === form.key) continue;
+        try { applyUnit(unit, form, entry); count += 1; } catch (e) { console.warn('paperlens apply', e); }
       }
     } finally {
       if (count) paintMarks();
@@ -663,7 +808,7 @@
 
   /// The text of a unit for marks.js: what is not text of its own (formulas, code) counts as one piece.
   function flat(host) {
-    return Marks.flatten(host, isAtom, n => n.hasAttribute('data-pl') || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagOf(n)));
+    return Marks.flatten(host, isAtom, n => n.hasAttribute('data-pl') || isApart(n) || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagOf(n)));
   }
 
   // marks: [{ id, kind: "memo"|"ask", paragraphID, indexes: [0-based source sentence numbers],
@@ -843,9 +988,9 @@
     const seen = new Set();
     const found = state.mode === 'translation'
       ? [...document.querySelectorAll('[data-pl-id]')].map(el => ({ id: el.dataset.plId, el }))
-      : collect().filter(u => !u.run && translationOf(u)).map(u => ({ id: translationOf(u).id, el: u.el }));
+      : collect().map(u => ({ form: !u.run && known(u), el: u.el })).filter(u => u.form).map(u => ({ id: state.translations[u.form.key].id, el: u.el }));
     spots = found.filter(p => {
-      if (!p.id || seen.has(p.id) || !visible(p.el) || p.el.closest('nav, footer, table, button, summary, label')) return false;
+      if (!p.id || seen.has(p.id) || !visible(p.el) || p.el.closest('nav, footer, table, button, summary, label') || inNote(p.el)) return false;
       if (p.el.closest('a[href]') && !p.el.closest('h1, h2, h3, h4, h5, h6')) return false;   // a list of contents
       seen.add(p.id);
       return true;
@@ -1112,9 +1257,11 @@
     return src;
   }
 
-  /// Text of a caption, formulas as "⟦w1⟧" with their LaTeX in `math`.
+  /// Text of a caption, formulas as "⟦w1⟧" with their LaTeX in `math`. Without its notes and what is hidden in it.
   function captionPlain(node, math) {
-    const copy = node.cloneNode(true);
+    const copy = node.cloneNode(true), there = node.querySelectorAll('*');
+    // (A formula has its LaTeX in a hidden part.)
+    [...copy.querySelectorAll('*')].forEach((n, i) => { if (!n.querySelector('annotation') && !n.closest('.katex, math') && isApart(there[i])) n.remove(); });
     copy.querySelectorAll('script, style, button').forEach(n => n.remove());
     copy.querySelectorAll('.katex, math').forEach(n => {
       const tex = n.querySelector('annotation');
@@ -1130,7 +1277,7 @@
     const node = p.figure && p.figure.querySelector(CAPTION), math = {};
     if (!node) return { shown: '', source: '', math };
     const shown = captionPlain(node, math);
-    const hosts = [...node.querySelectorAll('[data-pl]')];
+    const hosts = [...node.querySelectorAll('[data-pl]')].filter(h => !inAside(h, node));
     if (node.matches('[data-pl]')) hosts.unshift(node);
     const source = hosts.map(h => state.applied.get(h)).filter(Boolean).map(r => r.sources.join(' ')).join(' ');
     return { shown, source, math };
