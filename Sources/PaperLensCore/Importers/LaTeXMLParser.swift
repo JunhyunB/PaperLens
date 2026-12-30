@@ -181,6 +181,7 @@ public struct LaTeXMLParser {
                 if let p = makeParagraph(text: inlineText(of: el, skipTags: false), sourceId: el.id()) {
                     blocks.append(.paragraph(p))
                 }
+                parsePictures(in: el, into: &blocks)
                 return
             }
             if tag == "figure" {
@@ -217,7 +218,8 @@ public struct LaTeXMLParser {
                 }
                 return
             }
-            if tag == "img" || tag == "svg" || tag == "object" || tag == "br" || tag == "hr" { return }
+            if tag == "img" || tag == "svg" || tag == "object" { parsePicture(el, into: &blocks); return }
+            if tag == "br" || tag == "hr" { return }
 
             // Generic container: ltx_para, ltx_theorem, ltx_proof, ltx_quote, minipage, flex cells ...
             let hasStructure = (try? el.select("p, div.ltx_para, figure, table, ul, ol, pre, math").isEmpty() == false) ?? false
@@ -228,6 +230,63 @@ public struct LaTeXMLParser {
                 if !text.isEmpty, let p = makeParagraph(text: text, sourceId: el.id()) {
                     blocks.append(.paragraph(p))
                 }
+                parsePictures(in: el, into: &blocks)
+            }
+        }
+
+        // MARK: Boxes and pictures that stand in the text, not in a figure
+
+        func parsePictures(in el: Element, into blocks: inout [Block]) {
+            for picture in (try? el.select("svg.ltx_picture, img, object")) ?? Elements() where !isInsideSVG(picture) {
+                parsePicture(picture, into: &blocks)
+            }
+        }
+
+        /// LaTeXML draws a coloured box (tcolorbox) as an SVG whose title and body are HTML inside it: that is text to
+        /// translate like any other. A real drawing or image becomes a figure without a caption; icons are left out.
+        func parsePicture(_ el: Element, into blocks: inout [Block]) {
+            if el.tagName() == "svg" {
+                let parts = ((try? el.select("foreignobject").array()) ?? []).filter { part in !part.parents().contains { $0.tagName() == "foreignobject" } }
+                if (1...2).contains(parts.count), parts.reduce(0, { $0 + ((try? $1.text().count) ?? 0) }) >= 20 {
+                    for part in parts { parseBox(part, into: &blocks) }
+                    return
+                }
+            }
+            func size(_ name: String) -> Double? { (try? el.attr(name)).flatMap { Double($0.prefix { $0.isNumber || $0 == "." }) } }
+            if let w = size("width"), let h = size("height"), max(w, h) < 48 { return }
+            // Not "fig": the names of the pictures in figures are to stay the same for papers imported earlier.
+            let id = nextID("pic")
+            var images: [String] = [], svg: [String: String] = [:]
+            addPicture(el, figure: id, index: 1, to: &images, svg: &svg)
+            if !images.isEmpty { blocks.append(.figure(Figure(id: id, images: images, sourceId: el.id(), svg: svg.isEmpty ? nil : svg))) }
+        }
+
+        /// The inside of a box: `span`s with the classes that `p`, `ul` and `pre` have elsewhere.
+        private func parseBox(_ el: Element, into blocks: inout [Block]) {
+            if isSkippable(el) { return }
+            if el.tagName() == "svg" || el.tagName() == "img" { parsePicture(el, into: &blocks); return }
+            if el.hasClass("ltx_itemize") || el.hasClass("ltx_enumerate") || el.hasClass("ltx_description") {
+                let id = nextID("list")
+                let items = el.children().filter { $0.hasClass("ltx_item") }.compactMap { makeParagraph(text: inlineText(of: $0, skipTags: true), sourceId: $0.id()) }
+                if !items.isEmpty { blocks.append(.list(ListBlock(id: id, ordered: el.hasClass("ltx_enumerate"), items: items))) }
+                return
+            }
+            if el.hasClass("ltx_listing") {
+                let lines = ((try? el.select(".ltx_listingline").array()) ?? []).map { line in
+                    var text = ""
+                    func walk(_ n: Node) { if let t = n as? TextNode { text += t.getWholeText() } else { n.getChildNodes().forEach(walk) } }
+                    walk(line)
+                    return text.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\u{a0}", with: " ")
+                }
+                let text = (lines.isEmpty ? (try? el.text()) ?? "" : lines.joined(separator: "\n")).trimmingCharacters(in: .newlines)
+                if !text.trimmingCharacters(in: .whitespaces).isEmpty { blocks.append(.code(CodeBlock(id: nextID("code"), text: text))) }
+                return
+            }
+            let inner = ((try? el.select("p, .ltx_p, .ltx_itemize, .ltx_enumerate, .ltx_description, .ltx_listing, svg.ltx_picture").array()) ?? []).contains { $0 !== el }
+            if inner {
+                for child in el.children() { parseBox(child, into: &blocks) }
+            } else if let p = makeParagraph(text: inlineText(of: el, skipTags: false), sourceId: el.id()) {
+                blocks.append(.paragraph(p))
             }
         }
 
@@ -274,22 +333,7 @@ public struct LaTeXMLParser {
                 // Skip SVGs nested inside another SVG (select returns descendants too).
                 if el.tagName() == "svg", isInsideSVG(el) { continue }
                 index += 1
-                if el.tagName() == "svg" {
-                    let path = "\(PaperDocument.figuresDirectoryName)/\(figID)-\(index).svg"
-                    let svg = svgMarkup(el)
-                    inlineFiles.append(InlineFile(relativePath: path, contents: svg))
-                    images.append(path)
-                    svgMap[path] = svg
-                } else {
-                    let attr = el.tagName() == "object" ? "data" : "src"
-                    let raw = (try? el.attr(attr)) ?? ""
-                    guard !raw.isEmpty, let url = URL(string: raw, relativeTo: baseURL)?.absoluteURL else { continue }
-                    var ext = url.pathExtension.lowercased()
-                    if ext.isEmpty { ext = "png" }
-                    let path = "\(PaperDocument.figuresDirectoryName)/\(figID)-\(index).\(ext)"
-                    downloads.append(ImageDownload(remoteURL: url, relativePath: path))
-                    images.append(path)
-                }
+                addPicture(el, figure: figID, index: index, to: &images, svg: &svgMap)
             }
 
             let captionElement = directChild(of: fig, tag: "figcaption") ?? (try? fig.select("figcaption").first()) ?? nil
@@ -313,6 +357,25 @@ public struct LaTeXMLParser {
             }
             return .figure(Figure(id: figID, images: images, caption: caption, label: label, sourceId: fig.id(),
                                   svg: svgMap.isEmpty ? nil : svgMap))
+        }
+
+        /// Notes a picture for download, or keeps the drawing itself.
+        private func addPicture(_ el: Element, figure id: String, index: Int, to images: inout [String], svg: inout [String: String]) {
+            if el.tagName() == "svg" {
+                let path = "\(PaperDocument.figuresDirectoryName)/\(id)-\(index).svg"
+                let drawing = svgMarkup(el)
+                inlineFiles.append(InlineFile(relativePath: path, contents: drawing))
+                images.append(path)
+                svg[path] = drawing
+                return
+            }
+            let raw = (try? el.attr(el.tagName() == "object" ? "data" : "src")) ?? ""
+            guard !raw.isEmpty, let url = URL(string: raw, relativeTo: baseURL)?.absoluteURL else { return }
+            var ext = url.pathExtension.lowercased()
+            if ext.isEmpty { ext = "png" }
+            let path = "\(PaperDocument.figuresDirectoryName)/\(id)-\(index).\(ext)"
+            downloads.append(ImageDownload(remoteURL: url, relativePath: path))
+            images.append(path)
         }
 
         static let svgAttributeCase: [(String, String)] = [

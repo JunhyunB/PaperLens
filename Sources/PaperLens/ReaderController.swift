@@ -29,6 +29,7 @@ final class ReaderController: NSObject, ObservableObject {
     private var pageLoaded = false
     private var pendingLoad: String?
     private var marksJSON = "[]"
+    private var followUp = false
     private var bookmark: BookmarkLine?
     private let handler = MessageProxy()
 
@@ -64,7 +65,7 @@ final class ReaderController: NSObject, ObservableObject {
         var base = basePath.absoluteString
         if !base.hasSuffix("/") { base += "/" }
         let options = "{ basePath: \(jsString(base)), mode: \(jsString(mode)), embedded: true, fontSize: \(fontSize), theme: \(jsString(theme)), font: \(jsString(font)), crumb: \(jsArray(crumb)) }"
-        let js = "window.PaperLens.load(\(json), \(options)); window.PaperLens.setMarks(\(marksJSON));"
+        let js = "window.PaperLens.load(\(json), \(options)); window.PaperLens.setMarks(\(marksJSON)); window.PaperLens.setFollowUp(\(followUp));"
             // A paper opens where it was left.
             + " window.PaperLens.setBookmark(\(BookmarkLine.json(bookmark)), \(bookmark?.finished == false));"
         if pageLoaded { run(js) } else { pendingLoad = js }
@@ -83,6 +84,8 @@ final class ReaderController: NSObject, ObservableObject {
     func setTheme(_ theme: String) { run("window.PaperLens.setTheme(\(jsString(theme)));") }
     func setImagesComing(_ on: Bool) { run("window.PaperLens.setImagesComing(\(on));") }
     func setMarks(_ json: String) { marksJSON = json; run("window.PaperLens.setMarks(\(json));") }
+    /// A conversation is open in the panel: the menu at a selection offers to add it there.
+    func setFollowUp(_ on: Bool) { followUp = on; run("window.PaperLens.setFollowUp(\(on));") }
     func setBookmark(_ line: BookmarkLine?) {
         guard line != bookmark else { return }
         bookmark = line

@@ -48,7 +48,7 @@ Sources/paperlens-command/  사용자·에이전트용 터미널 명령 `paperle
 agent/paperlens/SKILL.md 에이전트가 읽는 `paperlens` 사용법 (scripts/install_command.sh가 ~/.claude, ~/.codex에 연결)
 Sources/PaperLens/       SwiftUI 앱: AppStore(상태·흐름), ReaderController(WKWebView 브리지), ContentView (창 배치·위 막대), LibrarySidebar,
                          Theme (색 `PL`·버튼·탭·카드. 색을 바꾸면 reader.css의 --pl-*도 같이), WindowChrome (종이와 탭 도형, 창 버튼 위치, 폭 조절),
-                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView (창 안에서 여는 설정 한 장과 목차), SettingsParts (설정과 첫 실행 화면이 같이 쓰는 줄·카드·메뉴), SetupView (첫 실행), Accounts (로그인), PaperFiles (폴더·Obsidian에 저장, 폴더를 바꾸면 사본도 옮기기), AppSettings,
+                         PDFPanel, LayoutPDFView (원본·번역 PDF 대조, 클릭·hover 연결), WebPageView (원본 웹 페이지 위 번역), SettingsView (설정 창 `SettingsWindow`, 그 안의 한 장과 목차), SettingsParts (설정과 첫 실행 화면이 같이 쓰는 줄·카드·메뉴), SetupView (첫 실행), Accounts (로그인), PaperFiles (폴더·Obsidian에 저장, 폴더를 바꾸면 사본도 옮기기), AppSettings,
                          SidebarOutline (폴더 접기·끌어 옮기기, NSOutlineView), LibrarySearch (왼쪽 위 검색 칸과 결과 목록), NotesController (메모·질문 흐름, AppStore 확장),
                          NotesPanel (오른쪽 패널), ModelLists (모델 목록 갱신 시점·보관, 모델 고르는 메뉴), AskChoice (질문 칸 아래의 버튼과 모델·effort 카드), ChatPage (질문과 답을 그리는 페이지, `Reader/chat.js`), Waiting (한도·혼잡으로 기다리는 표시, "실패 이유"), CommandInbox (`paperlens` 명령의 요청 처리), MissingImages (빠진 그림 나중에 받기), FigureViewer (그림 뷰어: 창을 덮는 층, 따로 띄운 창, 복사·저장, 그림 파일 만들기), PagePictures (웹 페이지와 레이아웃 PDF의 그림을 뷰어가 달라고 할 때 만들기), WordMark (PDF 위의 형광펜 색과 두 쪽 사이 그림자, 띠 모양은 Core의 `Notes/MarkBand`), SelectionPencil (PDF에서 고른 글의 연필 밑줄), SummaryVideo (요약 영상: 만들기, 목소리 고르기, 패널 탭, 재생), DebugHooks (PAPERLENS_UI_PROBE: 사람 없이 화면 확인)
 Tests/PaperLensCoreTests/  Fixtures/ 에 arXiv·ar5iv HTML 샘플
@@ -78,7 +78,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 번역 호출은 전부 `CallQueue` 하나를 거친다(앱의 `AppStore.calls`, 모두 합쳐 `callLimit`개). 실패의 뜻은 `CallTrouble.error`가 정한다: 한도(`limitReached`)와 혼잡·연결 문제(`busy`)는 줄 전체가 기다렸다가 같은 호출을 다시 하므로 문단이 실패로 남지 않는다. 다른 이유는 한 번 더 해 보고 `errorDetail`에 적으며, 묶음 5개가 연달아 실패하면 그 논문을 멈추고 나머지는 번역 전으로 둔다.
 - `CallTrouble`에는 CLI의 오류 문구만 넘긴다. Codex는 실패할 때 프롬프트(논문 글)까지 stderr에 찍으므로 마지막 `ERROR:` 줄만 읽는다.
 - 막히는 파이프 입출력은 전용 스레드(`CLIRunner.onOwnThread`)에서 한다. GCD 스레드는 64개까지라 호출이 많으면 원문이 늦게 들어가고, Claude CLI는 3초 안에 글이 오지 않으면 바로 실패한다.
-- 모델 이름과 reasoning 단계를 코드에 목록으로 적지 않는다. `ModelCatalog.read`가 CLI에 묻는다: Claude는 `initialize` 제어 요청(stream-json, 메시지를 보내지 않아 사용량 없음), Codex는 `codex debug models`(안 되면 `models_cache.json`), Antigravity는 `agy models`. 목록에 없는 이름도 고르면 그대로 보낸다. Claude 번역의 effort는 "끔"(`MAX_THINKING_TOKENS=0`)이 기본이고, 단계를 고르면 `--effort`로 보낸다. effort 단계도 모델마다 CLI가 알려 준 것만 보여 주고, 없는 모델(Haiku 4.5 등)에는 "이 모델에는 없습니다"라고 쓴다. Antigravity는 단계마다 모델 이름이 따로라서(`gemini-4-neon-high`) `ModelOption.family`·`level`로 묶어 보여 주고, 보낼 때는 그 이름을 그대로 쓴다. 질문의 모델·effort는 번역 모델과 따로다.
+- 모델 이름과 reasoning 단계를 코드에 목록으로 적지 않는다. `ModelCatalog.read`가 CLI에 묻는다: Claude는 `initialize` 제어 요청(stream-json, 메시지를 보내지 않아 사용량 없음), Codex는 `codex debug models`(안 되면 `models_cache.json`), Antigravity는 `agy models`. 목록에 없는 이름도 고르면 그대로 보낸다. Claude 번역의 effort는 "기본값"(설정에는 `off`로 저장, `MAX_THINKING_TOKENS=0`)이 기본이고, 단계를 고르면 `--effort`로 보낸다. 5.6 모델은 생각하기를 끌 수 없어서 이 값이 듣지 않으니 화면에 "끔"이라고 쓰지 않는다. effort 단계도 모델마다 CLI가 알려 준 것만 보여 주고, 없는 모델(Haiku 4.5 등)에는 "이 모델에는 없습니다"라고 쓴다. Antigravity는 단계마다 모델 이름이 따로라서(`gemini-4-neon-high`) `ModelOption.family`·`level`로 묶어 보여 주고, 보낼 때는 그 이름을 그대로 쓴다. 질문의 모델·effort는 번역 모델과 따로다.
 - 검색 칸은 SwiftUI `TextField`가 아니라 `LiveField`(NSTextField)다. SwiftUI와 `controlTextDidChange`는 조합 중인 한글을 알려 주지 않으므로 편집기의 `NSTextStorage` 알림을 듣는다. `textDidEndEditing`은 커서가 남아 있어도 온다(빈 칸의 안내 문구를 바꿀 때, `selectText`를 부를 때). 그래서 `currentEditor()`가 없을 때만 끝난 것으로 본다.
 - 본문으로 가는 번호(`webJump`, `layoutJump`, `pdfJump`)는 `AppStore.nextJump()`에서만 받는다. 되풀이되면 화면이 새 이동을 무시한다. 논문을 바꾸면 셋 다 비운다.
 - 그림 뷰어(`viewer.js`)는 pointer 이벤트가 아니라 mouse 이벤트를 쓴다. 오른쪽 클릭 메뉴가 버튼 뗌을 가져가면 WebKit이 다음 클릭의 pointerdown을 보내지 않는다. 확대는 손짓 중에만 CSS transform이고 끝나면 실제 크기로 다시 놓는다(SVG가 흐려지지 않게). 막대의 단추 자리는 오른쪽 끝에서 잰 폭으로 앱에 알린다. 왼쪽에서 재면 창 폭이 바뀌는 순간 창을 끄는 영역이 단추를 덮는다.
@@ -90,12 +90,18 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - SwiftUI는 메뉴를 열 때만 항목의 켜짐·꺼짐을 고친다. 그래서 ⌘ 키를 누를 때마다 `keepShortcutsCurrent()`(PaperLensApp)가 메뉴를 먼저 새로 고친다. 이것을 빼면 앱을 켠 뒤 메뉴를 한 번 열기 전까지 ⌘F 같은 단축키가 듣지 않는다.
 - 메모와 질문은 고른 글자만 칠한다. 문장 전체를 칠하지 않는다. `NotePiece`(문단 id, 고른 쪽 `ko`/`src`, 글자, 바로 앞 24자)를 `notes.json`에 적고, 화면마다 공백과 붙임표를 뺀 글자로 다시 찾는다. 찾는 규칙은 `marks.js`의 `find`와 `NotePiece.find`가 같아야 한다(`PaperNotesTests`가 둘을 견준다). 고르지 않은 언어 쪽 문장은 칠하지 않고, 고른 글자가 화면에 없을 때만(번역만 보기, 다시 번역된 뒤) 그 문장에 점선을 긋는다. 0.0.5까지의 메모는 `pieces`가 없으므로 `quote`를 양쪽에서 찾는다.
 - 번역 PDF에서 고른 글자는 PDFKit에 묻지 않는다(덮개 아래 원문이 섞여 나온다). 그릴 때 적어 둔 `Target.lines`(줄의 글자와 x 좌표)로 읽는다. 이 색인이 없는 번역 PDF는 논문을 열 때 다시 그린다(`TranslatedPDFRenderer.version`).
+- 질문은 처음 고른 곳(`Conversation.anchor`)과, 이어서 물을 때 붙인 곳(`ChatMessage.quotes`)을 가진다. 붙인 곳의 표시 이름은 `ask:<대화>/<메시지>/<번호>`(`Conversation.quoteID`)라서, 칠한 글자를 누르면 그 질문까지 내려간다. "이어서 질문"은 패널에 대화가 보일 때만 나오고(`AppStore.followUp`), 바뀔 때마다 읽기 화면과 웹 페이지에 알려 준다. 이어지는 세션에는 질문 글만 보내므로 붙인 곳은 `AskPrompt.next`가 함께 적는다.
+
+- 페이지 스크립트는 문법이 하나만 틀려도(같은 이름을 두 번 선언하는 것 포함) 통째로 돌지 않고, 앱은 오류를 알리지 않은 채 웹 페이지가 영어로 남는다. `WebPageTests.testPageScriptsParse`가 잡는다.
+
 - 형광펜과 연필 밑줄은 세 곳에서 그린다. 읽기 화면은 `.pl-text` 안에 글자 뒤로 까는 SVG(`bands`, 줄이 바뀌면 `ResizeObserver`가 다시 그린다), 웹 페이지는 글자의 배경색(사이트의 배경에 가려져서 뒤에 깔 수 없다), PDF는 주석(`WordMark` + `MarkBand`)이다. 겹치면 메모가 위쪽 절반, 질문이 아래쪽 절반이다. 여는 순서(`next`와 `PaperNotes.Mark.next`)는 테스트가 견준다.
 - 연필 밑줄은 시스템의 선택 색을 투명하게 하고 그 대신 긋는다(`pencil`, `SelectionPencil`). `<html>`에 `pl-native`가 있으면 원래 색으로 돌아간다. 찾기는 선택을 빌려 쓰므로 `Finder`가 먼저 `searching()`을 부른다. 번역 PDF에는 원문 글자가 숨어 있어 PDFKit이 고른 줄을 그대로 쓰면 밑줄이 겹친다. 끌기의 두 끝점으로 `LayoutRenderIndex`에서 다시 찾는다.
 - PDF 주석은 페이지와 곱하기로 섞이지 않는다. 불투명하게 칠하면 글자가 가려지므로 `WordMark.Look.coat`가 흰 종이에서 같은 색이 나오는 가장 옅은 칠을 구한다.
 - 색은 넷이다: 마우스가 가리킨 문장은 파랑, 메모는 살구색(노란 형광은 눈이 아프고 모래색은 탁하다고 해서 사용자가 골랐다), 질문은 연보라, 책갈피는 빨강. 끌어서 고르는 글은 칠하지 않고 청회색 연필 밑줄을 긋는다. 파란색은 짝을 보여 주는 것이라 두 언어가 다 보일 때만 칠한다(대조, 원문을 펼친 문단). 번역만 볼 때는 칠하지 않는다. `reader.css`, `webpage.js`, `Theme.swift`, `WordMark.swift`를 같이 바꾼다.
 - 대조 화면은 창 높이만큼 긴 두 쪽과 가운데 고정된 그림자(`.pl-sheet`)다. 수식, 그림, 코드, 표는 양쪽에 다 놓는다(`.pl-pair`). 폭이 모자란 수식은 70%까지 줄이고, 그래도 넘치면 두 쪽에 걸쳐 놓는다(`fitPairs`, `.pl-wide`).
 - 창이나 패널 폭이 바뀌면 줄이 다시 나뉜다. `reader.js`와 `webpage.js`의 `keepPlace`가 읽던 문장이나 방금 누른 글자를 같은 높이에 둔다.
+- 대조 화면은 두 쪽이 같이 스크롤되고 막대는 오른쪽 하나다. PDF는 `LayoutPDFView`의 "Scrolling together"가 맞춘다: 사람이 굴린 쪽(`didLiveScroll`)이 앞장서고, 문서를 새로 읽거나 크기가 바뀌어 생긴 움직임은 스크롤로 치지 않는다. PDFView가 알리는 크기는 소수점 아래 끝자리가 매번 달라서 같은지는 오차를 두고 본다. 고치면 `PAPERLENS_UI_SCROLL=1`과 `PAPERLENS_UI_BOOKMARK=1`을 PDF 논문으로 돌린다.
+- 자동 업데이트(`UpdateChecker`)는 새 앱을 받아 두고 앱이 꺼질 때만 바꾼다. 시험은 `PAPERLENS_UI_QUIT`과 앱 사본으로 하고, 쓰는 앱에 대고 하지 않는다.
 - GUI 앱은 셸 PATH를 못 받는다. CLI 경로는 `CLILocator`로 탐지한다.
 
 - 요약 영상의 대본은 데이터다. 모델이 쓴 글을 코드로 실행하지 않는다(글은 웹에서 온 것이라 지시문이 섞일 수 있다). 새 장면 종류는 `Storyboard.Kind`, `film.js`의 `kinds`, `StoryboardPrompt.system`을 같이 고친다. 지시문의 예시는 시험에 쓰는 논문과 무관한 소재로 둔다(모델이 예시를 베낀다).

@@ -75,9 +75,11 @@ struct WindowDragArea: NSViewRepresentable {
 /// Hides the system title bar behind the content and centres the window buttons in our own, taller bar.
 struct WindowSetup: NSViewRepresentable {
     @Binding var fullScreen: Bool
+    var onWindow: (NSWindow) -> Void = { _ in }
 
     final class Probe: NSView {
         var onFullScreen: (Bool) -> Void = { _ in }
+        var onWindow: (NSWindow) -> Void = { _ in }
         private var observers: [NSObjectProtocol] = []
         private var placing = false
 
@@ -86,6 +88,7 @@ struct WindowSetup: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             guard let window else { return }
+            onWindow(window)
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.titlebarSeparatorStyle = .none
@@ -142,6 +145,7 @@ struct WindowSetup: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe {
         let view = Probe()
         view.onFullScreen = { fullScreen = $0 }
+        view.onWindow = onWindow
         return view
     }
     func updateNSView(_ view: Probe, context: Context) {}

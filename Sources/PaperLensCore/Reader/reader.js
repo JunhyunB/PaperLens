@@ -500,6 +500,13 @@
 
   let menuEl = null;
   let menuPick = null;
+  let followUp = false;              // a conversation is open in the panel: what is selected can be added to it
+
+  function labelMenu() {
+    if (!menuEl) return;
+    menuEl.classList.toggle('pl-menu-more', followUp);
+    menuEl.querySelector('.pl-menu-ask').textContent = followUp ? T('New question') : T('Ask');
+  }
 
   function hideMenu() { if (menuEl) menuEl.style.display = 'none'; menuPick = null; }
 
@@ -539,7 +546,7 @@
     const text = pieces.map(function (p) { return p.text; }).join(' ');
     if (!menuEl) {
       menuEl = el('div', 'pl-menu');
-      [['memo', T('Note')], ['ask', T('Ask')]].forEach(function (item) {
+      [['memo', T('Note')], ['follow', T('Follow up')], ['ask', T('Ask')]].forEach(function (item) {
         const b = el('button', 'pl-menu-btn pl-menu-' + item[0], { type: 'button' });
         b.textContent = item[1];
         b.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -553,6 +560,7 @@
         menuEl.appendChild(b);
       });
       document.body.appendChild(menuEl);
+      labelMenu();
     }
     menuPick = { pid: first.para.id, sids: sids, quote: text.slice(0, 2000), pieces: pieces };
     const rects = range.getClientRects();
@@ -1154,6 +1162,9 @@
       state.marks = typeof marks === 'string' ? JSON.parse(marks) : (marks || []);
       paintAllMarks();
     },
+
+    /* on: a conversation is open. The menu at a selection then offers to add it there. */
+    setFollowUp: function (on) { followUp = !!on; labelMenu(); },
 
     /* b: { id: paragraph above the line, when: "yesterday 23:10" } or null; go: scroll there. */
     setBookmark: function (b, go) {

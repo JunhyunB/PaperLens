@@ -48,7 +48,7 @@ struct QuoteView: View {
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 3)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(anchor.quote.isEmpty ? anchor.source : anchor.quote)
+                    Text(anchor.words)
                         .font(.system(size: 12.5)).lineSpacing(3)
                         .foregroundStyle(over ? PL.text2 : PL.muted).lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -258,6 +258,7 @@ struct AskView: View {
     private var inputBar: some View {
         let empty = panel.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
+            if !panel.attached.isEmpty { AttachedQuotes(panel: panel) }
             TextField("", text: $panel.input,
                       prompt: Text(panel.conversation == nil ? L("Ask a question") : L("Ask a follow-up")).foregroundStyle(PL.subtle), axis: .vertical)
                 .textFieldStyle(.plain)
@@ -290,5 +291,81 @@ struct AskView: View {
         .padding(.trailing, 12)
         .padding(.top, 6)
         .padding(.bottom, 12)
+    }
+}
+
+/// What goes along with the question being typed, one line each: a click shows the place in the text.
+struct AttachedQuotes: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var panel: PanelModel
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            ChipRows(spacing: 6, widest: 250) {
+                ForEach(Array(panel.attached.enumerated()), id: \.element) { n, anchor in
+                    QuoteChip(text: anchor.words, open: { store.jump(to: anchor) }, remove: { panel.attached.removeAll { $0 == anchor } })
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Four lines of them; more scroll.
+        .frame(height: min(height, 118))
+    }
+}
+
+struct QuoteChip: View {
+    let text: String
+    let open: () -> Void
+    let remove: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: open) {
+                Text(text).font(.system(size: 12.5)).foregroundStyle(PL.text).lineLimit(1).truncationMode(.tail)
+                    .padding(.leading, 9).padding(.vertical, 4).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Show this place in the text") + "\n\n" + text)
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(over ? PL.text2 : PL.muted)
+                    .frame(width: 22, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Remove from the question"))
+            .help(L("Remove from the question"))
+        }
+        .background(PL.ask.opacity(over ? 0.3 : 0.2), in: RoundedRectangle(cornerRadius: 8))
+        .onHover { over = $0 }
+    }
+}
+
+/// Side by side as long as there is room, then on the next line.
+struct ChipRows: Layout {
+    var spacing: CGFloat
+    var widest: CGFloat
+
+    private func places(_ views: Subviews, in width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, right: CGFloat = 0
+        for v in views {
+            let own = v.sizeThatFits(.unspecified), w = min(own.width, widest, width)
+            if x > 0, x + w > width { x = 0; y += row + spacing; row = 0 }
+            frames.append(CGRect(x: x, y: y, width: w, height: own.height))
+            x += w + spacing; row = max(row, own.height); right = max(right, x - spacing)
+        }
+        return (frames, CGSize(width: right, height: y + row))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        places(subviews, in: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, f) in zip(subviews, places(subviews, in: bounds.width).frames) {
+            v.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
+        }
     }
 }

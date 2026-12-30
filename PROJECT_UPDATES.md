@@ -5,14 +5,28 @@
 
 ## 2026-12-30
 
-### Implemented Updates
+### Implemented Updates (0.0.8)
+- PDF 대조에서 두 쪽이 같이 스크롤된다(`LayoutPDFView`의 "Scrolling together"). 두 PDF는 블록 자리가 같아서 화면 가운데의 높이를 맞춘다. 한쪽만 확대하거나 창 크기를 바꾸거나 번역 PDF를 다시 써도 같은 곳을 본다. 문장을 눌렀을 때 짝이 이미 보이면 움직이지 않는다.
+- 나란히 볼 때 스크롤 막대는 오른쪽 하나만 둔다(웹 페이지는 `data-pl-bare`, PDF는 `NoScroller`). PDFView는 `hasVerticalScroller`를 꺼도 다시 켜서, 폭이 0인 막대로 바꿔 끼운다.
+- 설정 왼쪽 아래의 "자동 업데이트": 새 버전을 미리 받아 두고(`~/Library/Caches/<bundle id>.update`) 앱을 끌 때 바꾼다. 켜 둔 앱은 한 시간마다, 많아야 12시간에 한 번 확인한다. 받아 둔 뒤에는 "바로 설치"를 누를 수 있다. 바꾸는 스크립트는 새 앱을 옆에 먼저 복사하고 이름만 두 번 바꾸므로, 맥이 꺼지는 중이어도 앱이 없는 순간이 거의 없다. 이미 다시 켠 앱은 건드리지 않고 다음으로 미룬다. 기본은 꺼짐이고, 그때는 전처럼 묻는다.
+- 수정: arXiv 논문에서 figure 밖의 색 상자(tcolorbox)가 글까지 통째로 빠지던 문제. LaTeXML은 상자를 SVG로 만들고 글을 그 안의 `foreignObject`에 넣는데, 본문의 SVG를 모두 건너뛰고 있었다. 논문 25편 중 4편에서 상자 12개가 빠져 있었다. 이제 상자 글은 문단·목록·코드로 들어와 번역되고, figure 밖의 그림도 들어온다(`LaTeXMLParser.parsePicture`). 48px보다 작은 아이콘은 뺀다. 이미 넣은 논문은 지우고 다시 넣어야 보인다.
+- 수정: 웹 페이지에서 낱말 사이에 낀 그림이나, 모델이 자리표를 빠뜨린 그림이 화면에서 사라지던 문제(`webpage.js`의 `build`). 모델이 빠뜨리는 일은 드물다: 자리표가 많은 문단 190개를 Sonnet 5.6으로 번역했을 때 0개였다.
+- 시험용: `PAPERLENS_UI_SCROLL=1`(+ `PAPERLENS_UI_PICK`), `PAPERLENS_UI_QUIT=<초>`(+ `PAPERLENS_VERSION`, `PAPERLENS_UI_DO=restart`).
+- 열려 있는 대화에 논문의 다른 부분을 붙여 이어서 묻는다. 대화가 보일 때 글을 고르면 "메모 / 이어서 질문 / 새 질문"이 나오고, "이어서 질문"은 고른 글을 입력칸에 한 줄 칩으로 붙인다. 여러 개를 붙일 수 있고 ×로 뺀다. 보낸 뒤에는 칩이 그 질문 위에 남고, 누르면 본문의 그 자리로 간다. 본문의 칠한 글자를 누르면 그 질문이 열린다. 에이전트는 붙인 부분의 원문과 번역을 함께 받는다(`ChatMessage.quotes`, `AskPrompt.next`).
+- 붙인 글이 있는 질문의 답을 메모로 저장하면, 메모는 처음 고른 곳이 아니라 붙인 첫 번째 곳에 달린다.
+- 설정이 앱 창을 덮지 않고 따로 뜨는 창으로 열린다(`SettingsWindow`). 열어 둔 채 논문을 읽거나 글자 크기를 바꿔 볼 수 있다. ⌘,나 톱니바퀴로 열고, esc나 ⌘W로 닫는다. 자리와 크기를 기억한다.
+- 설정의 Claude effort "끔"을 "기본값"으로 바꿨다. Opus 5.6과 Sonnet 5.6은 생각하기를 끌 수 없는 모델이라 `MAX_THINKING_TOKENS=0`을 보내도 모델의 기본 단계로 생각한다(같은 문제에 생각 토큰 653-876개, 아무것도 안 보내면 497-698개). 보내는 값은 그대로라 번역은 달라지지 않는다.
+- 시험용: `PAPERLENS_UI_MARKS=1 PAPERLENS_UI_DO=follow`.
 - 수정: 메모를 쓰다가 목록에서 다른 논문을 누르면 쓰던 글이 사라지던 문제. `NotesController.updateMemo`가 지금 열린 논문(`panel.paperID`)에서 메모를 찾았는데, 메모 카드는 입력 포커스를 잃을 때 글을 넘기므로 그때는 이미 다른 논문이다. 이제 메모 id로 그 메모가 있는 논문을 찾는다.
 - 요약 영상(`Film/`, `SummaryVideo.swift`): 위 막대의 ▶ 버튼이나 오른쪽 패널의 "영상" 탭에서 글을 설명하는 한국어 영상을 만든다. 번역 언어가 한국어일 때만 보인다. 화면의 글은 영어와 한국어가 있다. 길이는 짧게·자세히·깊게, 대본을 쓸 모델은 Claude나 Codex에서 고른다(질문의 선택과 따로 기억한다). 읽을 목소리도 고르고 "들어 보기"로 먼저 듣는다. 패널 안에서 재생하고, "크게 보기"만 창을 덮는다. 파일은 `<논문 폴더>/video/summary.mp4`, `summary.json`, `script.log`(대본을 고치고 뺀 기록)다.
 - 대본은 데이터(JSON)다. 에이전트가 설계(`FilmPlan`: 새 생각 한 문장, 끝까지 이어 갈 예, 색의 뜻, 장마다 아는 것과 남기는 말)를 쓰고, 장마다 따로 호출해 장면을 쓰고, 마지막에 전체를 한 번 읽고 고칠 줄만 돌려준다. 앱이 숫자가 글에 있는지, 그림 이름, 수식, 화면에 들어가는지, 화면이 여러 줄 멈춰 있지 않은지를 확인하고 틀리면 두 번까지 돌려보낸다. 그래도 틀린 장면은 뺀다. 검토에서 고친 것이 확인에 걸리면 되돌린다. 모델이 쓴 코드는 실행하지 않는다. 지시문의 예시는 글과 무관한 가상의 소재(온실 물 주기)다.
 - 화면은 `Reader/film.js`가 그린다. 어느 순간이든 그 시각의 그림을 내는 `Film.seek(t)`만 있어서 웹 뷰 네 개가 프레임을 나눠 그린다. 계산 예제(`grid`)의 숫자는 처음 값만 대본에서 받고 나머지는 직접 계산한다.
 - 음성은 Hugging Face의 모델을 이 Mac에서 돌린다(`NarrationVoice`): Qwen3-TTS 1.7B `sohee`(기본, 3.1GB), ZONOS3-Mini 서연·민준(1.4GB, 두 배 빠름), 모두 Apache-2.0, revision 고정. 목록을 고정한 까닭은 mlx-audio의 일부 로더가 pickle을 읽어, 아무 저장소 id나 받으면 코드 실행 경로가 되기 때문이다. ZONOS3는 짧은 문장 뒤에 없는 말을 덧붙여, 말 길이에 가깝게 잘라 읽는다. Chatterbox와 Qwen 0.6B는 시험에서 빠졌다. 새로 기대는 것: `uv`, `mlx-audio` 0.6.13과 그 의존성(`Voice/requirements.txt`에 해시까지 고정). 처음 한 번 `<라이브러리>/voice`에 파이썬 환경(약 0.5GB)을 만들고, 고른 모델이 없으면 받는다. macOS 26부터는 받아쓰기로 발음을 확인해 틀린 줄만 다시 읽는다.
+- 요약 영상: `uv`가 없으면 대본을 쓰기 전에 알린다(`Narrator.check`). 전에는 대본을 다 쓴 뒤에 멈춰서 사용량만 썼다. 영상을 크게 보는 동안 설정 창에서 누른 키가 영상으로 가던 것도 막았다.
 - 시험용: `paperlens-cli film`(`--voice <id>`), `paperlens-cli speak <[["이름","글"]].json> -o <폴더> --voice <id>`(받아쓰기로 채점할 음성), `PAPERLENS_UI_VOICE`, `PAPERLENS_UI_FILM=<가짜 claude|real>`(+ `PAPERLENS_UI_PROBE`, `PAPERLENS_UI_PICK`, `PAPERLENS_UI_DO=sample|cancel|quit|delete|close|closewindow`).
 - `Voice/requirements.txt`는 `echo "mlx-audio==<버전>" | MACOSX_DEPLOYMENT_TARGET=15.0 uv pip compile --generate-hashes --python-version 3.12 --python-platform aarch64-apple-darwin - -o requirements.txt`로 다시 만든다.
+
+### Implemented Updates (0.0.7)
 - 앱 화면을 영어로 바꾸고, 설정에서 한국어를 고를 수 있게 했다(`Language/`). 새로 받은 사람은 영어로 시작하고, 쓰던 사람은 한국어 그대로다(`SettingsUpgrade`). 코드의 글은 영어이고 한국어는 `Korean.swift` 표에 있다. 터미널 명령 `paperlens`도 앱 화면의 언어로 답한다.
 - 번역 언어를 고른다: 한국어, 일본어, 중국어 간체·번체, 스페인어, 프랑스어, 독일어(`TargetLanguage`). 한국어 말고는 "Beta"다. 설정의 언어는 그 뒤에 번역을 시작하는 논문부터 쓰고, 이미 번역한 논문은 "다시 번역..." 창에서 언어를 바꾼다. 번역 화면, 번역 PDF, 그림 뷰어, 질문의 답이 그 논문의 언어를 따른다. 한국어 지시문은 그대로라 이미 있는 번역은 다시 돌지 않는다.
 - Obsidian 없이도 고른 폴더(기본 `~/Documents/PaperLens`)에 논문 사본이 제목별로 정리된다(`PlainFolder`): `Translation.md`, `paper.pdf`, `figures/`, PDF로 넣은 논문은 `Translation.pdf`. 사이드바의 폴더를 따라가서, 앱에서 옮기거나 이름을 바꾸면 실제 폴더도 바뀐다.

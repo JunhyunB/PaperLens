@@ -72,6 +72,9 @@ public struct NoteAnchor: Codable, Hashable, Sendable {
         self.quote = quote; self.source = source; self.missing = missing; self.pieces = pieces
     }
 
+    /// The words to show for it.
+    public var words: String { quote.isEmpty ? source : quote }
+
     /// Builds an anchor from what a view reported; nil when the paragraph does not exist.
     public init?(paper: Paper, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece] = []) {
         guard let p = paper.paragraph(id: paragraphID) else { return nil }
@@ -124,10 +127,13 @@ public struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
     public var date: Date
     /// Why there is no answer (the message text is then what arrived before it stopped).
     public var error: String?
+    /// Places in the paper that were added to this question.
+    public var quotes: [NoteAnchor]?
 
     public init(id: String = UUID().uuidString, role: Role, text: String, agent: String, model: String? = nil, effort: String? = nil,
-                date: Date = Date(), error: String? = nil) {
+                date: Date = Date(), error: String? = nil, quotes: [NoteAnchor]? = nil) {
         self.id = id; self.role = role; self.text = text; self.agent = agent; self.model = model; self.effort = effort; self.date = date; self.error = error
+        self.quotes = quotes
     }
 }
 
@@ -143,6 +149,21 @@ public struct Conversation: Codable, Hashable, Identifiable, Sendable {
 
     public init(id: String = UUID().uuidString, anchor: NoteAnchor?, messages: [ChatMessage] = [], createdAt: Date = Date()) {
         self.id = id; self.anchor = anchor; self.messages = messages; self.createdAt = createdAt
+    }
+
+    /// The name of a place that was added to a question later. The place the conversation began with goes by the id alone.
+    public static func quoteID(_ conversation: String, message: String, _ n: Int) -> String { "\(conversation)/\(message)/\(n)" }
+
+    /// The conversation a place belongs to, and the question it was added to.
+    public static func parts(ofQuoteID id: String) -> (conversation: String, message: String?) {
+        let parts = id.split(separator: "/").map(String.init)
+        return (parts.first ?? id, parts.count > 1 ? parts[1] : nil)
+    }
+
+    /// What a kept answer is about: what was added to its question, else what the conversation began with.
+    public func anchor(ofAnswer messageID: String) -> NoteAnchor? {
+        guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return anchor }
+        return messages[..<i].last { $0.role == .user }?.quotes?.first ?? anchor
     }
 }
 
@@ -175,7 +196,7 @@ public struct PaperNotes: Codable, Hashable, Sendable {
     // MARK: Anchors
 
     /// Finds every anchor again by its source text after the paper's paragraphs changed. Returns how many
-    /// anchors could not be found (they keep their text and are marked `missing`).
+    /// memos and questions have one that could not be found (it keeps its text and is marked `missing`).
     @discardableResult
     public mutating func reanchor(in paper: Paper) -> Int {
         var lost = 0
@@ -196,7 +217,13 @@ public struct PaperNotes: Codable, Hashable, Sendable {
             return a
         }
         for i in memos.indices { if let a = memos[i].anchor { memos[i].anchor = fix(a) } }
-        for i in conversations.indices { if let a = conversations[i].anchor { conversations[i].anchor = fix(a) } }
+        for i in conversations.indices {
+            let before = lost
+            // However many places of it are gone, it is one question.
+            defer { lost = min(lost, before + 1) }
+            if let a = conversations[i].anchor { conversations[i].anchor = fix(a) }
+            for k in conversations[i].messages.indices { conversations[i].messages[k].quotes = conversations[i].messages[k].quotes?.map(fix) }
+        }
         return lost
     }
 
@@ -250,6 +277,7 @@ public struct PaperNotes: Codable, Hashable, Sendable {
     /// A highlighted place for the page scripts and the PDF view.
     public struct Mark: Codable, Hashable, Sendable {
         public enum Kind: String, Codable, Sendable { case memo, ask }
+        /// Of the memo or the conversation; `Conversation.quoteID` for a place that was added to a later question.
         public var id: String
         public var kind: Kind
         public var paragraphID: String
@@ -281,7 +309,12 @@ public struct PaperNotes: Codable, Hashable, Sendable {
             return Mark(id: id, kind: kind, paragraphID: a.paragraphID, sentenceIDs: a.sentenceIDs,
                         indexes: p.sentences.enumerated().filter { wanted.contains($0.element.id) }.map(\.offset), pieces: pieces)
         }
-        return conversations.compactMap { mark($0.id, .ask, $0.anchor) } + memos.compactMap { mark($0.id, .memo, $0.anchor) }
+        let asked = conversations.flatMap { c in
+            [mark(c.id, .ask, c.anchor)] + c.messages.flatMap { m in
+                (m.quotes ?? []).enumerated().map { mark(Conversation.quoteID(c.id, message: m.id, $0.offset), .ask, $0.element) }
+            }
+        }
+        return asked.compactMap { $0 } + memos.compactMap { mark($0.id, .memo, $0.anchor) }
     }
 
     public static func marksJSON(_ marks: [Mark]) -> String {

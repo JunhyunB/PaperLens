@@ -92,11 +92,12 @@ final class AccountsModel: ObservableObject {
 extension AppStore {
     var engineAccount: CLIAccount { CLIAccount(providerID: settings.providerID) }
 
-    /// The settings where this account is chosen. Its sign-in starts right away, and the paper is back when it is done.
+    /// The settings where this account is chosen. Its sign-in starts right away; when it is done the window closes, unless it was open before.
     func openAccounts(signIn account: CLIAccount? = nil) {
         guard let account else { return openSettings(.translation) }
+        let wasOpen = settingsWindow.isOpen
         openSettings(account == engineAccount ? .translation : .agent)
-        accounts.signInAsked(account) { [weak self] in self?.showSettings = false }
+        accounts.signInAsked(account) { [weak self] in if !wasOpen { self?.settingsWindow.close() } }
     }
 
     /// Notes a call that failed because nobody is signed in. Returns whether it was one.

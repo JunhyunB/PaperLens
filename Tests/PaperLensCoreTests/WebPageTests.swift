@@ -1,4 +1,6 @@
 import XCTest
+import JavaScriptCore
+import WebKit
 @testable import PaperLensCore
 
 final class WebPageTests: XCTestCase {
@@ -12,6 +14,55 @@ final class WebPageTests: XCTestCase {
         let units = keys.map { ["key": $0, "tag": "P"] }
         let data = try! JSONSerialization.data(withJSONObject: ["url": "https://example.com/a", "title": "A page", "units": units])
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// A script that does not parse does nothing at all, and nobody is told: pages then stay in English.
+    func testPageScriptsParse() throws {
+        let context = try XCTUnwrap(JSContext())
+        func problem(_ script: String) -> String? {
+            context.exception = nil
+            context.setObject(script, forKeyedSubscript: "script" as NSString)
+            context.evaluateScript("new Function(script)")
+            return context.exception?.toString()
+        }
+        XCTAssertNotNil(problem("(() => { let a = 1; function a() {} })()"), "the check itself works")
+        XCTAssertNil(problem(try WebPageScript.source()))
+        let root = try ReaderBundle.resourceURL()
+        for name in try FileManager.default.contentsOfDirectory(atPath: root.path) where name.hasSuffix(".js") {
+            XCTAssertNil(problem(try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)), name)
+        }
+    }
+
+    /// Pictures in the text stay on the page, also when the model leaves out their token.
+    @MainActor
+    func testPicturesStayWithoutTheirToken() async throws {
+        let dot = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        web.loadHTMLString("""
+        <body><article><p id=a><img src="\(dot)"> Look at the picture before these words.</p>
+        <p id=b>These words have a link with a picture <a href="#"><img src="\(dot)"></a> in the middle of them.</p>
+        <p id=c>The pic<img src="\(dot)">ture stands inside a word of this sentence here.</p>
+        <p id=d>The <b>w</b>ord with a bold letter, and a picture <img src="\(dot)"> after that.</p></article></body>
+        """, baseURL: nil)
+        for _ in 0..<100 where web.isLoading { try await Task.sleep(nanoseconds: 50_000_000) }
+        _ = try await web.evaluateJavaScript(WebPageScript.source() + "\n;true")
+        let extracted = try await web.evaluateJavaScript("window.__paperlens.extract()") as? String
+        let units = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(XCTUnwrap(extracted).utf8)) as? [String: Any])?["units"] as? [[String: Any]])
+        let keys = units.compactMap { $0["key"] as? String }
+        XCTAssertEqual(keys, ["⟦m1⟧ Look at the picture before these words.", "These words have a link with a picture ⟦m1⟧ in the middle of them.",
+                              "The pic⟦m1⟧ture stands inside a word of this sentence here.", "The word with a bold letter, and a picture ⟦m3⟧ after that."])
+        func put(_ texts: [String: String]) async throws -> String {
+            let map = texts.mapValues { ["id": "p1", "s": [["ko": $0, "src": "", "sids": [0]]]] as [String: Any] }
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: map), as: UTF8.self)
+            _ = try await web.evaluateJavaScript("window.__paperlens.setTranslations(\(json)); true")
+            return try await web.evaluateJavaScript("[...document.querySelectorAll('article p')].map(p => p.innerHTML.replace(/<img[^>]*>/g, '#').replace(/<[^>]*>/g, '').trim()).join('\\n')") as? String ?? ""
+        }
+        // The last one as a page read by 0.0.7 has it: its key is without the picture.
+        let shown = try await put([keys[0]: "가 나", keys[1]: "다 라", keys[2]: "마 ⟦m1⟧ 바", "The word with a bold letter, and a picture after that.": "사 아"])
+        XCTAssertEqual(shown, "#가 나\n다 라#\n마 # 바\n사 아#")
+        _ = try await web.evaluateJavaScript("window.__paperlens.setMode('original'); true")
+        let back = try await web.evaluateJavaScript("document.querySelectorAll('article img').length + ' ' + document.querySelectorAll('a img').length") as? String
+        XCTAssertEqual(back, "4 1")
     }
 
     func testBuildMakesOneParagraphPerUnitAndKeepsKeys() throws {

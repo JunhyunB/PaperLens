@@ -3,6 +3,7 @@ import PaperLensCore
 
 /// Looks at the latest GitHub release and, when it is newer than this app, updates in place:
 /// downloads the DMG, checks the app inside, swaps it for the running bundle and reopens.
+/// With "Update automatically" nothing is asked: the new version is fetched while the app runs and put in place when it quits.
 /// The repository is public: nothing is signed in and no token is read.
 @MainActor
 enum UpdateChecker {
@@ -10,6 +11,9 @@ enum UpdateChecker {
     static let downloadURL = URL(string: "https://github.com/\(repository)/releases/latest/download/PaperLens.dmg")!
     private static let skippedKey = "paperlens.skippedVersion"
     private static let lastCheckKey = "paperlens.lastUpdateCheck"
+    /// Version that is being put in place: said once, when it runs.
+    private static let installingKey = "paperlens.installingVersion"
+    private static var defaults: UserDefaults { AppSettings.defaults }
 
     struct Release { var version: String; var notes: String; var page: URL?; var asset: URL? }
 
@@ -41,13 +45,24 @@ enum UpdateChecker {
         return false
     }
 
-    /// At launch: at most once every 12 hours, and silent unless there is something new.
-    static func checkAtLaunch() {
+    /// At launch. While updates install by themselves, also from time to time as the app stays open.
+    static func start() {
+        if let version = defaults.string(forKey: installingKey) {
+            defaults.removeObject(forKey: installingKey)
+            if version == currentVersion { AppStore.shared.flash(L("PaperLens is now version \(version)")) }
+        }
+        Task {
+            await pickUpWaiting()
+            checkIfDue()
+        }
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in MainActor.assumeIsolated { if automatic { checkIfDue() } } }
+    }
+
+    /// At most once every 12 hours, and silent unless there is something new.
+    private static func checkIfDue() {
         guard currentVersion != nil else { return }
-        let defaults = UserDefaults.standard
         let forced = ProcessInfo.processInfo.environment["PAPERLENS_VERSION"] != nil
         if !forced, let last = defaults.object(forKey: lastCheckKey) as? Date, Date().timeIntervalSince(last) < 12 * 3600 { return }
-        defaults.set(Date(), forKey: lastCheckKey)
         check(userInitiated: false)
     }
 
@@ -65,17 +80,19 @@ enum UpdateChecker {
                 }
                 return
             }
+            defaults.set(Date(), forKey: lastCheckKey)
             let newer = isNewer(release.version, than: current)
             NSLog("PaperLens update check: current %@, latest %@, newer %@", current, release.version, newer ? "yes" : "no")
             guard newer else {
                 if userInitiated { inform(L("You have the latest version"), L("Installed: PaperLens \(versionLabel)\nLatest on GitHub: \(release.version)")) }
                 return
             }
-            if !userInitiated, UserDefaults.standard.string(forKey: skippedKey) == release.version { return }
+            if !userInitiated, defaults.string(forKey: skippedKey) == release.version { return }
             if ProcessInfo.processInfo.environment["PAPERLENS_UPDATE_DRYRUN"] == "1" { return }
             // PAPERLENS_UPDATE_AUTO=1: install without asking (tests).
             if ProcessInfo.processInfo.environment["PAPERLENS_UPDATE_AUTO"] == "1" { install(release); return }
-            offer(release, current: current)
+            // Where the app cannot be replaced the window says why.
+            if !userInitiated, automatic, obstacle == nil { await prepare(release) } else { offer(release, current: current) }
         }
     }
 
@@ -90,9 +107,73 @@ enum UpdateChecker {
         alert.addButton(withTitle: L("Skip This Version"))
         switch alert.runModal() {
         case .alertFirstButtonReturn: install(release)
-        case .alertThirdButtonReturn: UserDefaults.standard.set(release.version, forKey: skippedKey)
+        case .alertThirdButtonReturn: defaults.set(release.version, forKey: skippedKey)
         default: break
         }
+    }
+
+    // MARK: - Automatic updates
+
+    /// A new version that is here and waits for the app to quit.
+    struct Waiting: Equatable { var version: String; var app: URL }
+
+    @MainActor
+    final class State: ObservableObject {
+        @Published fileprivate(set) var waiting: Waiting?
+    }
+
+    static let state = State()
+    private static var automatic: Bool { AppStore.shared.settings.autoUpdate }
+    private static var fetching = false
+    /// The script that replaces the app has been started.
+    private static var replacing = false
+
+    /// Where the new version waits. Not a temporary folder: those are cleared after some days.
+    private static var waitingRoom: URL {
+        let name = ProcessInfo.processInfo.environment["PAPERLENS_DEFAULTS_SUITE"].flatMap { $0.isEmpty ? nil : $0 } ?? Bundle.main.bundleIdentifier ?? "PaperLens"
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(name + ".update", isDirectory: true)
+    }
+
+    /// The person switched it on or off.
+    static func automaticChanged() {
+        if automatic { check(userInitiated: false) } else { state.waiting = nil; try? FileManager.default.removeItem(at: waitingRoom) }
+    }
+
+    private static func prepare(_ release: Release) async {
+        guard !fetching, state.waiting?.version != release.version else { return }
+        fetching = true
+        defer { fetching = false }
+        do {
+            let app = try await stage(release, in: waitingRoom)
+            guard automatic else { return automaticChanged() }
+            state.waiting = Waiting(version: release.version, app: app)
+            NSLog("PaperLens update: %@ waits for the app to quit", release.version)
+        } catch {
+            NSLog("PaperLens update failed: %@", error.localizedDescription)
+        }
+    }
+
+    /// A version fetched the last time, when the app did not quit in the ordinary way.
+    private static func pickUpWaiting() async {
+        let app = waitingRoom.appendingPathComponent("PaperLens.app", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: waitingRoom.path) else { return }
+        guard automatic, let current = currentVersion, let version = version(of: app), isNewer(version, than: current),
+              (try? await verify(app, version: version)) != nil else {
+            try? FileManager.default.removeItem(at: waitingRoom)
+            return
+        }
+        state.waiting = Waiting(version: version, app: app)
+    }
+
+    /// The app is quitting.
+    static func installOnQuit() {
+        guard automatic, !replacing, let waiting = state.waiting else { return }
+        do { try swap(staged: waiting.app, version: waiting.version, relaunch: false) } catch { NSLog("PaperLens update failed: %@", error.localizedDescription) }
+    }
+
+    static func restartIntoWaiting() {
+        guard let waiting = state.waiting else { return }
+        install(Release(version: waiting.version, notes: "", page: nil, asset: nil))
     }
 
     // MARK: - In-place update
@@ -122,10 +203,14 @@ enum UpdateChecker {
     private static func install(_ release: Release) {
         Task {
             do {
-                showProgress(L("Downloading the new version..."))
-                let staged = try await stage(release)
+                var staged = state.waiting.flatMap { $0.version == release.version ? $0.app : nil }
+                if staged == nil {
+                    showProgress(L("Downloading the new version..."))
+                    staged = try await stage(release, in: FileManager.default.temporaryDirectory.appendingPathComponent("PaperLensUpdate-\(UUID().uuidString)", isDirectory: true))
+                }
                 showProgress(L("Replacing the app and opening it again..."))
-                try swapAndRelaunch(staged: staged)
+                // PAPERLENS_UPDATE_NO_RELAUNCH=1: swap only (tests).
+                try swap(staged: staged!, version: release.version, relaunch: ProcessInfo.processInfo.environment["PAPERLENS_UPDATE_NO_RELAUNCH"] != "1")
                 NSLog("PaperLens update: swap scheduled, quitting")
                 // A sheet or modal panel can hold up a normal quit; the swap script is already waiting.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
@@ -143,11 +228,11 @@ enum UpdateChecker {
         }
     }
 
-    /// Downloads the release DMG and copies a checked PaperLens.app out of it. Returns the copy.
-    private static func stage(_ release: Release) async throws -> URL {
+    /// Downloads the release DMG and copies a checked PaperLens.app out of it into the folder `work`. Returns the copy.
+    private static func stage(_ release: Release, in work: URL) async throws -> URL {
         guard let asset = release.asset else { throw UpdateError.message(L("The release has no PaperLens.dmg.")) }
         let fm = FileManager.default
-        let work = fm.temporaryDirectory.appendingPathComponent("PaperLensUpdate-\(UUID().uuidString)", isDirectory: true)
+        try? fm.removeItem(at: work)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
         var request = URLRequest(url: asset, timeoutInterval: 120)
@@ -171,15 +256,20 @@ enum UpdateChecker {
         _ = try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force"], "")
         try? fm.removeItem(at: dmg)
 
-        // The copy must be this app, the announced version, and intact.
-        let info = NSDictionary(contentsOf: staged.appendingPathComponent("Contents/Info.plist"))
-        guard let id = info?["CFBundleIdentifier"] as? String, id == (Bundle.main.bundleIdentifier ?? id),
-              let version = info?["CFBundleShortVersionString"] as? String, version == release.version else {
-            throw UpdateError.message(L("The downloaded app is not PaperLens \(release.version)."))
-        }
-        try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path], L("The downloaded app is not signed correctly"))
+        try await verify(staged, version: release.version)
         _ = try? await run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", staged.path], "")
         return staged
+    }
+
+    private static func info(_ app: URL) -> NSDictionary? { NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) }
+    private static func version(of app: URL) -> String? { info(app)?["CFBundleShortVersionString"] as? String }
+
+    /// The copy must be this app, the announced version, and intact.
+    private static func verify(_ app: URL, version: String) async throws {
+        guard let id = info(app)?["CFBundleIdentifier"] as? String, id == (Bundle.main.bundleIdentifier ?? id), self.version(of: app) == version else {
+            throw UpdateError.message(L("The downloaded app is not PaperLens \(version)."))
+        }
+        try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path], L("The downloaded app is not signed correctly"))
     }
 
     @discardableResult
@@ -191,44 +281,49 @@ enum UpdateChecker {
         return result.stdout
     }
 
+    /// Why this app cannot be replaced where it is.
+    private static var obstacle: UpdateError? {
+        let target = Bundle.main.bundleURL, folder = target.deletingLastPathComponent().path
+        if target.pathExtension != "app" { return .message(L("PaperLens is not running as an app.")) }
+        if target.path.contains("/AppTranslocation/") { return .message(L("Move PaperLens to the Applications folder and open it again to update.")) }
+        return FileManager.default.isWritableFile(atPath: folder) ? nil : .message(L("No permission to write to the folder \(folder)."))
+    }
+
     /// Starts a small shell script that waits for this app to quit, puts the new bundle in its place
-    /// (the old one comes back if that fails) and opens it again.
-    private static func swapAndRelaunch(staged: URL) throws {
-        let target = Bundle.main.bundleURL
-        guard target.pathExtension == "app" else { throw UpdateError.message(L("PaperLens is not running as an app.")) }
-        if target.path.contains("/AppTranslocation/") {
-            throw UpdateError.message(L("Move PaperLens to the Applications folder and open it again to update."))
-        }
-        guard FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
-            throw UpdateError.message(L("No permission to write to the folder \(target.deletingLastPathComponent().path)."))
-        }
+    /// (the old one comes back if that fails) and, with `relaunch`, opens it again.
+    private static func swap(staged: URL, version: String, relaunch: Bool) throws {
+        if let obstacle { throw obstacle }
         let work = staged.deletingLastPathComponent()
         let script = work.appendingPathComponent("swap.sh")
+        // The new bundle is copied next to the old one first. The change itself is then two renames: even when the Mac
+        // is shutting down there is no moment without an app.
         let body = """
         #!/bin/sh
         PID="$1"; TARGET="$2"; STAGED="$3"; RELAUNCH="$4"; WORK="$5"
+        NEW="$(dirname "$TARGET")/.PaperLens-new.app"; OLD="$(dirname "$TARGET")/.PaperLens-old.app"
+        cd /
+        rm -rf "$NEW" "$OLD"
+        /usr/bin/ditto "$STAGED" "$NEW" || { rm -rf "$NEW"; exit 1; }
         i=0
         while kill -0 "$PID" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done
-        BACKUP="$WORK/old.app"
-        mv "$TARGET" "$BACKUP" || exit 1
-        if /usr/bin/ditto "$STAGED" "$TARGET"; then
-            echo "swapped"
-        else
-            rm -rf "$TARGET"; mv "$BACKUP" "$TARGET"; echo "restored old app"
-        fi
+        # Opened again already, or still running: not under a running app. The new version waits for the next time.
+        if ps -axo comm= | grep -qF "$TARGET/Contents/MacOS/"; then rm -rf "$NEW"; exit 0; fi
+        mv "$TARGET" "$OLD" || { rm -rf "$NEW"; exit 1; }
+        mv "$NEW" "$TARGET" || mv "$OLD" "$TARGET"
+        rm -rf "$OLD" "$NEW"
         [ "$RELAUNCH" = "1" ] && /usr/bin/open "$TARGET"
-        cd /; rm -rf "$WORK"
+        rm -rf "$WORK"
         """
         try body.write(to: script, atomically: true, encoding: .utf8)
-        // PAPERLENS_UPDATE_NO_RELAUNCH=1: swap only (tests).
-        let relaunch = ProcessInfo.processInfo.environment["PAPERLENS_UPDATE_NO_RELAUNCH"] == "1" ? "0" : "1"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier), target.path, staged.path, relaunch, work.path]
+        process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path, staged.path, relaunch ? "1" : "0", work.path]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+        replacing = true
+        defaults.set(version, forKey: installingKey)
     }
 
     private static func inform(_ title: String, _ text: String) {

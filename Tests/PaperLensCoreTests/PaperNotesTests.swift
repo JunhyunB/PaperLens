@@ -30,6 +30,37 @@ final class PaperNotesTests: XCTestCase {
         XCTAssertEqual(notes.memos[0].anchor?.sentenceIDs, ["p1-s2"])
     }
 
+    func testPlacesAddedToLaterQuestions() throws {
+        let before = paper([("p1", ["One.", "Two."]), ("p2", ["Three.", "Four."])])
+        func place(_ pid: String, _ sid: String, _ quote: String) throws -> NoteAnchor { try XCTUnwrap(NoteAnchor(paper: before, paragraphID: pid, sentenceIDs: [sid], quote: quote)) }
+        var c = Conversation(id: "C", anchor: try place("p1", "p1-s1", "하나"))
+        c.messages = [ChatMessage(id: "q1", role: .user, text: "Q1", agent: "claude"), ChatMessage(id: "a1", role: .assistant, text: "A1", agent: "claude"),
+                      ChatMessage(id: "q2", role: .user, text: "Q2", agent: "claude", quotes: [try place("p2", "p2-s1", "셋"), try place("p2", "p2-s2", "넷")]),
+                      ChatMessage(id: "a2", role: .assistant, text: "A2", agent: "claude")]
+        var notes = PaperNotes()
+        notes.conversations = [c]
+        let marks = notes.marks(in: before)
+        XCTAssertEqual(marks.map(\.token), ["ask:C", "ask:C/q2/0", "ask:C/q2/1"])
+        XCTAssertEqual(marks.map(\.paragraphID), ["p1", "p2", "p2"])
+        XCTAssertEqual(Conversation.parts(ofQuoteID: marks[2].id).conversation, "C")
+        XCTAssertEqual(Conversation.parts(ofQuoteID: marks[2].id).message, "q2")
+        XCTAssertNil(Conversation.parts(ofQuoteID: marks[0].id).message)
+        XCTAssertEqual(c.anchor(ofAnswer: "a1")?.quote, "하나")
+        XCTAssertEqual(c.anchor(ofAnswer: "a2")?.quote, "셋", "a kept answer is about what was added to its question")
+
+        XCTAssertEqual(notes.reanchor(in: paper([("p1", ["New."]), ("p2", ["One.", "Two."]), ("p3", ["Three.", "Four."])])), 0)
+        XCTAssertEqual(notes.conversations[0].messages[2].quotes?.map(\.sentenceIDs), [["p3-s1"], ["p3-s2"]])
+        XCTAssertEqual(notes.reanchor(in: paper([("p1", ["Other."])])), 1, "one question, however many of its places are gone")
+        XCTAssertEqual(notes.conversations[0].messages[2].quotes?.map(\.missing), [true, true])
+    }
+
+    func testConversationsFromBeforeAddedPlacesStillOpen() throws {
+        let old = #"{"id":"m","role":"user","text":"Q","agent":"claude","date":1000}"#
+        XCTAssertNil(try JSONDecoder().decode(ChatMessage.self, from: Data(old.utf8)).quotes)
+        let data = try JSONEncoder().encode(ChatMessage(role: .user, text: "Q", agent: "claude"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("quotes"), "nothing is written when nothing was added")
+    }
+
     func testMemosComeInReadingOrder() {
         let p = paper([("p1", ["A."]), ("p2", ["B.", "C."])])
         func memo(_ pid: String, _ sid: String, _ text: String) -> Memo {

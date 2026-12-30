@@ -88,13 +88,7 @@ struct ContentView: View {
 
                 FigureOverlay(viewer: store.figures, fullScreen: fullScreen)
                 FilmOverlay(films: store.films, fullScreen: fullScreen)
-
-                if store.showSettings {
-                    SettingsScreen(width: max(sidebarWidth, 220))
-                        .transition(.opacity)
-                }
             }
-            .animation(still ? nil : .easeOut(duration: 0.16), value: store.showSettings)
             .animation(still ? nil : PL.fold, value: side)
             .animation(still ? nil : PL.fold, value: panel)
             .animation(still ? nil : PL.fold, value: store.panelShowsFilm)
@@ -106,7 +100,7 @@ struct ContentView: View {
         .environment(\.locale, UILanguage.current.locale)
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 560)
-        .background(WindowSetup(fullScreen: $fullScreen))
+        .background(WindowSetup(fullScreen: $fullScreen) { store.mainWindow = $0 })
         .sheet(isPresented: $store.showAddSheet) { AddPaperSheet() }
         .background { Color.clear.sheet(isPresented: $store.showSetup) { SetupView().environmentObject(store) } }
         .navigationTitle(store.selectedEntry?.title ?? "PaperLens")

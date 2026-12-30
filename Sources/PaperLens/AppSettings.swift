@@ -8,7 +8,7 @@ struct AppSettings: Codable, Equatable {
     var targetLanguage = TargetLanguage.preferred().rawValue
     var providerID = "claude-cli"
     var claudeModel = "sonnet"
-    /// "off" (no thinking) or one of the model's levels.
+    /// "off" (shown as "Default": no level is sent) or one of the model's levels.
     var claudeEffort = ClaudeCLIProvider.noEffort
     var codexModel = ""
     var codexEffort = "low"
@@ -51,6 +51,8 @@ struct AppSettings: Codable, Equatable {
     var filmCodexEffort = ""
     /// Who reads them (`NarrationVoice.id`).
     var filmVoice = NarrationVoice.standard.id
+    /// New versions are fetched without asking and put in place when the app quits (`UpdateChecker`).
+    var autoUpdate = false
     /// False until the first-run setup sheet is finished (or skipped).
     var setupDone = false
 

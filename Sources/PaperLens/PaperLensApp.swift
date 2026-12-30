@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Started by the `paperlens` command: stay behind what the person is doing, and ask nothing.
         if !CommandInbox.launchedByCommand {
             NSApp.activate(ignoringOtherApps: true)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.checkAtLaunch() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.start() }
         }
         CommandInbox.shared.start()
         keepShortcutsCurrent()
@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CommandInbox.shared.stop()
         AppStore.shared.accounts.cancelAll()
         AppStore.shared.films.cancel()
+        UpdateChecker.installOnQuit()
     }
 
     /// A summary video goes on without a window; a click on the Dock icon brings one back.
@@ -84,7 +85,7 @@ struct AppCommands: Commands {
             Button(L("Show Setup Again...")) { store.showSetup = true }
         }
         CommandGroup(replacing: .appSettings) {
-            Button(L("Settings...")) { store.toggleSettings() }
+            Button(L("Settings...")) { store.openSettings() }
                 .keyboardShortcut(",", modifiers: .command)
         }
         CommandGroup(replacing: .newItem) {

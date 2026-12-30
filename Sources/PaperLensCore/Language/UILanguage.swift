@@ -109,7 +109,7 @@ extension UILanguage {
     /// Every text of the page scripts (`T('...')` in reader.js, chat.js, viewer.js, webpage.js and viewer.html).
     static let pageKeys = [
         // reader.js, webpage.js
-        "Translating", "Failed", "Try again", "Requested", "Read up to here", "Click to remove", "Note", "Ask",
+        "Translating", "Failed", "Try again", "Requested", "Read up to here", "Click to remove", "Note", "Ask", "Follow up", "New question",
         "Downloading the figures...", "Download again", "Couldn't download the figures. ", "View figure %1 larger",
         // chat.js
         "Figure: %1", "About the whole paper", "Show this place in the text", "The page changed and this sentence could not be found",

@@ -208,7 +208,13 @@
       // translated one by one, so the unit becomes plain text.
       const atoms = Object.values(s.slots).some(x => x.type === 'atom');
       if (s.tooMany && atoms) continue;
-      if (s.tooMany || /\p{L}(⟦m\d+⟧)+\p{L}/u.test(s.text)) { unit.key = s.text.replace(TOKEN, '').replace(/\s+/g, ' ').trim(); unit.slots = {}; }
+      if (s.tooMany || /\p{L}(⟦m\d+⟧)+\p{L}/u.test(s.text)) {
+        const without = keep => s.text.replace(TOKEN, (token, n) => keep && s.slots[n].type === 'atom' ? token : '').replace(/\s+/g, ' ').trim();
+        unit.key = without(true);
+        unit.slots = Object.fromEntries(Object.entries(s.slots).filter(([, x]) => x.type === 'atom'));
+        // Pages read before 0.0.8 have the text without its pictures and formulas.
+        unit.bare = without(false);
+      }
       out.push(unit);
     }
     return out;
@@ -231,6 +237,14 @@
   }
 
   // ---- applying translations ------------------------------------------------------------------
+
+  function translationOf(unit) { return state.translations[unit.key] || (unit.bare && state.translations[unit.bare]); }
+
+  /// A picture in the text, also one inside a link.
+  function isPicture(el) {
+    return ['IMG', 'PICTURE', 'SVG', 'CANVAS', 'VIDEO', 'IFRAME'].includes(tagOf(el)) ||
+      (!isAtom(el) && !!el.querySelector('img, picture, svg, canvas, video, iframe'));
+  }
 
   /// Parses "…⟦m3⟧…" into a token list and checks that pairs nest properly and every slot is used once.
   function tokenize(sentences, slots) {
@@ -275,6 +289,7 @@
   function build(unit, sentences) {
     const { tokens, ok } = tokenize(sentences, unit.slots);
     const fragment = document.createDocumentFragment();
+    const lost = new Set(Object.keys(unit.slots).filter(n => unit.slots[n].type === 'atom' && isPicture(unit.slots[n].node)).map(Number));
     let cursor = fragment;
     const parents = [];
     for (const tok of tokens) {
@@ -284,6 +299,7 @@
         if (gap()) cursor.appendChild(document.createTextNode(' '));
       } else if (tok.t === 'atom') {
         cursor.appendChild(unit.slots[tok.n].node);
+        lost.delete(tok.n);
       } else if (ok && tok.t === 'open') {
         const node = unit.slots[tok.n].node;
         node.replaceChildren();
@@ -295,6 +311,10 @@
       // Broken nesting: formatted spans are dropped (their text stays), atoms are still placed.
     }
     if (gap() && fragment.lastChild && fragment.lastChild.nodeType === 3) fragment.removeChild(fragment.lastChild);
+    // Whatever the model did with its token, a picture stays: before the text where it was the first thing, else after it.
+    const first = [...lost].filter(n => !plain(unit.key.split('⟦m' + n + '⟧')[0]));
+    fragment.prepend(...first.map(n => unit.slots[n].node));
+    fragment.append(...[...lost].filter(n => !first.includes(n)).map(n => unit.slots[n].node));
     return fragment;
   }
 
@@ -346,7 +366,7 @@
     let count = 0;
     try {
       for (const unit of collect()) {
-        const entry = state.translations[unit.key];
+        const entry = translationOf(unit);
         if (!entry || !entry.s || !entry.s.length) continue;
         try { applyUnit(unit, entry); count += 1; } catch (e) { console.warn('paperlens apply', e); }
       }
@@ -426,7 +446,10 @@
       'color:#1d1d1f;font:13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap}' +
       '#paperlens-menu button:hover{background:#f0f0ee}' +
       '#paperlens-menu button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:#e07b39}' +
-      '#paperlens-menu button[data-a="ask"]::before{background:#8573b5}' +
+      '#paperlens-menu button[data-a="ask"]::before,#paperlens-menu button[data-a="follow"]::before{background:#8573b5}' +
+      '#paperlens-menu button[data-a="follow"],#paperlens-menu.pl-more button[data-a="ask"]::before{display:none}' +
+      '#paperlens-menu.pl-more button[data-a="follow"]{display:block;background:rgba(165,138,228,.24)}' +
+      '#paperlens-menu.pl-more button[data-a="follow"]:hover{background:rgba(165,138,228,.4)}' +
       // Above the page's own fade-in animations.
       '[data-pl-read]{opacity:.62!important}' +
       '[data-pl-room]{padding-bottom:var(--pl-room)!important;transition:none!important}' +
@@ -441,7 +464,10 @@
       '#paperlens-ghost{pointer-events:none;opacity:.85}' +
       '#paperlens-ghost::before{content:"";flex:1;border-top:1px dashed var(--pl-red)}' +
       '#paperlens-ghost b{padding:0 9px;font-size:11px;font-weight:500;line-height:19px;border-radius:99px;border:1px solid var(--pl-red);background:var(--pl-paper)}' +
-      'html.pl-at-gap,html.pl-at-gap body *{cursor:pointer!important}';
+      'html.pl-at-gap,html.pl-at-gap body *{cursor:pointer!important}' +
+      // Side by side the panes scroll together: the bar of the right one does for both.
+      'html[data-pl-bare]{scrollbar-width:none!important}' +
+      'html[data-pl-bare]::-webkit-scrollbar,html[data-pl-bare] body::-webkit-scrollbar{display:none!important}';
     // Pages with a strict Content-Security-Policy drop an injected <style>; a constructed sheet is not subject to it.
     try {
       const sheet = new CSSStyleSheet();
@@ -736,6 +762,15 @@
   }
 
   let menu = null, pick = null;
+  let followUp = false;   // a conversation is open in the panel: what is selected can be added to it
+
+  function labelMenu() {
+    if (!menu) return;
+    menu.classList.toggle('pl-more', followUp);
+    menu.querySelector('[data-a="ask"]').textContent = followUp ? T('New question') : T('Ask');
+  }
+
+  function setFollowUp(on) { followUp = !!on; labelMenu(); }
 
   function hideMenu() { if (menu) menu.style.display = 'none'; pick = null; }
 
@@ -763,7 +798,7 @@
       menu = document.createElement('div');
       menu.id = 'paperlens-menu';
       menu.setAttribute('data-pl', 'ui');
-      for (const [action, label] of [['memo', T('Note')], ['ask', T('Ask')]]) {
+      for (const [action, label] of [['memo', T('Note')], ['follow', T('Follow up')], ['ask', T('Ask')]]) {
         const b = document.createElement('button');
         b.type = 'button';
         b.dataset.a = action;
@@ -780,6 +815,7 @@
       }
       // Outside <body>: the page's own scripts and the translation observer do not see it.
       document.documentElement.appendChild(menu);
+      labelMenu();
     }
     pick = { id: first.dataset.plId, idx: idx.sort((a, b) => a - b), quote: pieces.map(p => p.text).join(' ').slice(0, 2000), pieces: pieces.slice(0, 40) };
     const rects = range.getClientRects();
@@ -807,7 +843,7 @@
     const seen = new Set();
     const found = state.mode === 'translation'
       ? [...document.querySelectorAll('[data-pl-id]')].map(el => ({ id: el.dataset.plId, el }))
-      : collect().filter(u => !u.run && state.translations[u.key]).map(u => ({ id: state.translations[u.key].id, el: u.el }));
+      : collect().filter(u => !u.run && translationOf(u)).map(u => ({ id: translationOf(u).id, el: u.el }));
     spots = found.filter(p => {
       if (!p.id || seen.has(p.id) || !visible(p.el) || p.el.closest('nav, footer, table, button, summary, label')) return false;
       if (p.el.closest('a[href]') && !p.el.closest('h1, h2, h3, h4, h5, h6')) return false;   // a list of contents
@@ -1217,6 +1253,7 @@
     if (o && o.lang) state.lang = o.lang;
     if (o && typeof o.linked === 'boolean') {
       state.linked = o.linked;
+      document.documentElement.toggleAttribute('data-pl-bare', o.linked && state.side === 'ko');
       hideTip();
       if (!o.linked) clearRemote();
     }
@@ -1260,7 +1297,7 @@
   }
 
   window.__paperlens = {
-    extract, apply, setTranslations, setMode, setOptions, receive, anchor, setMarks, scrollToMark,
+    extract, apply, setTranslations, setMode, setOptions, receive, anchor, setMarks, setFollowUp, scrollToMark,
     searching: () => state.pencil.found(),
     setBookmark, bookmarkHere, showBookmark: () => { if (line) aimAtLine(false); },
     report: reportPlace,

@@ -60,6 +60,8 @@ public final class FilmMaker {
     /// `figures`: the paper's pictures and the folder they are in.
     public func make(_ document: PaperDocument, figures: (document: PaperDocument, base: URL), into directory: URL, length: FilmLength = .full, voice: NarrationVoice = .standard, agent: AskAgent, options: AskOptions,
                      onStep: @escaping @Sendable (Step) -> Void) async throws -> SummaryFilm {
+        let narrator = Narrator(directory: library.appendingPathComponent("voice", isDirectory: true), voice: voice)
+        try narrator.check()
         let work = library.appendingPathComponent("video-work/\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let renderer = FilmRenderer(reader: reader, root: root)
@@ -67,7 +69,7 @@ public final class FilmMaker {
         let subject = FilmRenderer.Subject(paper: document.paper, figures: figures.document, base: figures.base)
         let (board, model) = try await script(document.paper, subject, length: length, agent: agent, options: options, renderer: renderer, work: work, onStep: onStep)
         let film = work.appendingPathComponent(SummaryFilm.fileName)
-        let timing = try await Self.film(board, subject, renderer: renderer, narrator: Narrator(directory: library.appendingPathComponent("voice", isDirectory: true), voice: voice), work: work, to: film, onStep: onStep)
+        let timing = try await Self.film(board, subject, renderer: renderer, narrator: narrator, work: work, to: film, onStep: onStep)
         let record = SummaryFilm(madeAt: Date(), seconds: timing.duration, agent: agent.rawValue, model: model, voice: voice.title, storyboard: board, starts: timing.voices)
         // The new one takes the place of the old one only when it is whole.
         let target = SummaryFilm.file(in: directory), folder = target.deletingLastPathComponent()

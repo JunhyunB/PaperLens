@@ -58,19 +58,30 @@ public enum AskPrompt {
     static let paperLimit = 260_000
 
     /// The first message of a session. Earlier messages (asked to another agent, or in a lost session) are written out.
-    static func first(document: PaperDocument, conversation: Conversation, question: String, language: TargetLanguage = .ko) -> String {
+    /// `quotes`: the places in the paper that were added to this question.
+    static func first(document: PaperDocument, conversation: Conversation, question: String, quotes: [NoteAnchor] = [], language: TargetLanguage = .ko) -> String {
         let ko = language == .ko
         var out = "<paper title=\"\(document.paper.title.text.replacingOccurrences(of: "\"", with: "'"))\">\n"
-        out += paperText(document.paper, around: conversation.anchor?.paragraphID, limit: paperLimit)
+        out += paperText(document.paper, around: (quotes.first ?? conversation.anchor)?.paragraphID, limit: paperLimit)
         out += "\n</paper>\n\n"
         if let anchor = conversation.anchor { out += selection(anchor, document: document, language: language) + "\n\n" }
         let earlier = conversation.messages.filter { !$0.text.isEmpty }
         if !earlier.isEmpty {
             out += ko ? "지금까지 나눈 대화:\n" : "The conversation so far:\n"
-            for m in earlier { out += (m.role == .user ? (ko ? "독자: " : "Reader: ") : (ko ? "답: " : "Answer: ")) + m.text + "\n" }
+            for m in earlier {
+                for q in m.quotes ?? [] { out += selection(q, document: document, language: language) + "\n" }
+                out += (m.role == .user ? (ko ? "독자: " : "Reader: ") : (ko ? "답: " : "Answer: ")) + m.text + "\n"
+            }
             out += "\n"
         }
+        for q in quotes { out += selection(q, document: document, language: language) + "\n\n" }
         return out + (ko ? "질문: " : "Question: ") + question
+    }
+
+    /// A question in a session that knows the paper and what was said: the question alone, or with what was added to it.
+    static func next(document: PaperDocument, question: String, quotes: [NoteAnchor], language: TargetLanguage = .ko) -> String {
+        guard !quotes.isEmpty else { return question }
+        return quotes.map { selection($0, document: document, language: language) + "\n\n" }.joined() + (language == .ko ? "질문: " : "Question: ") + question
     }
 
     static func selection(_ anchor: NoteAnchor, document: PaperDocument, language: TargetLanguage = .ko) -> String {

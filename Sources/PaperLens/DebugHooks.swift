@@ -24,12 +24,26 @@ enum DebugHooks {
         if let tool = env["PAPERLENS_UI_MODELS"], !tool.isEmpty { modelsTour(into: dir, claude: tool, store: store); return }
         if let tool = env["PAPERLENS_UI_WAITS"], !tool.isEmpty { waitsTour(into: dir, claude: tool, store: store); return }
         if env["PAPERLENS_UI_SEARCH"] == "1" { searchTour(into: dir, store: store); return }
-        if env["PAPERLENS_UI_SETTINGS"] == "1" { settingsTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_SETTINGS"] == "1", env["PAPERLENS_UI_QUIT"] == nil { settingsTour(into: dir, store: store); return }
         if let claude = env["PAPERLENS_UI_FILES"], !claude.isEmpty { filesTour(into: dir, claude: claude, store: store); return }
         if env["PAPERLENS_UI_IMAGES"] == "1" { imagesTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_FIGURES"] == "1" { figuresTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_BOOKMARK"] == "1" { bookmarkTour(into: dir, store: store); return }
         if env["PAPERLENS_UI_MARKS"] == "1" { marksTour(into: dir, store: store); return }
+        if env["PAPERLENS_UI_SCROLL"] == "1" { scrollTour(into: dir, store: store); return }
+        // PAPERLENS_UI_QUIT=20: looks for updates as at an ordinary launch, and quits in the ordinary way after so many seconds.
+        if let seconds = env["PAPERLENS_UI_QUIT"].flatMap(Double.init) {
+            store.settings.setupDone = true; store.showSetup = false
+            UpdateChecker.start()
+            if env["PAPERLENS_UI_SETTINGS"] != nil { store.openSettings() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                NSLog("PaperLens quit test: waiting %@", UpdateChecker.state.waiting?.version ?? "nothing")
+                if let w = store.settingsWindow.window { _ = captureWindow(w, to: dir.appendingPathComponent("quit-settings.png")) }
+                if env["PAPERLENS_UI_DO"] == "restart" { UpdateChecker.restartIntoWaiting() } else { NSApp.terminate(nil) }
+            }
+            NSLog("PaperLens quit test: said %@", store.statusMessage ?? "nothing")
+            return
+        }
         if let claude = env["PAPERLENS_UI_FILM"] { filmTour(into: dir, claude: claude, store: store); return }
         if let claude = env["PAPERLENS_UI_CHAT"] { chatTour(into: dir, claude: claude, store: store); return }
         if let claude = env["PAPERLENS_UI_ASKCHOICE"] { askTour(into: dir, claude: claude, store: store); return }
@@ -704,6 +718,8 @@ enum DebugHooks {
                 }
                 await wait(isWeb ? 1.2 : 0.8)
             }
+            // A PDF may be written anew after it is opened.
+            if isLayout { await wait(0.5); for _ in 0..<40 where store.renderingIDs.contains(id) { await wait(0.25) }; await wait(1.3) }
             await ready(); await note("opened"); await shot("0-open")
             let nth = Int(env["PAPERLENS_UI_PICTURE"] ?? "") ?? 9
             guard let a = await space(nth) else { lines.append("no space"); exit(0) }
@@ -760,6 +776,7 @@ enum DebugHooks {
         }
         func shot(_ name: String) {
             if let sheet = window.attachedSheet { _ = captureWindow(sheet, to: dir.appendingPathComponent("acc-\(name)-sheet.png")) }
+            let window = store.settingsWindow.window ?? window
             // Nothing of an app that stays out of sight is on the screen to be copied: let the window draw itself.
             if !captureWindow(window, to: dir.appendingPathComponent("acc-\(name).png")), let v = window.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                 v.cacheDisplay(in: v.bounds, to: rep)
@@ -785,7 +802,7 @@ enum DebugHooks {
             store.openAccounts(signIn: .claude); await wait(2); shot("waiting")
             store.accounts.signIn(.claude); await wait(2); note("opened again")
             store.accounts.cancel(.claude); await wait(2); shot("cancelled")
-            store.showSettings = false; await wait(1)
+            store.settingsWindow.close(); await wait(1)
             store.openAccounts(signIn: .claude)
             await wait(1.5); note("signing in from the status line"); set("go-claude", true); await wait(2); shot("done")
             await wait(5); shot("after")
@@ -813,7 +830,7 @@ enum DebugHooks {
             store.accounts.signIn(.gpt); await wait(1.5); store.accounts.cancel(.gpt); await wait(1.5); note("gpt cancelled")
             set("fail-codex", true); store.accounts.signIn(.gpt); await wait(1.5); shot("failed"); set("fail-codex", false)
             set("in-claude", true, ISO8601DateFormatter().string(from: Date().addingTimeInterval(86400))); store.accounts.refresh(); await wait(1.5); shot("soon")
-            store.showSettings = false; await wait(1)
+            store.settingsWindow.close(); await wait(1)
             store.showSetup = true; await wait(2); shot("setup"); store.showSetup = false; await wait(1)
             store.openSettings(.agent); await wait(2); shot("settings")
             try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("accounts.txt"), atomically: true, encoding: .utf8)
@@ -953,7 +970,8 @@ enum DebugHooks {
     /// on the left and on the right, makes a memo and a question of them, and writes down which words are coloured.
     /// The events go straight to the views, so the window can stay behind others. A page then only takes the first
     /// press or drag: PAPERLENS_UI_DO=left | right | click (on a memo that is there already) does one of them;
-    /// overlap adds a question on some of the memo's words and clicks on them.
+    /// overlap adds a question on some of the memo's words and clicks on them; follow adds what it selects to a
+    /// conversation, sends that (settings: a stand-in claude), and opens it again from the coloured words.
     private static func marksTour(into dir: URL, store: AppStore) {
         guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
         let env = ProcessInfo.processInfo.environment
@@ -1070,6 +1088,55 @@ enum DebugHooks {
                 shot("clicked")
                 // A web page behind other windows is not in the picture of the window.
                 if isWeb { for (i, page) in pages().enumerated() { if let image = try? await page.takeSnapshot(configuration: nil) { write(image, to: dir.appendingPathComponent("marks-clicked-\(i).png")) } } }
+                finish(); return
+            }
+            if only == "follow" {
+                store.showSetup = false
+                let good = (store.document(for: id)?.paper.translatableParagraphs() ?? []).filter { $0.sentences.count > 2 }
+                guard let doc = store.document(for: id), good.count > 6 else { lines.append("too short"); finish(); return }
+                func place(_ n: Int, _ s: Int) -> NoteAnchor? {
+                    let p = good[n], s = p.sentences[s]
+                    return NoteAnchor(paper: doc.paper, paragraphID: p.id, sentenceIDs: [s.id], quote: PaperText.plain(s.text, inlineMath: doc.paper.inlineMath))
+                }
+                var c = Conversation(anchor: place(0, 1))
+                let answer = Array(repeating: "문장 안의 단어 자리를 말합니다. 단어마다 앞뒤의 다른 단어를 보고 값을 정한다는 뜻입니다.", count: 9).joined(separator: "\n\n")
+                c.messages = [ChatMessage(role: .user, text: "이게 무슨 뜻이야?", agent: "claude"), ChatMessage(role: .assistant, text: answer, agent: "claude", model: "Opus 5.6", effort: "high")]
+                c.sessionAgent = "claude"; c.sessionID = "S1"
+                store.changeNotes(id) { $0.conversations = [c] }
+                lines.append("panel closed: follow \(store.followUp)")
+                store.panel.tab = .memo; store.panelVisible = true; lines.append("notes tab: follow \(store.followUp)")
+                store.showConversation(c.id); lines.append("conversation: follow \(store.followUp)")
+                await wait(1.5)
+                guard let left = await words(2, right: false) else { lines.append("no words on the left"); finish(); return }
+                await drag(left.0, left.1, on: left.2, take: "follow")
+                lines.append("attached: \(store.panel.attached.map(\.quote))")
+                shot("f1-one")
+                let more = good[5]
+                store.annotate(action: "follow", paragraphID: more.id, sentenceIDs: [more.sentences[0].id], quote: PaperText.plain(more.sentences[0].text, inlineMath: doc.paper.inlineMath))
+                store.annotate(action: "follow", paragraphID: more.id, sentenceIDs: [more.sentences[0].id], quote: PaperText.plain(more.sentences[0].text, inlineMath: doc.paper.inlineMath))
+                store.panel.input = "이 두 부분은 아까 말한 것과 어떻게 이어져?"
+                lines.append("attached, the same one twice: \(store.panel.attached.count)")
+                await wait(0.8); shot("f2-two")
+                store.sendQuestion(); lines.append("after sending: attached \(store.panel.attached.count)")
+                while store.isAsking { await wait(0.3) }
+                await wait(0.8); await note("sent"); shot("f3-sent")
+                func chat(_ js: String) async -> String { (try? await store.chat.webView.callAsyncJavaScript(js, contentWorld: .page)).flatMap { $0.map { "\($0)" } } ?? "nil" }
+                lines.append("chips: " + (await chat("return JSON.stringify([...document.querySelectorAll('.chip')].map(c=>c.textContent.slice(0,30)+' '+Math.round(c.getBoundingClientRect().width)))")))
+                _ = await chat("document.querySelectorAll('.chip')[0].click()"); await wait(1.4); await note("clicked the first chip"); shot("f4-chip")
+                // From the text back to that question.
+                store.startQuestion(anchor: nil); await wait(0.8); lines.append("new question: follow \(store.followUp)")
+                if let mark = store.marks(for: id).first(where: { $0.id.contains("/") }) { store.openMarks([mark.token]) }
+                await wait(1)
+                lines.append("opened from the words: the question is \(await chat("return Math.round(document.querySelector('.asked').getBoundingClientRect().top)")) below the top, scrolled \(await chat("return Math.round(document.scrollingElement.scrollTop)"))")
+                shot("f5-back")
+                // Another agent: the conversation is written out for it.
+                store.changeNotes(id) { $0.conversations[0].sessionID = nil }
+                store.panel.input = "그럼 처음 질문으로 돌아가면?"; store.sendQuestion()
+                while store.isAsking { await wait(0.3) }
+                store.saveAnswerAsMemo(store.panel.conversation?.messages[3].id ?? "")
+                lines.append("kept answer is about: \(store.panel.notes.memos.last?.anchor?.quote.prefix(40) ?? "-")")
+                for n in 0..<7 { if let a = place(n, 2) { store.attach(a) } }
+                store.settings.theme = "dark"; store.applyTheme(); await wait(1); shot("f6-many-dark")
                 finish(); return
             }
             if only == "right" {
@@ -1419,9 +1486,9 @@ enum DebugHooks {
         var lines: [String] = []
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         func shot(_ name: String) {
-            _ = captureWindow(window.attachedSheet ?? window, to: dir.appendingPathComponent("set-\(name).png"))
+            _ = captureWindow(store.settingsWindow.window ?? window.attachedSheet ?? window, to: dir.appendingPathComponent("set-\(name).png"))
             func titles(_ menu: NSMenu) -> [String] { menu.items.flatMap { i -> [String] in i.isSeparatorItem ? [] : [i.title + (i.submenu == nil ? "" : ": " + titles(i.submenu!).joined(separator: ", "))] } }
-            lines.append("## \(name): ui=\(store.settings.uiLanguage) to=\(store.settings.targetLanguage) keep=\(store.settings.keepFiles) settings=\(store.showSettings)")
+            lines.append("## \(name): ui=\(store.settings.uiLanguage) to=\(store.settings.targetLanguage) keep=\(store.settings.keepFiles) settings=\(store.settingsWindow.isOpen)")
             if name.hasPrefix("main") { lines += NSApp.mainMenu.map(titles) ?? [] }
         }
         Task { @MainActor in
@@ -1434,7 +1501,7 @@ enum DebugHooks {
             for lang in UILanguage.allCases {
                 let l = lang.rawValue
                 store.settings.uiLanguage = l
-                store.showSettings = false; store.panelVisible = true
+                store.settingsWindow.close(); store.panelVisible = true
                 await wait(4)
                 for m in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] { m.delegate?.menuNeedsUpdate?(m) }
                 await wait(0.3); shot("main-\(l)")
@@ -1456,6 +1523,35 @@ enum DebugHooks {
                 store.settings.keepFiles = "folder"
                 store.openSettings(.advanced); await wait(1.5); shot("5-advanced-\(l)")
             }
+            // The window itself: beside the paper, which can be used meanwhile; closed by esc, by its button, and along with the app's window.
+            let settings = store.settingsWindow
+            func size() async -> String { "\((try? await store.reader.webView.evaluateJavaScript("getComputedStyle(document.querySelector('.pl-row .pl-ko')).fontSize")) ?? "?")" }
+            settings.close(); await wait(0.5); lines.append("closed: open=\(settings.isOpen)")
+            store.openSettings(.display); await wait(1.2)
+            guard let own = settings.window else { exit(1) }
+            let before = await size()
+            store.setFontSize(24); await wait(0.6); lines.append("text size with the settings open: \(before) -> \(await size()), main window visible \(window.isVisible)")
+            store.setMode(.compare); await wait(0.6); lines.append("mode changed: open=\(settings.isOpen) mode=\(store.readerMode)")
+            store.selectedID = store.library.last?.id; await wait(1.5); lines.append("another paper: open=\(settings.isOpen)")
+            store.openSettings(); lines.append("opened again: the same window \(settings.window === own)")
+            let all = window.frame.union(own.frame), both = NSImage(size: all.size)
+            for (n, w) in [window, own].enumerated() {
+                let file = dir.appendingPathComponent("set-both-\(n).png")
+                _ = captureWindow(w, to: file)
+                both.lockFocus(); NSImage(contentsOf: file)?.draw(in: w.frame.offsetBy(dx: -all.minX, dy: -all.minY)); both.unlockFocus()
+            }
+            write(both, to: dir.appendingPathComponent("set-both.png"))
+            own.setFrame(own.frame.offsetBy(dx: 60, dy: -30), display: true); let moved = own.frame
+            if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: own.windowNumber, context: nil,
+                                          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { lines.append("esc taken: \(own.performKeyEquivalent(with: esc))") }
+            await wait(0.5); lines.append("after esc: open=\(settings.isOpen)")
+            store.openSettings(); await wait(0.8); lines.append("back where it was: \(settings.window?.frame == moved)")
+            settings.window?.performClose(nil); await wait(0.5); lines.append("after its button: open=\(settings.isOpen)")
+            store.openSettings(); await wait(0.5)
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("settings.txt"), atomically: true, encoding: .utf8)
+            window.close(); await wait(3)
+            // Still here: the settings kept the app running.
+            lines.append("the app is still running after its window closed, settings open=\(settings.isOpen)")
             try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("settings.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
@@ -1536,7 +1632,7 @@ enum DebugHooks {
             @MainActor func shot(_ name: String, _ section: SettingsSection = .translation) async {
                 store.openSettings(section)
                 await ready(); try? await Task.sleep(for: .seconds(1))
-                _ = captureWindow(window, to: dir.appendingPathComponent("models-\(name).png"))
+                _ = captureWindow(store.settingsWindow.window ?? window, to: dir.appendingPathComponent("models-\(name).png"))
                 note(name)
             }
             store.settings.providerID = "claude-cli"
@@ -1651,6 +1747,81 @@ enum DebugHooks {
         func walk(_ v: NSView) { if let w = v as? WKWebView, w !== AppStore.shared.reader.webView { out.append(w) }; v.subviews.forEach(walk) }
         NSApp.windows.forEach { if let c = $0.contentView { walk(c) } }
         return out
+    }
+
+    /// PAPERLENS_UI_SCROLL=1: a PDF or a web page (PAPERLENS_UI_PICK) with the original beside it. Scrolls, zooms, clicks and
+    /// changes the window, and writes where both panes are. `-AppleShowScrollBars Always` shows the bars that take up room.
+    private static func scrollTour(into dir: URL, store: AppStore) {
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
+        let env = ProcessInfo.processInfo.environment
+        var lines = ["bars take \(NSScroller.room)"]
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func all<T: NSView>(_ type: T.Type, in v: NSView?) -> [T] { (v as? T).map { [$0] } ?? (v?.subviews ?? []).flatMap { all(type, in: $0) } }
+        func shot(_ name: String) { _ = captureWindow(window, to: dir.appendingPathComponent("scroll-\(name).png")) }
+        /// Two fingers on the trackpad.
+        func wheel(_ v: NSView, _ dy: Int32) {
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -dy, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)).map((v as? PDFView)?.documentView?.enclosingScrollView?.scrollWheel ?? v.scrollWheel)
+        }
+        Task { @MainActor in
+            store.settings.setupDone = true; store.showSetup = false
+            window.setContentSize(NSSize(width: env["PAPERLENS_UI_WIDTH"].flatMap(Double.init) ?? 1300, height: 860))
+            store.selectedID = store.library.first { $0.id.contains(env["PAPERLENS_UI_PICK"] ?? "") }?.id
+            let id = store.selectedID ?? ""
+            if store.isWeb(id) {
+                store.setMode(.compare)
+                await wait(1)
+                // Drawn, and scrolled, although the window is behind others.
+                for w in all(PageWebView.self, in: window.contentView) where w.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) { w.setValue(false, forKey: "windowOcclusionDetectionEnabled"); w.isHidden = true; w.isHidden = false }
+                await wait(13)
+                @MainActor func note(_ what: String) async {
+                    var seen: [String] = []
+                    for w in all(PageWebView.self, in: window.contentView) {
+                        let js = "`y ${Math.round(scrollY)} at ${JSON.stringify(window.__paperlens.anchor())} page ${document.documentElement.clientWidth} bar ${innerWidth - document.documentElement.clientWidth} bare ${document.documentElement.hasAttribute('data-pl-bare')}`"
+                        seen.append("\(Int(w.frame.width)) wide, " + ((try? await w.evaluateJavaScript(js)) as? String ?? "?"))
+                    }
+                    lines.append(what + ":\n   " + seen.joined(separator: "\n   "))
+                }
+                await note("open"); shot("web-0")
+                let panes = all(PageWebView.self, in: window.contentView)
+                for w in panes { _ = try? await w.evaluateJavaScript("window.__n = 0; (function f() { window.__n++; requestAnimationFrame(f) })(); true") }
+                await wait(1)
+                for w in panes { lines.append("frames in a second: \((try? await w.evaluateJavaScript("window.__n + ' ' + document.visibilityState")) ?? "?")") }
+                _ = try? await panes.first?.evaluateJavaScript("scrollTo(0, 2400); true"); await wait(1.2); await note("left scrolled"); shot("web-1")
+                _ = try? await panes.last?.evaluateJavaScript("scrollBy(0, 1500); true"); await wait(1.2); await note("right scrolled"); shot("web-2")
+                store.setMode(.translation); await wait(1.5); await note("translation alone"); shot("web-3")
+            } else {
+                store.setMode(.layoutPDF)
+                await wait(4)
+                let views = all(SentencePDFView.self, in: window.contentView)
+                guard views.count == 2 else { lines.append("no PDF panes"); try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("scroll.txt"), atomically: true, encoding: .utf8); return NSApp.terminate(nil) }
+                let left = views[0], right = views[1]
+                @MainActor func middle(_ v: PDFView) -> String {
+                    let c = NSPoint(x: v.bounds.midX, y: v.bounds.midY)
+                    guard let p = v.page(for: c, nearest: true), let s = v.documentView?.enclosingScrollView else { return "?" }
+                    return String(format: "p%d y%.1f zoom %.4f bar %@", (v.document?.index(for: p) ?? 0) + 1, v.convert(c, to: p).y, v.scaleFactor, s.hasVerticalScroller ? "yes" : "no") + " view \(Int(v.frame.width)) clip \(Int(s.contentView.frame.width)) scroller \(s.verticalScroller.map { "\(Int($0.frame.width)) hidden \($0.isHidden)" } ?? "-")"
+                }
+                @MainActor func note(_ what: String) { lines.append("\(what): left \(middle(left)) | right \(middle(right))") }
+                note("open"); shot("pdf-0")
+                for _ in 0..<12 { wheel(left, 90); await wait(0.03) }; await wait(0.5); note("left scrolled"); shot("pdf-1")
+                for _ in 0..<20 { wheel(right, 120); await wait(0.03) }; await wait(0.5); note("right scrolled"); shot("pdf-2")
+                left.scaleFactor *= 1.4; await wait(0.5); note("left zoomed")
+                for _ in 0..<10 { wheel(left, 90); await wait(0.03) }; await wait(0.5); note("left scrolled, zoomed"); shot("pdf-3")
+                left.autoScales = true; await wait(0.5); note("left back")
+                window.setContentSize(NSSize(width: 1000, height: 760)); await wait(0.8); note("window smaller")
+                for _ in 0..<5 { wheel(right, 60); await wait(0.03) }; await wait(0.5); note("right scrolled"); shot("pdf-4")
+                store.renderTranslatedPDF(id); await wait(4); note("PDF written anew")
+                for i in 0..<200 { wheel(i < 100 ? right : left, 900) }; await wait(0.6); note("at the end"); shot("pdf-5")
+                if let d = left.document, let word = d.findString(env["PAPERLENS_UI_WORD"] ?? "모델", withOptions: []).dropFirst(3).first, let p = word.pages.first {
+                    store.findQuery = word.string ?? ""; store.find(); await wait(0.8); note("found '\(word.string ?? "")' on p\(d.index(for: p) + 1) and later"); shot("pdf-6")
+                }
+                if let d = left.document, let line = d.page(at: 1)?.selectionForLine(at: CGPoint(x: 200, y: 400)), let p = line.pages.first {
+                    left.go(to: CGRect(x: 10, y: 300, width: 10, height: 200), on: p); await wait(0.5); note("before the click")
+                    let b = line.bounds(for: p); left.onClick?(p, CGPoint(x: b.midX, y: b.midY)); await wait(0.5); note("after the click"); shot("pdf-7")
+                }
+            }
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("scroll.txt"), atomically: true, encoding: .utf8)
+            NSApp.terminate(nil)
+        }
     }
 
     static func snapshotWindow(to url: URL) {

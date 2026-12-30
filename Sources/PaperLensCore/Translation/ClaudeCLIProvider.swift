@@ -7,7 +7,7 @@ public struct ClaudeCLIProvider: TranslationProvider {
     public var model: String?
     public var executableOverride: String?
     public var timeout: TimeInterval
-    /// How long to think before answering: `noEffort` or a level the model has.
+    /// How long to think before answering: `noEffort` ("Default" in the settings) or a level the model has.
     public var effort: String
 
     public static let noEffort = "off"
@@ -70,7 +70,8 @@ public struct ClaudeCLIProvider: TranslationProvider {
     }
 
     /// Extended thinking is on by default in the CLI: one 10-paragraph batch spent ~28k thinking tokens (300 s)
-    /// for ~3k tokens of translation. Translation does not need it, so it is off unless a level is chosen.
+    /// for ~3k tokens of translation. Translation does not need it, so without a chosen level it is turned off where the
+    /// model allows that. The 5.6 models do not: they think as much as their own default says (checked 2026-12-30).
     var environment: [String: String] { thinks ? [:] : ["MAX_THINKING_TOKENS": "0"] }
 
     static func parseObject(stdout: String) throws -> Any {

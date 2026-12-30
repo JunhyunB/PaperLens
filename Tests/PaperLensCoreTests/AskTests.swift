@@ -125,6 +125,25 @@ final class AskTests: XCTestCase {
         XCTAssertTrue(p.hasSuffix("질문: Q2"))
     }
 
+    func testAddedPlacesGoAlongWithAFollowUp() throws {
+        let doc = document(sentences: 4)
+        let added = try [2, 3].map { try XCTUnwrap(NoteAnchor(paper: doc.paper, paragraphID: "p\($0)", sentenceIDs: ["p\($0)-s1"], quote: "고른 \($0)")) }
+        XCTAssertEqual(AskPrompt.next(document: doc, question: "Q2", quotes: []), "Q2", "a session gets the bare question when nothing was added")
+        let p = AskPrompt.next(document: doc, question: "Q2", quotes: added)
+        XCTAssertEqual(p.components(separatedBy: "<selection>").count, 3)
+        XCTAssertTrue(p.contains("고른 부분: 고른 2\n원문: Sentence number 2 with $x$."))
+        XCTAssertTrue(p.hasSuffix("</selection>\n\n질문: Q2"))
+        XCTAssertFalse(p.contains("<paper"), "the session has the paper already")
+        XCTAssertTrue(AskPrompt.next(document: doc, question: "Q2", quotes: added, language: .de).hasSuffix("Question: Q2"))
+
+        // Another agent, or a lost session: everything is written out, each place with the question it was added to.
+        var c = Conversation(anchor: NoteAnchor(paper: doc.paper, paragraphID: "p1", sentenceIDs: ["p1-s1"], quote: "처음"))
+        c.messages = [ChatMessage(role: .user, text: "Q1", agent: "claude", quotes: [added[0]]), ChatMessage(role: .assistant, text: "A1", agent: "claude")]
+        let all = AskPrompt.first(document: doc, conversation: c, question: "Q2", quotes: [added[1]])
+        let order = try ["고른 부분: 처음", "지금까지 나눈 대화", "고른 부분: 고른 2", "독자: Q1", "답: A1", "고른 부분: 고른 3", "질문: Q2"].map { try XCTUnwrap(all.range(of: $0), $0).lowerBound }
+        XCTAssertEqual(order, order.sorted())
+    }
+
     func testLongPaperKeepsBeginningAndSelection() {
         let doc = document(sentences: 400)
         let t = AskPrompt.paperText(doc.paper, around: "p300", limit: 3000)

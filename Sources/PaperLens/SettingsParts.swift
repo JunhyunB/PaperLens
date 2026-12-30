@@ -284,7 +284,7 @@ struct TranslatorSetting: View {
                 let levels = list?.efforts(for: model) ?? []
                 ModelRow(agent: .claude, sections: ModelSection.byName(list, chosen: model, tool: "Claude", allowsDefault: false), model: $store.settings.claudeModel,
                          effort: store.settings.claudeEffort,
-                         efforts: [(ClaudeCLIProvider.noEffort, L("Off"))] + EffortNames.all(levels, chosen: store.settings.claudeEffort, except: ClaudeCLIProvider.noEffort)) {
+                         efforts: [(ClaudeCLIProvider.noEffort, L("Default"))] + EffortNames.all(levels, chosen: store.settings.claudeEffort, except: ClaudeCLIProvider.noEffort)) {
                     store.settings.claudeEffort = $0
                 }
             } else {

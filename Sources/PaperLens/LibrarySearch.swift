@@ -83,7 +83,6 @@ final class LibrarySearch: ObservableObject {
 extension AppStore {
     func openSearch() {
         figures.close()
-        showSettings = false
         sidebarVisible = true
         search.focus()
     }

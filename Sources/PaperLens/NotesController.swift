@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Combine
 import PaperLensCore
 
 struct NoteCount: Hashable {
@@ -23,6 +24,8 @@ final class PanelModel: ObservableObject {
     /// The sentence a new question is about (nil = the whole paper).
     @Published var draftAnchor: NoteAnchor?
     @Published var input = ""
+    /// Places in the paper that go along with what is being typed.
+    @Published var attached: [NoteAnchor] = []
     /// The conversation an agent is answering right now, and what has arrived so far.
     @Published var busyConversationID: String?
     @Published var streamText = ""
@@ -169,13 +172,12 @@ extension AppStore {
         panel.draftAnchor = nil
         panel.activeMemoID = nil
         panel.input = ""
+        panel.attached = []
         panel.streamText = ""
         panel.busyConversationID = id.flatMap { askTasks[$0] != nil ? panel.busyConversationID : nil }
     }
 
-    func togglePanel() {
-        if showSettings { showSettings = false; panelVisible = true } else { panelVisible.toggle() }
-    }
+    func togglePanel() { panelVisible.toggle() }
 
     // MARK: Bookmark ("여기까지 읽음")
 
@@ -278,14 +280,29 @@ extension AppStore {
 
     // MARK: Questions
 
+    /// While a conversation is on the screen, or a question about something picked, what is selected next can be
+    /// added to it: the menus at a selection have to know (`followUp`).
+    func watchConversation() {
+        followWatch = Publishers.CombineLatest4($panelVisible, panel.$tab, panel.$conversationID, panel.$draftAnchor)
+            .map { visible, tab, conversation, draft in visible && tab == .ask && (conversation != nil || draft != nil) }
+            .removeDuplicates()
+            .sink { [weak self] on in
+                guard let self else { return }
+                self.followUp = on
+                self.reader.setFollowUp(on)
+                NotificationCenter.default.post(name: .paperLensFollowUp, object: nil)
+            }
+    }
+
     /// The conversation on screen as its page draws it.
     var chatPage: ChatPage {
         let c = panel.conversation, anchor = c?.anchor ?? panel.draftAnchor
-        var page = ChatPage(id: c?.id ?? "new " + (panel.paperID ?? ""), quote: anchor.map { $0.quote.isEmpty ? $0.source : $0.quote }, missing: anchor?.missing == true)
+        var page = ChatPage(id: c?.id ?? "new " + (panel.paperID ?? ""), quote: anchor?.words, missing: anchor?.missing == true)
         page.lang = selectedID.flatMap { document(for: $0) }.map { translationLanguage(of: $0).rawValue }
         page.messages = (c?.messages ?? []).map { m in
             let agent = AskAgent(rawValue: m.agent)
             var item = ChatPage.Item(id: m.id, user: m.role == .user, text: m.text, error: m.error)
+            item.quotes = m.quotes?.map { ChatPage.Quote(text: $0.words, missing: $0.missing == true) }
             guard m.role == .assistant else { return item }
             item.label = m.model.map { [$0, m.effort].compactMap { $0 }.joined(separator: " · ") } ?? L("Answer by \(agent?.displayName ?? m.agent)")
             item.signIn = m.error != nil && m.id == c?.messages.last?.id && agent.map { accounts.refused.contains($0.account) } == true
@@ -299,9 +316,14 @@ extension AppStore {
 
     /// What the buttons of that page do.
     func connectChat() {
-        chat.onQuote = { [weak self] in
-            guard let self, let anchor = self.panel.conversation?.anchor ?? self.panel.draftAnchor else { return }
-            self.jump(to: anchor, note: self.panel.conversation.map { "ask:" + $0.id })
+        chat.onQuote = { [weak self] added in
+            guard let self else { return }
+            if let added {
+                guard let c = self.panel.conversation, let quotes = c.messages.first(where: { $0.id == added.message })?.quotes, quotes.indices.contains(added.n) else { return }
+                self.jump(to: quotes[added.n], note: "ask:" + Conversation.quoteID(c.id, message: added.message, added.n))
+            } else if let anchor = self.panel.conversation?.anchor ?? self.panel.draftAnchor {
+                self.jump(to: anchor, note: self.panel.conversation.map { "ask:" + $0.id })
+            }
         }
         chat.onSave = { [weak self] in self?.saveAnswerAsMemo($0) }
         chat.onSignIn = { [weak self] id in
@@ -319,8 +341,16 @@ extension AppStore {
     func startQuestion(anchor: NoteAnchor?) {
         panel.conversationID = nil
         panel.draftAnchor = anchor
+        panel.attached = []
         panel.tab = .ask
         panelVisible = true
+        panel.focusInputToken += 1
+    }
+
+    /// Adds a selection to the question that is being typed in the conversation on screen.
+    func attach(_ anchor: NoteAnchor) {
+        guard followUp else { startQuestion(anchor: anchor); return }
+        if !panel.attached.contains(anchor) { panel.attached.append(anchor) }
         panel.focusInputToken += 1
     }
 
@@ -343,18 +373,19 @@ extension AppStore {
     func sendQuestion() {
         let question = panel.input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, let id = panel.paperID, askTasks[id] == nil, let doc = document(for: id) else { return }
-        let agent = askAgent
+        let agent = askAgent, quotes = panel.attached
         // The conversation as the agent should see it: without the question being asked now.
         let before = panel.conversation ?? Conversation(anchor: panel.draftAnchor)
         let conversationID = before.id
         changeNotes(id) { n in
             if !n.conversations.contains(where: { $0.id == conversationID }) { n.conversations.append(before) }
             guard let i = n.conversations.firstIndex(where: { $0.id == conversationID }) else { return }
-            n.conversations[i].messages.append(ChatMessage(role: .user, text: question, agent: agent.rawValue))
+            n.conversations[i].messages.append(ChatMessage(role: .user, text: question, agent: agent.rawValue, quotes: quotes.isEmpty ? nil : quotes))
         }
         panel.conversationID = conversationID
         panel.draftAnchor = nil
         panel.input = ""
+        panel.attached = []
         panel.streamText = ""
         panel.busyConversationID = conversationID
 
@@ -370,7 +401,7 @@ extension AppStore {
             var answer: AskAnswer?
             var failure: String?
             do {
-                answer = try await AskRunner.ask(agent, conversation: before, question: question, document: doc,
+                answer = try await AskRunner.ask(agent, conversation: before, question: question, quotes: quotes, document: doc,
                                                  options: options, workDirectory: work) { text in
                     Task { @MainActor in
                         if panel.busyConversationID == conversationID { panel.streamText = text }
@@ -381,7 +412,10 @@ extension AppStore {
             } catch {
                 failure = error.localizedDescription
                 // Give the question back, so it can be sent again after signing in.
-                if self?.noteMissingLogin(error, account: agent.account) == true, panel.paperID == id, panel.input.isEmpty { panel.input = question }
+                if self?.noteMissingLogin(error, account: agent.account) == true, panel.paperID == id, panel.input.isEmpty {
+                    panel.input = question
+                    if panel.attached.isEmpty { panel.attached = quotes }
+                }
             }
             guard let self else { return }
             let partial = panel.busyConversationID == conversationID ? panel.streamText : ""
@@ -425,7 +459,7 @@ extension AppStore {
         let message = conversation.messages[i]
         guard !notes(for: id).memos.contains(where: { $0.messageID == messageID }) else { return }
         let question = conversation.messages[..<i].last { $0.role == .user }?.text
-        let memo = Memo(anchor: conversation.anchor, text: message.text, agent: message.agent, question: question, messageID: messageID)
+        let memo = Memo(anchor: conversation.anchor(ofAnswer: messageID), text: message.text, agent: message.agent, question: question, messageID: messageID)
         changeNotes(id) { $0.memos.append(memo) }
     }
 
@@ -435,7 +469,11 @@ extension AppStore {
     func annotate(action: String, paragraphID: String, sentenceIDs: [String], quote: String, pieces: [NotePiece] = []) {
         guard let id = selectedID, let doc = document(for: id),
               let anchor = NoteAnchor(paper: doc.paper, paragraphID: paragraphID, sentenceIDs: sentenceIDs, quote: quote, pieces: pieces) else { return }
-        if action == "ask" { startQuestion(anchor: anchor) } else { addMemo(anchor: anchor) }
+        switch action {
+        case "ask": startQuestion(anchor: anchor)
+        case "follow": attach(anchor)
+        default: addMemo(anchor: anchor)
+        }
     }
 
     /// From a web page: sentences come as 0-based positions in the paragraph.
@@ -444,7 +482,8 @@ extension AppStore {
         annotate(action: action, paragraphID: paragraphID, sentenceIDs: indexes.filter { p.sentences.indices.contains($0) }.map { p.sentences[$0].id }, quote: quote, pieces: pieces)
     }
 
-    /// Coloured words were clicked: shows their memo or their question ("memo:<id>", "ask:<id>"). Where several lie on
+    /// Coloured words were clicked: shows their memo or their question ("memo:<id>", "ask:<id>"), and the very question
+    /// of a conversation they were added to. Where several lie on
     /// the same words the page says which one it is (`PaperNotes.Mark.next`).
     func openMarks(_ marks: [String]) {
         guard let mark = marks.first, let colon = mark.firstIndex(of: ":") else { return }
@@ -456,7 +495,9 @@ extension AppStore {
             panel.activeMemoID = id
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [panel] in if panel.flashMemoID == id { panel.flashMemoID = nil } }
         } else if kind == "ask" {
-            showConversation(id)
+            let (conversation, message) = Conversation.parts(ofQuoteID: id)
+            showConversation(conversation)
+            if let message { chat.reveal(message) }
         }
     }
 }
@@ -487,4 +528,6 @@ enum BookmarkRequest {
 extension Notification.Name {
     /// To the web page or PDF that is open: `userInfo["request"]` is a `BookmarkRequest`.
     static let paperLensBookmark = Notification.Name("paperLensBookmark")
+    /// `AppStore.followUp` changed.
+    static let paperLensFollowUp = Notification.Name("paperLensFollowUp")
 }

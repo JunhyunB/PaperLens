@@ -70,6 +70,15 @@ public struct Narrator: Sendable {
         return FileManager.default.fileExists(atPath: folder.appendingPathComponent("model.safetensors").path)
     }
 
+    /// What would keep the voice from being made, asked before an agent spends anything on the script.
+    func check() throws {
+        #if !arch(arm64)
+        throw Failure.notAppleSilicon
+        #else
+        if !isInstalled, CLILocator.find("uv") == nil { throw Failure.noUV }
+        #endif
+    }
+
     func install() async throws {
         #if !arch(arm64)
         throw Failure.notAppleSilicon

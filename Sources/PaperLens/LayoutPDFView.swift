@@ -3,7 +3,7 @@ import PDFKit
 import PaperLensCore
 
 /// Layout-preserving papers: the translated PDF on the left, the original on the right. Hovering
-/// a sentence on either side marks its counterpart; clicking also scrolls the other side to it.
+/// a sentence on either side marks its counterpart. Both have every block at the same place, so they scroll together.
 struct LayoutPDFView: NSViewRepresentable {
     let originalURL: URL
     let translatedURL: URL
@@ -97,8 +97,12 @@ struct LayoutPDFView: NSViewRepresentable {
                 guard let request = note.userInfo?["request"] as? FindRequest, request.target == .pdf else { return }
                 MainActor.assumeIsolated {
                     guard let self, self.translated.window != nil else { return }
+                    // What is found on both sides is not at the same place: each shows its own until the next scroll.
+                    self.apart = true
                     let a = self.findStates.translated.find(request, in: self.translated)
                     let b = self.findStates.original.find(request, in: self.original)
+                    self.apart = false
+                    if a != b { self.bring(along: a ? .translated : .original) }
                     AppStore.shared.findReported(found: a || b, token: request.token)
                 }
             }
@@ -111,11 +115,22 @@ struct LayoutPDFView: NSViewRepresentable {
             }
         }
 
-        deinit { [findObserver, bookmarkObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
+        deinit {
+            ([findObserver, bookmarkObserver].compactMap { $0 } + clips.values.flatMap(\.observers)).forEach(NotificationCenter.default.removeObserver)
+        }
 
         func load(original: URL, translated: URL, token: Int, index: LayoutRenderIndex?) {
             if self.index != index { marksPainted = false }
             self.index = index
+            if originalURL != original || translatedURL != translated || self.token != token {
+                // A new document begins at its top, now or a little later: that is no scrolling. The original is where it was.
+                leader = .original
+                loading = Date().addingTimeInterval(1)
+                DispatchQueue.main.async { [weak self] in
+                    self?.link()
+                    self?.goTogether(after: 0)
+                }
+            }
             if originalURL != original {
                 originalURL = original
                 shown = nil
@@ -146,6 +161,94 @@ struct LayoutPDFView: NSViewRepresentable {
         private func clear(_ list: inout [(PDFPage, PDFAnnotation)]) {
             for (page, a) in list { page.removeAnnotation(a) }
             list = []
+        }
+
+        // MARK: Scrolling together
+
+        private var clips: [Side: (view: NSClipView, observers: [NSObjectProtocol])] = [:]
+        /// The side that was scrolled last.
+        private var leader = Side.original
+        /// The panes do not follow each other for now.
+        private var apart = false
+        /// Until then a document is being laid out, and only what the person scrolls counts as scrolling.
+        private var loading = Date.distantPast
+        private var seen: [Side: Shape] = [:]
+        private var settling: DispatchWorkItem?
+
+        private struct Shape {
+            var size: NSSize, zoom: CGFloat, length: CGFloat
+            /// The sizes PDFView reports differ far behind the point from one scroll to the next.
+            func isLike(_ o: Shape) -> Bool {
+                abs(size.width - o.size.width) < 0.1 && abs(size.height - o.size.height) < 0.1 && abs(zoom - o.zoom) < 0.0001 && abs(length - o.length) < 0.1
+            }
+        }
+        private func shape(_ side: Side, _ clip: NSClipView) -> Shape {
+            Shape(size: clip.bounds.size, zoom: view(side).scaleFactor, length: clip.documentView?.frame.height ?? 0)
+        }
+
+        /// Listens to the scrolling of both sides. One scroll bar is enough for the two, so the left one has none.
+        private func link() {
+            if let scroll = translated.documentView?.enclosingScrollView, !(scroll.verticalScroller is NoScroller) { scroll.verticalScroller = NoScroller() }
+            for side in [Side.translated, .original] {
+                guard let scroll = view(side).documentView?.enclosingScrollView, clips[side]?.view !== scroll.contentView else { continue }
+                clips[side]?.observers.forEach(NotificationCenter.default.removeObserver)
+                let clip = scroll.contentView
+                clip.postsBoundsChangedNotifications = true
+                seen[side] = shape(side, clip)
+                func on(_ name: Notification.Name, _ object: NSView, byHand: Bool) -> NSObjectProtocol {
+                    NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.scrolled(side, byHand: byHand) }
+                    }
+                }
+                clips[side] = (clip, [on(NSView.boundsDidChangeNotification, clip, byHand: false), on(NSScrollView.didLiveScrollNotification, scroll, byHand: true)])
+            }
+        }
+
+        private func scrolled(_ side: Side, byHand: Bool) {
+            guard !apart, let clip = clips[side]?.view else { return }
+            let view = view(side), now = shape(side, clip), before = seen[side]
+            seen[side] = now
+            if byHand || (before?.isLike(now) == true && Date() > loading) {
+                leader = side
+                bring(along: side)
+                return
+            }
+            // Zoomed by hand, or the window has another width, or a document is new. Each side finds its own place first.
+            if abs((before?.zoom ?? 0) - now.zoom) > 0.0001, !view.autoScales { leader = side }
+            goTogether(after: 0.05)
+        }
+
+        private func goTogether(after seconds: Double) {
+            settling?.cancel()
+            let work = DispatchWorkItem { [weak self] in self.map { $0.bring(along: $0.leader) } }
+            settling = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+
+        /// Puts the middle of the other side where the middle of this one is.
+        private func bring(along side: Side) {
+            guard let a = clips[side]?.view, let b = clips[side == .original ? .translated : .original]?.view,
+                  let whole = a.documentView?.frame.height, let other = b.documentView?.frame.height, whole > 0 else { return }
+            var place = b.bounds
+            place.origin.y = a.bounds.midY / whole * other - place.height / 2
+            let y = b.constrainBoundsRect(place).minY
+            guard abs(y - b.bounds.minY) > 0.5 else { return }
+            let was = apart
+            apart = true
+            b.scroll(to: NSPoint(x: b.bounds.minX, y: y))
+            b.enclosingScrollView?.reflectScrolledClipView(b)
+            apart = was
+        }
+
+        /// Scrolls, with both sides, only as far as it takes to see the place.
+        private func reveal(_ side: Side, _ rect: PageRect?) {
+            let view = view(side)
+            guard let rect, let page = view.document?.page(at: rect.page), let clip = clips[side]?.view else { return }
+            let r = clip.convert(view.convert(rect.rect, from: page), from: view), margin: CGFloat = 28
+            var place = clip.bounds
+            if r.minY < place.minY { place.origin.y = r.minY - margin } else if r.maxY > place.maxY { place.origin.y = r.maxY + margin - place.height } else { return }
+            clip.scroll(to: NSPoint(x: place.minX, y: clip.constrainBoundsRect(place).minY))
+            clip.enclosingScrollView?.reflectScrolledClipView(clip)
         }
 
         // MARK: Figures
@@ -305,11 +408,11 @@ struct LayoutPDFView: NSViewRepresentable {
             for f in found {
                 markAreas += f.places.target.map { (.translated, $0, f.mark.token) } + f.places.source.map { (.original, $0, f.mark.token) }
             }
-            // Two memos on the same words: one coat of colour is enough.
-            var coated: [Side: Set<PageRect>] = [:]
+            // Two memos, or two questions, on the same words: one coat of colour is enough.
+            var coated: [Side: [PaperNotes.Mark.Kind: Set<PageRect>]] = [:]
             for (m, places) in found {
                 for (side, rects) in [(Side.translated, places.target), (.original, places.source)] {
-                    let bare = rects.filter { m.kind == .ask || coated[side, default: []].insert($0).inserted }
+                    let bare = rects.filter { coated[side, default: [:]][m.kind, default: []].insert($0).inserted }
                     if places.lost { paint(bare, in: view(side), .lost, into: &markHighlights) }
                     else { highlight(bare, of: m, on: side, m.kind == .memo ? .memo : .ask, into: &markHighlights) }
                 }
@@ -509,10 +612,10 @@ struct LayoutPDFView: NSViewRepresentable {
                 paint(r.source, in: original, .chosen, into: &clickHighlights)
                 paint(r.target, in: translated, .chosen, into: &clickHighlights)
             }
-            // Scroll the other side to the first rectangle.
+            // The other side is at the same place already, but a sentence may stand higher or lower in its paragraph.
             switch side {
-            case .translated: scroll(original, to: r.source.first)
-            case .original: scroll(translated, to: r.target.first)
+            case .translated: reveal(.original, r.source.first)
+            case .original: reveal(.translated, r.target.first)
             }
         }
 
@@ -550,6 +653,22 @@ final class EqualSplitView: NSSplitView {
         if abs(arrangedSubviews[0].frame.width - half) > 0.5 { setPosition(half, ofDividerAt: 0) }
         edge.frame = NSRect(x: half + dividerThickness, y: 0, width: 24, height: bounds.height)
     }
+}
+
+/// Takes no room and is not drawn. PDFView turns the bar of its scroll view on again and again, so it gets one like this.
+/// (It also leaves room for the bar when it fits the page to its width, so both pages are the same size as before.)
+private final class NoScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override class func scrollerWidth(for controlSize: NSControl.ControlSize, scrollerStyle: NSScroller.Style) -> CGFloat { 0 }
+    override func draw(_ dirtyRect: NSRect) {}
+    override func drawKnob() {}
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension NSScroller {
+    /// Width a vertical scroll bar takes from what is scrolled: none when it only shows while scrolling.
+    static var room: CGFloat { preferredScrollerStyle == .legacy ? scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0 }
 }
 
 /// PDFView that reports clicks and hovers in page coordinates.
@@ -659,7 +778,8 @@ struct LayoutJump: Equatable {
     var token: Int
 }
 
-/// "메모 / 질문" next to selected text in a PDF, the same choice the reader pages offer.
+/// "메모 / 질문" next to selected text in a PDF, the same choice the reader pages offer; "메모 / 이어서 질문 / 새 질문"
+/// while a conversation is open in the panel.
 final class SelectionBar: NSView {
     private let action: (String) -> Void
 
@@ -678,9 +798,11 @@ final class SelectionBar: NSView {
         layer?.shadowOpacity = 0.2
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: -3)
-        let stack = NSStackView(views: [button(L("Note"), "memo", PL.memoNS), button(L("Ask"), "ask", PL.askNS)])
+        let note = button(L("Note"), "memo", PL.memoNS)
+        let chosen = AppStore.shared.followUp ? button(L("Follow up"), "follow", PL.askNS) : nil
+        let stack = NSStackView(views: chosen.map { [note, $0, button(L("New question"), "ask", nil)] } ?? [note, button(L("Ask"), "ask", PL.askNS)])
         stack.orientation = .horizontal
-        stack.spacing = 12
+        stack.spacing = chosen == nil ? 12 : 18
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -688,20 +810,34 @@ final class SelectionBar: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        guard let chosen else { return }
+        // Coloured as on the reader pages.
+        let ground = NSView()
+        ground.wantsLayer = true
+        ground.layer?.cornerRadius = 6
+        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance { ground.layer?.backgroundColor = PL.askNS.withAlphaComponent(0.22).cgColor }
+        ground.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(ground, positioned: .below, relativeTo: stack)
+        NSLayoutConstraint.activate([
+            ground.leadingAnchor.constraint(equalTo: chosen.leadingAnchor, constant: -8), ground.trailingAnchor.constraint(equalTo: chosen.trailingAnchor, constant: 8),
+            ground.topAnchor.constraint(equalTo: chosen.topAnchor, constant: -3), ground.bottomAnchor.constraint(equalTo: chosen.bottomAnchor, constant: 3),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func button(_ title: String, _ name: String, _ color: NSColor) -> NSButton {
-        let dot = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
-            return true
-        }
-        let b = NSButton(title: title, image: dot, target: self, action: #selector(pressed(_:)))
+    private func button(_ title: String, _ name: String, _ color: NSColor?) -> NSButton {
+        let b = NSButton(title: title, target: self, action: #selector(pressed(_:)))
         b.identifier = NSUserInterfaceItemIdentifier(name)
         b.isBordered = false
-        b.imagePosition = .imageLeading
+        if let color {
+            b.image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+                color.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
+                return true
+            }
+            b.imagePosition = .imageLeading
+        }
         b.font = .systemFont(ofSize: 13)
         return b
     }

@@ -88,6 +88,7 @@ struct WebPageView: NSViewRepresentable {
         /// The page was just opened: it goes to the bookmark.
         private var opening = true
         private var bookmarkObserver: NSObjectProtocol?
+        private var followObserver: NSObjectProtocol?
         private var handledJump = 0
         private var appliedLinked = false
         private var appliedLanguage: TargetLanguage?
@@ -111,9 +112,14 @@ struct WebPageView: NSViewRepresentable {
                     self.webView?.evaluateJavaScript(request == .here ? WebPageScript.bookmarkHere : WebPageScript.showBookmark)
                 }
             }
+            followObserver = NotificationCenter.default.addObserver(forName: .paperLensFollowUp, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.offerFollowUp() }
+            }
         }
 
-        deinit { [findObserver, bookmarkObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
+        deinit { [findObserver, bookmarkObserver, followObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver) }
+
+        private func offerFollowUp() { if ready { webView?.evaluateJavaScript(WebPageScript.setFollowUp(AppStore.shared.followUp)) } }
 
         /// Sends this pane's position to the other one.
         func report() { if ready { webView?.evaluateJavaScript(WebPageScript.report) } }
@@ -190,6 +196,7 @@ struct WebPageView: NSViewRepresentable {
                     guard let self, self.generation == current else { return }
                     self.ready = true
                     self.sync()
+                    self.offerFollowUp()
                 }
             }
         }
@@ -356,6 +363,8 @@ struct WebPaperView: View {
 
     var body: some View {
         let compare = store.readerMode == .compare
+        // Only the right pane has a scroll bar (webpage.js, setOptions). It is wider by that, so that both pages get the same width.
+        let bar = compare ? NSScroller.room : 0
         HStack(spacing: 0) {
             WebPageView(entryID: entryID, url: url, document: store.document(for: entryID), index: index,
                         original: store.readerMode == .original, revision: store.webRevision, reloadToken: store.webReloadToken,
@@ -369,9 +378,11 @@ struct WebPaperView: View {
                             role: .source, link: link, linked: true, marks: store.marksJSON(for: entryID), jump: store.webJump,
                             bookmark: store.bookmarkLine(for: entryID))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, -bar)
                     .overlay(alignment: .leading) { SheetEdge() }
                     .transition(.move(edge: .trailing))
             }
         }
+        .padding(.trailing, bar)
     }
 }

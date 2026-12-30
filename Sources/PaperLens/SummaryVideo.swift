@@ -105,7 +105,7 @@ final class FilmModel: ObservableObject {
         // esc goes back, the space bar and the arrows work wherever the keyboard is.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, event.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
+                guard let self, event.window == nil || event.window !== AppStore.shared.settingsWindow.window, event.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
                 switch event.keyCode {
                 case 53: self.enlarge(false)
                 case 49: if self.player.timeControlStatus == .paused { self.player.play() } else { self.player.pause() }

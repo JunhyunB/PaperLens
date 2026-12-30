@@ -613,7 +613,10 @@ button:focus-visible, .pl-table-scroll:focus-visible {
 }
 .pl-menu-btn:hover { background: var(--pl-quiet-bg); }
 .pl-menu-memo::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-memo-line); }
-.pl-menu-ask::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-ask-line); }
+.pl-menu-follow::before, .pl-menu-ask::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--pl-ask-line); }
+.pl-menu-follow, .pl-menu-more .pl-menu-ask::before { display: none; }
+.pl-menu-more .pl-menu-follow { display: block; background: var(--pl-ask); }
+.pl-menu-more .pl-menu-follow:hover { background: var(--pl-ask-on); }
 
 /* ---------- the bookmark: "Read up to here" ---------- */
 /* Same red as the bar in the list (Theme.swift, PL.read) */

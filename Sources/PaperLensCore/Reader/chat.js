@@ -125,8 +125,27 @@
     return e;
   }
 
+  /** What was added to a question: one line each, above it. */
+  function chips(m) {
+    const row = el('div', 'chips');
+    m.quotes.forEach((q, at) => {
+      const b = el('button', q.missing ? 'chip gone' : 'chip', q.text);
+      b.type = 'button';
+      b.title = (q.missing ? T('The page changed and this sentence could not be found') : T('Show this place in the text')) + '\n\n' + q.text;
+      b.onclick = () => tell('quote', { id: m.id, at });
+      row.append(b);
+    });
+    return row;
+  }
+
   function message(m) {
-    if (m.user) return el('div', 'q', m.text);
+    if (m.user) {
+      const q = el('div', 'q', m.text);
+      if (!m.quotes || !m.quotes.length) return q;
+      const both = el('div', 'asked');
+      both.append(chips(m), q);
+      return both;
+    }
     const card = el('div', 'card');
     if (m.text) card.append(answer(m.text));
     if (m.error) card.append(el('div', 'error', m.error));
@@ -146,10 +165,20 @@
     return e;
   }
 
-  let shown = null, pieces = new Map(), coming = null, waiting = null;
+  let shown = null, pieces = new Map(), coming = null, waiting = null, wanted = null;
   const scroller = () => document.scrollingElement;
   const atEnd = () => scroller().scrollHeight - scroller().scrollTop - root.innerHeight < 60;
   const toEnd = () => { scroller().scrollTop = scroller().scrollHeight; };
+
+  /** Scrolls to a question, now or when its conversation is shown. */
+  function reveal(id) { wanted = id; find(); }
+  function find() {
+    if (wanted == null || !pieces.has('m' + wanted)) return;
+    const node = pieces.get('m' + wanted).node;
+    wanted = null;
+    // When the panel is on the screen and has its width.
+    requestAnimationFrame(() => { scroller().scrollTop += node.getBoundingClientRect().top - 12; });
+  }
 
   /** What did not change stays as it is, so a selection in an older answer survives. */
   function show(page) {
@@ -188,6 +217,7 @@
     shown = page;
     if (other) scroller().scrollTop = 0;
     if (asked || stay) toEnd();
+    find();
   }
 
   function stream(text) {
@@ -213,5 +243,5 @@
     tell('open', { url: a.getAttribute('href') });
   });
 
-  Object.assign(root.Chat, { show, stream });
+  Object.assign(root.Chat, { show, stream, reveal });
 })(typeof window === 'undefined' ? globalThis : window);

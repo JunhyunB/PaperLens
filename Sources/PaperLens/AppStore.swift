@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import AppKit
 import PaperLensCore
 
@@ -54,6 +55,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var panelShowsFilm = false
     @Published var sidebarVisible = true
     let panel = PanelModel()
+    /// What is selected in the text can be added to the conversation in the panel.
+    var followUp = false
+    var followWatch: AnyCancellable?
     let search = LibrarySearch()
     var notesCache: [String: PaperNotes] = [:]
     /// Bumped on every change to notes, so views holding highlights refresh.
@@ -77,8 +81,9 @@ final class AppStore: ObservableObject {
     @Published var checkingHealth = false
     /// First-run setup sheet (languages, engine, where files go). PAPERLENS_SETUP=1 forces it.
     @Published var showSetup = false
-    /// The settings, shown in the window in place of the library and the paper (SettingsView.swift).
-    @Published var showSettings = false
+    /// The settings have a window of their own (SettingsView.swift).
+    let settingsWindow = SettingsWindow()
+    weak var mainWindow: NSWindow?
     @Published var settingsJump: SettingsJump?
     let accounts = AccountsModel()
     /// The models each tool offers, in the tool's own words (ModelLists.swift).
@@ -172,6 +177,7 @@ final class AppStore: ObservableObject {
         if let readerDirectory {
             reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory)
             connectChat()
+            watchConversation()
             chat.load(reader: readerDirectory)
         }
         // Any paper left "translating" by a previous run is just pending now.
@@ -262,7 +268,6 @@ final class AppStore: ObservableObject {
 
     private func selectionChanged() {
         figures.close()
-        showSettings = false
         showSelected()
     }
 
@@ -320,14 +325,12 @@ final class AppStore: ObservableObject {
     private var readerJSMode: String { readerMode == .compare ? "compare" : "translation" }
 
     func toggleMode() {
-        showSettings = false
         readerMode = readerMode == .compare ? .translation : .compare
         if selectedIsWeb { return }
         reader.setMode(readerJSMode)
     }
 
     func setMode(_ mode: ReaderMode) {
-        showSettings = false
         guard mode != readerMode else { return }
         if mode == .layoutPDF, selectedID.map({ translatedPDFURL(for: $0) }) == nil { flash(L("There is no translated PDF yet. It is made when the translation finishes.")); return }
         readerMode = mode
@@ -340,7 +343,6 @@ final class AppStore: ObservableObject {
     func openFind() {
         guard selectedID != nil else { return }
         figures.close()
-        showSettings = false
         findVisible = true
         findFocusToken += 1
     }

@@ -225,21 +225,21 @@ public struct AskAnswer: Sendable {
 }
 
 public enum AskRunner {
-    /// Asks one question and streams the answer; `onText` gets the whole answer so far.
+    /// Asks one question and streams the answer; `onText` gets the whole answer so far. `quotes`: places in the paper that were added to it.
     /// `workDirectory` must stay the same between questions: Claude looks sessions up by directory.
-    public static func ask(_ agent: AskAgent, conversation: Conversation, question: String, document: PaperDocument,
+    public static func ask(_ agent: AskAgent, conversation: Conversation, question: String, quotes: [NoteAnchor] = [], document: PaperDocument,
                            options: AskOptions = AskOptions(), workDirectory: URL,
                            onText: @escaping @Sendable (String) -> Void) async throws -> AskAnswer {
         let session = conversation.sessionAgent == agent.rawValue ? conversation.sessionID : nil
         if let session {
             do {
-                return try await run(agent, prompt: question, session: session, options: options, workDirectory: workDirectory, onText: onText)
+                return try await run(agent, prompt: AskPrompt.next(document: document, question: question, quotes: quotes, language: options.language), session: session, options: options, workDirectory: workDirectory, onText: onText)
             } catch AskError.failed {
                 // The CLI no longer has that session: start over with the conversation written out.
                 try Task.checkCancellation()
             }
         }
-        let prompt = AskPrompt.first(document: document, conversation: conversation, question: question, language: options.language)
+        let prompt = AskPrompt.first(document: document, conversation: conversation, question: question, quotes: quotes, language: options.language)
         return try await run(agent, prompt: prompt, session: nil, options: options, workDirectory: workDirectory, onText: onText)
     }
 

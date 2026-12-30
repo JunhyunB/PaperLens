@@ -102,7 +102,9 @@ The translating is done by the `claude` or `codex` command on your own Mac, unde
 <details>
 <summary><b>Updates.</b> The app tells you when a new version is out and replaces itself.</summary>
 
-> A new version is announced when you open the app. "Update Now" downloads it, replaces the app and opens it again. Your library and translations stay. "Check for Updates..." in the PaperLens menu looks right away. The version you have is written next to that menu item and at the lower left of the settings.
+> A new version is announced when you open the app. "Update Now" downloads it, replaces the app and opens it again. Your library and translations stay. "Check for Updates..." in the PaperLens menu looks right away.
+>
+> To never be asked, tick "Update automatically" at the lower left of the settings. New versions are then downloaded while you read and put in place when you quit PaperLens. The version you have is written next to that menu item and at the lower left of the settings.
 >
 > If you still have a version called 2.0.x, download the DMG once by hand. The numbers started again at 0.0.5 on December 26, 2026, so 2.0.x does not notice newer versions.
 

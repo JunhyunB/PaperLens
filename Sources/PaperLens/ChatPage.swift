@@ -5,6 +5,12 @@ import PaperLensCore
 
 /// What the page of the "Agent" tab shows (chat.js).
 struct ChatPage: Encodable, Equatable {
+    /// Words of the paper that were added to a question.
+    struct Quote: Encodable, Equatable {
+        var text: String
+        var missing: Bool
+    }
+
     struct Item: Encodable, Equatable {
         var id: String
         var user: Bool
@@ -14,6 +20,7 @@ struct ChatPage: Encodable, Equatable {
         var error: String?
         var signIn = false
         var saved = false
+        var quotes: [Quote]?
     }
 
     var id: String
@@ -32,7 +39,8 @@ struct ChatPage: Encodable, Equatable {
 @MainActor
 final class ChatController: NSObject {
     let webView: WKWebView
-    var onQuote: () -> Void = {}
+    /// The place the conversation began with (nil), or the nth one added to a question.
+    var onQuote: ((message: String, n: Int)?) -> Void = { _ in }
     var onSave: (String) -> Void = { _ in }
     var onSignIn: (String) -> Void = { _ in }
     private let handler = MessageProxy()
@@ -76,6 +84,12 @@ final class ChatController: NSObject {
         stream(text)
     }
 
+    /// Scrolls to a question of the conversation that is shown, or is about to be.
+    func reveal(_ messageID: String) {
+        guard let data = try? JSONEncoder().encode([messageID]) else { return }
+        run("Chat.reveal(...\(String(decoding: data, as: UTF8.self)))")
+    }
+
     private func send(_ page: ChatPage) {
         // In a fixed order: the page tells by the text of a message whether it changed.
         let encoder = JSONEncoder()
@@ -101,7 +115,7 @@ final class ChatController: NSObject {
         guard let message = body as? [String: Any] else { return }
         let id = message["id"] as? String ?? ""
         switch message["type"] as? String {
-        case "quote": onQuote()
+        case "quote": onQuote((message["at"] as? NSNumber).map { (id, $0.intValue) })
         case "save": onSave(id)
         case "signIn": onSignIn(id)
         case "open":

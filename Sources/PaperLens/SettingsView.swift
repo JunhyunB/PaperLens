@@ -24,21 +24,77 @@ struct SettingsJump: Equatable {
 }
 
 extension AppStore {
+    /// Opens the settings window, or brings it to the front; `section` scrolls there.
     func openSettings(_ section: SettingsSection? = nil) {
-        figures.close()
-        if findVisible { closeFind() }
-        showAddSheet = false
-        showSettings = true
         if let section { settingsJump = SettingsJump(section: section, number: nextJump()) }
+        settingsWindow.show(beside: mainWindow)
     }
-
-    func toggleSettings() { if showSettings { showSettings = false } else { openSettings() } }
 }
 
-/// The settings, over the whole window: the contents where the library is, and one sheet with everything.
+/// The settings in a window of their own: the paper stays in view and can be used meanwhile.
+@MainActor
+final class SettingsWindow {
+    private(set) var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+    private static let place = "paperlens.settingsWindow"
+
+    var isOpen: Bool { window != nil }
+
+    func show(beside main: NSWindow?) {
+        let window = window ?? make(over: main)
+        // An app that was started in the background stays there.
+        if NSApp.isActive { window.makeKeyAndOrderFront(nil) } else if let main { window.order(.above, relativeTo: main.windowNumber) } else { window.orderBack(nil) }
+    }
+
+    func close() { window?.close() }
+
+    private func make(over main: NSWindow?) -> NSWindow {
+        let size = NSSize(width: 760, height: 660)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.isRestorable = false
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.titlebarSeparatorStyle = .none
+        w.minSize = NSSize(width: 640, height: 420)
+        w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        w.contentView = NSHostingView(rootView: Content().environmentObject(AppStore.shared))
+        // Where it was the last time, else over the middle of the app's window.
+        if let kept = AppSettings.defaults.string(forKey: Self.place) { w.setFrame(from: kept) } else if let main {
+            w.setFrameOrigin(NSPoint(x: main.frame.midX - w.frame.width / 2, y: main.frame.midY - w.frame.height / 2))
+        } else { w.center() }
+        window = w
+        func on(_ object: NSWindow, _ work: @escaping @MainActor (SettingsWindow) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: object, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { work(self) } }
+            })
+        }
+        on(w) { s in
+            AppSettings.defaults.set(s.window?.frameDescriptor, forKey: Self.place)
+            s.observers.forEach(NotificationCenter.default.removeObserver)
+            s.observers = []
+            s.window = nil
+        }
+        // The app ends with its main window; the settings alone must not keep it running.
+        if let main { on(main) { $0.close() } }
+        return w
+    }
+
+    private struct Content: View {
+        @EnvironmentObject var store: AppStore
+
+        var body: some View {
+            SettingsScreen()
+                .environment(\.locale, UILanguage.current.locale)
+                .ignoresSafeArea()
+                .onChange(of: store.settings.uiLanguage, initial: true) { store.settingsWindow.window?.title = L("Settings") }
+        }
+    }
+}
+
+/// The contents on the left, and one sheet with everything.
 struct SettingsScreen: View {
     @EnvironmentObject var store: AppStore
-    let width: CGFloat
     /// The section at the top of the page.
     @State private var section = SettingsSection.translation
     /// While the page glides to a section, the ones it passes are not marked.
@@ -48,7 +104,7 @@ struct SettingsScreen: View {
     var body: some View {
         ScrollViewReader { proxy in
             HStack(spacing: 0) {
-                contents { go($0, proxy) }.frame(width: width)
+                contents { go($0, proxy) }.frame(width: 186)
                 page
                     .background(PL.sheet)
                     .clipShape(RoundedRectangle(cornerRadius: PL.sheetRadius))
@@ -60,7 +116,7 @@ struct SettingsScreen: View {
             .onChange(of: store.settingsJump) { _, jump in if let jump { store.settingsJump = nil; go(jump.section, proxy) } }
         }
         .background { PL.chrome; WindowDragArea() }
-        .background { Button("") { store.showSettings = false }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+        .background { Button("") { store.settingsWindow.close() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
         .onAppear { store.refreshModels(force: true); store.accounts.refresh(); store.checkHealth() }
     }
 
@@ -74,32 +130,17 @@ struct SettingsScreen: View {
 
     private func contents(_ go: @escaping (SettingsSection) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { store.showSettings = false } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.left").font(.system(size: 10.5, weight: .semibold))
-                    Text(L("Library")).font(.system(size: 12.5))
-                }
-                .foregroundStyle(PL.muted).padding(.vertical, 5).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .help(L("Back to the library (esc)"))
-            .padding(.leading, 20)
-            Text(L("On this page")).font(.system(size: 11)).foregroundStyle(PL.subtle)
-                .padding(.leading, 34).padding(.top, 20).padding(.bottom, 7)
+            Text(L("Settings")).font(.system(size: 15, weight: .semibold)).foregroundStyle(PL.text)
+                .padding(.leading, 22).padding(.top, 6).padding(.bottom, 14)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(SettingsSection.allCases) { s in ContentsRow(title: s.title, on: s == section) { go(s) } }
             }
             .padding(.leading, 22)
             Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("PaperLens \(UpdateChecker.versionLabel)").foregroundStyle(PL.subtle)
-                Button { UpdateChecker.check(userInitiated: true) } label: { Text(L("Check for updates")).underline(color: PL.track).contentShape(Rectangle()) }
-                    .buttonStyle(PressStyle()).foregroundStyle(PL.muted)
-            }
-            .font(.system(size: 11.5))
-            .padding(.leading, 22).padding(.bottom, 20)
+            VersionNote().padding(.leading, 22).padding(.trailing, 8).padding(.bottom, 20)
         }
-        .padding(.top, PL.barHeight)
+        .padding(.top, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
@@ -330,6 +371,29 @@ private extension TargetLanguage {
 }
 
 // MARK: - Advanced
+
+/// The version, and how newer ones get here.
+private struct VersionNote: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject private var updates = UpdateChecker.state
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("PaperLens \(UpdateChecker.versionLabel)").foregroundStyle(PL.subtle)
+            Button {
+                if updates.waiting == nil { UpdateChecker.check(userInitiated: true) } else { UpdateChecker.restartIntoWaiting() }
+            } label: {
+                Text(updates.waiting.map { L("Restart to get \($0.version)") } ?? L("Check for updates")).underline(color: PL.track).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle()).foregroundStyle(updates.waiting == nil ? PL.muted : PL.accent)
+            Toggle(L("Update automatically"), isOn: $store.settings.autoUpdate)
+                .toggleStyle(.checkbox).controlSize(.small).foregroundStyle(PL.muted).padding(.top, 5)
+                .help(L("New versions are downloaded while you read and installed when you quit PaperLens."))
+                .onChange(of: store.settings.autoUpdate) { UpdateChecker.automaticChanged() }
+        }
+        .font(.system(size: 11.5))
+    }
+}
 
 private struct AdvancedSettings: View {
     @EnvironmentObject var store: AppStore

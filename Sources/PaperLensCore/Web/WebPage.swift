@@ -94,6 +94,8 @@ public enum WebPageScript {
         "window.__paperlens && window.__paperlens.setOptions({linked: \(linked), side: '\(side.rawValue)', lang: '\(side == .src ? "en" : language.rawValue)'})"
     }
     public static func setMarks(_ json: String) -> String { "window.__paperlens && window.__paperlens.setMarks(\(json))" }
+    /// A conversation is open in the panel: the menu at a selection offers to add it there.
+    public static func setFollowUp(_ on: Bool) -> String { "window.__paperlens && window.__paperlens.setFollowUp(\(on))" }
     /// `token` = "memo:<id>" / "ask:<id>": the words it was made on. nil = the sentences themselves.
     public static func scrollToMark(paragraphID: String, indexes: [Int], token: String? = nil) -> String {
         let words = (try? JSONSerialization.data(withJSONObject: [paragraphID, token ?? ""])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\", \"\"]"
