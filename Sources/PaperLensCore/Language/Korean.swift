@@ -680,7 +680,7 @@ extension UILanguage {
         "Couldn't write the picture": "화면을 쓰지 못했습니다",
         "Couldn't write the sound": "소리를 쓰지 못했습니다",
         "Couldn't finish the file": "끝내지 못했습니다",
-        "Only %1{scene} could be used": "쓸 수 있는 장면이 %1{scene}개뿐입니다",
+        "Only %1{scene} could be used": "쓸 수 있는 장면이 %1개뿐입니다",
         "Seoyeon": "서연",
         "Minjun": "민준",
         "Female. The clearest pronunciation.": "여성. 발음이 가장 정확합니다.",

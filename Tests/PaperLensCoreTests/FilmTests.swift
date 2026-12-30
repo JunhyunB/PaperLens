@@ -125,6 +125,11 @@ final class FilmTests: XCTestCase {
         }
     }
 
+    func testACountedMessageReadsInKorean() {
+        let n = 2
+        XCTAssertEqual(Phrase("Only \(n, "scene") could be used").text(in: .ko), "쓸 수 있는 장면이 2개뿐입니다")
+    }
+
     // MARK: Listening
 
     func testWhatIsHeardIsComparedBySound() {

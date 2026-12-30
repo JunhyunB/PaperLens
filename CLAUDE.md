@@ -99,7 +99,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - GUI 앱은 셸 PATH를 못 받는다. CLI 경로는 `CLILocator`로 탐지한다.
 
 - 요약 영상의 대본은 데이터다. 모델이 쓴 글을 코드로 실행하지 않는다(글은 웹에서 온 것이라 지시문이 섞일 수 있다). 새 장면 종류는 `Storyboard.Kind`, `film.js`의 `kinds`, `StoryboardPrompt.system`을 같이 고친다. 지시문의 예시는 시험에 쓰는 논문과 무관한 소재로 둔다(모델이 예시를 베낀다).
-- 요약 영상은 한국어 전용이라 번역 언어가 한국어일 때만 보인다(`showsFilm`). 영상 속 글과 모델에게 보내는 말은 `StoryboardPrompt`, `Storyboard`, `FilmKorean`에만 한국어로 두고, 화면 글은 다른 곳처럼 `L()`로 쓴다.
+- 요약 영상은 한국어 전용이라 번역 언어가 한국어일 때만 보인다(`showsFilm`). 영상 속 글과 모델에게 보내는 말은 `StoryboardPrompt`, `Storyboard`, `FilmKorean`, `film.js`에만 한국어로 두고, 화면 글은 다른 곳처럼 `L()`로 쓴다.
 - 목소리를 늘리려면 `NarrationVoice.all`에 넣기 전에 `paperlens-cli speak`로 대본 20여 줄과 짧은 줄을 읽혀 받아쓰기로 채점한다. revision을 고정하고, pickle을 읽는 로더(`chatterbox_turbo`, `voxcpm` 등)를 쓰는 모델은 넣지 않는다.
 - `film.js`는 CSS 애니메이션과 타이머를 쓰지 않는다. `Film.seek(t)`가 `t`만으로 화면을 정해야 프레임을 나눠 그릴 수 있다. 바뀐 것이 없으면 `false`를 돌려주고 그 프레임은 찍지 않는다.
 - `AVAssetWriter`에는 소리와 화면을 따로 넣는다(`FilmWriter`). 한 줄로 번갈아 넣으면, 움직임이 없는 동안 서로를 기다리다 멈춘다.

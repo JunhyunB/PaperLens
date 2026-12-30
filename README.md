@@ -174,7 +174,7 @@ The translating is done by the `claude` or `codex` command on your own Mac, unde
 <details>
 <summary><b>Summary video.</b> A button makes a narrated video that explains the paper, in Korean. It is offered when you translate into Korean.</summary>
 
-> Press the ▶ button in the top bar. The AI you translate with (Claude or Codex) writes a storyboard, a local page draws it, and a voice model from Hugging Face reads it on your Mac. It needs [`uv`](https://docs.astral.sh/uv/), and the first time it downloads about 0.5 GB of tools and the voice model (3.1 GB, or 1.4 GB for ZONOS3). The video plays in the panel beside the text.
+> Press the ▶ button in the top bar. The AI you pick in the panel (Claude or Codex) writes a storyboard, a local page draws it, and a voice model from Hugging Face reads it on your Mac. It needs [`uv`](https://docs.astral.sh/uv/), and the first time it downloads about 0.5 GB of tools and the voice model (3.1 GB, or 1.4 GB for ZONOS3). The video plays in the panel beside the text.
 
 </details>
 
