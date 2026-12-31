@@ -22,4 +22,23 @@ final class OutsideLinkTests: XCTestCase {
             XCTAssertFalse(OutsideLink.loads(URL(string: link)!), link)
         }
     }
+
+    func testADownloadedFileStaysInItsFolder() {
+        let folder = URL(fileURLWithPath: "/tmp/paperlens-download-1", isDirectory: true)
+        let names = [
+            "https://example.com/papers/plain.pdf": "plain.pdf",
+            "https://example.com/papers/Attention%20Is%20All.pdf": "Attention Is All.pdf",
+            "https://example.com/a/..%2F..%2Fescaped.pdf": "escaped.pdf",
+            "https://example.com/a/%2e%2e%2f%2e%2e%2f.hidden.pdf": "paper.pdf",
+            "https://example.com/a/..%2F..%2F..%2F": "paper.pdf",
+            "https://example.com/a/..": "paper.pdf",
+            "https://example.com/": "paper.pdf",
+            "https://example.com": "paper.pdf",
+        ]
+        for (link, name) in names {
+            let got = OutsideLink.fileName(of: URL(string: link)!, or: "paper.pdf")
+            XCTAssertEqual(got, name, link)
+            XCTAssertEqual(folder.appendingPathComponent(got).standardizedFileURL.deletingLastPathComponent().path, folder.path, link)
+        }
+    }
 }
