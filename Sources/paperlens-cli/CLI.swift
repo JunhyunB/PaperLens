@@ -34,6 +34,7 @@ struct CLI {
             case "ask": try await runAsk(args)
             case "search": await runSearch(args)
             case "layout-figures": try runLayoutFigures(args)
+            case "web-figures": try await runWebFigures(args)
             case "fetch-images": try await runFetchImages(args)
             case "film": try await runFilm(args)
             case "speak": try await runSpeak(args)
@@ -66,6 +67,7 @@ struct CLI {
           layout-import <file.pdf> [-o <dir>]                              레이아웃 유지 모드: layout.json + translation.json
           layout-debug <dir> [--page N] [-o <png>]                         블록 추출 결과를 PNG로 (역할별 색)
           layout-figures <dir> -o <폴더>                                   레이아웃 PDF에서 그림 뷰어가 찾는 그림을 PDF로 잘라 저장
+          web-figures <dir> -o <폴더>                                      웹 페이지에서 요약 영상에 쓰는 그림을 저장
           render-pdf <dir> [--debug]                                       번역 PDF(translated.pdf) + layout-index.json 생성
           pdf-png <file.pdf> --page N [-o <png>] [--scale S]               PDF 한 페이지를 PNG로
           ask <dir> "질문" ["이어서 질문"...] [--agent claude|codex|antigravity] [--sentence p9-s3] [--model M]
@@ -76,6 +78,20 @@ struct CLI {
           speak <lines.json> -o <폴더> [--voice <id>] [--library <폴더>]     [["이름", "읽을 글"], ...]를 요약 영상의 목소리로 읽는다 (다시 읽기 포함)
           fetch-images <dir>... [--vault <vault>]                          가져올 때 빠진 그림만 다시 받기 (arXiv 논문). vault에 내보낸 사본에도 넣는다
         """)
+    }
+
+    @MainActor
+    static func runWebFigures(_ args: [String]) async throws {
+        let opts = Opts(args)
+        guard let path = opts.positional.first, let out = opts.values["out"] else { usage(); exit(2) }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let doc = try PaperDocument.load(from: URL(fileURLWithPath: path, isDirectory: true)), target = URL(fileURLWithPath: out, isDirectory: true)
+        guard let page = doc.paper.meta.sourceURL.flatMap(URL.init(string:)) else { throw WebPageError.noText }
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let from = Date(), found = try await PagePictureFiles.take(from: page, paper: doc, into: target).paper.figures
+        print(String(format: "%d figures in %.1f s", found.count, Date().timeIntervalSince(from)))
+        for f in found { print("\(f.id) \(f.label ?? "-") \(f.images.joined(separator: " ")) | \((f.caption?.text ?? "").prefix(110))") }
     }
 
     static func runLayoutFigures(_ args: [String]) throws {
@@ -154,6 +170,10 @@ struct CLI {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             for f in found { try LayoutFigures.cut(f, from: pdf, to: folder.appendingPathComponent(f.path)) }
             figures = (doc.pictures(of: found), folder)
+        } else if doc.paper.source == .web, let page = doc.paper.meta.sourceURL.flatMap(URL.init(string:)) {
+            let folder = library.appendingPathComponent("cut/\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            figures = (try await PagePictureFiles.take(from: page, paper: doc, into: folder), folder)
         }
         let subject = FilmRenderer.Subject(paper: doc.paper, figures: figures.document, base: figures.base)
         final class Clock: @unchecked Sendable { var at = Date(); var last = "" }
@@ -178,7 +198,7 @@ struct CLI {
         if let file = opts.values["storyboard"] {
             board = try Storyboard.read(String(contentsOfFile: file, encoding: .utf8))
             let ids = Set(try await renderer.pictures(of: subject, into: work.appendingPathComponent("figures")).map(\.id))
-            let problems = board.problems(known: Storyboard.numbers(of: doc.paper), figures: ids)
+            let problems = board.problems(known: Storyboard.numbers(of: doc.paper).union(Storyboard.numbers(of: subject.figures.paper)), figures: ids)
             for p in try await problems + (problems.contains(where: \.drops) ? [] : renderer.problems(of: board, subject)) { print("  고칠 곳: \(p.text)\(p.drops ? "  [장면 빠짐]" : "")") }
         } else {
             let maker = FilmMaker(library: library, reader: library.appendingPathComponent("reader"), root: URL(fileURLWithPath: "/"))
@@ -210,7 +230,12 @@ struct CLI {
         let timing = try await FilmMaker.film(board, subject, renderer: renderer, narrator: Narrator(directory: library.appendingPathComponent("voice"), voice: voice), work: work, to: out, onStep: say)
         let record = SummaryFilm(madeAt: Date(), seconds: timing.duration, agent: agent.rawValue, model: opts.values["model"], voice: voice.title, storyboard: board, starts: timing.voices)
         try JSONCoding.encoder.encode(record).write(to: out.deletingPathExtension().appendingPathExtension("record.json"))
-        if opts.flags.contains("keep-voice") { try? fm.removeItem(at: out.deletingPathExtension()); try fm.copyItem(at: work.appendingPathComponent("voice"), to: out.deletingPathExtension()) }
+        if opts.flags.contains("keep-voice") {
+            // A folder of its own: one that is called like the video may be somebody's paper.
+            let kept = out.deletingPathExtension().appendingPathExtension("voice")
+            try? fm.removeItem(at: kept)
+            try fm.copyItem(at: work.appendingPathComponent("voice"), to: kept)
+        }
         print(String(format: "%6.1fs  %@ (%.1f초)", Date().timeIntervalSince(clock.at), out.path, timing.duration))
     }
 

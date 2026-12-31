@@ -250,8 +250,17 @@ extension AppStore {
         }
     }
 
-    /// The figures of a paper as files: its own, or cut out of the PDF when the paper keeps its layout. Web pages have none.
+    /// The figures of a paper as files: its own, taken from the web page, or cut out of the PDF when the paper keeps its layout.
     private func filmFigures(_ id: String, _ doc: PaperDocument, _ folder: URL) async throws -> (document: PaperDocument, base: URL) {
+        if doc.paper.source == .web, let page = doc.paper.meta.sourceURL.flatMap(URL.init(string:)) {
+            let taken = try pictureFolder()
+            do { return (try await PagePictureFiles.take(from: page, paper: doc, into: taken), taken) } catch {
+                // The text alone still makes a video.
+                try Task.checkCancellation()
+                failureLog.add(L("Figures left out of the video"), doc.paper.title.text, error.localizedDescription)
+                return (doc.figuresOnly(in: folder), folder)
+            }
+        }
         guard hasLayout(id), let layout = layoutModel(for: id), let pdf = doc.paper.meta.pdfPath.map(folder.appendingPathComponent) else { return (doc.figuresOnly(in: folder), folder) }
         let cut = try pictureFolder()
         let found = await Task.detached { () -> [LayoutFigure] in

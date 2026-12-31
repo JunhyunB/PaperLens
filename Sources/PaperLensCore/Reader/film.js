@@ -265,7 +265,7 @@
     ps.forEach(function (p, i) { scene.move(p, at[i], function (t) { return scene.level(keys[i], t, 0.3); }); });
   };
 
-  kinds.figure = function (scene, spec) {
+  kinds.figure = function (scene, spec, paper) {
     const f = figures[spec.figure], t0 = scene.time.start;
     if (!f) { complain('그림 "' + spec.figure + '"이 없다'); return; }
     const top = spec.heading ? TOP : 118, w = 1620, h = BOTTOM - 44 - top;
@@ -276,7 +276,7 @@
     const veil = el('div', 'veil', camera), ring = el('i', '', veil);
     const under = el('div', 'under', scene.root);
     under.style.top = (BOTTOM - 28) + 'px';
-    under.textContent = '논문의 ' + (f.label || '그림');
+    under.textContent = paper.of + ' ' + (f.label || '그림');
     const fit = Math.min((w - 60) / f.width, (h - 44) / f.height);
     // Views of the camera: the whole figure, or one part of it with some air.
     const whole = { x: f.width / 2, y: f.height / 2, s: fit, on: 0, box: [0, 0, f.width, f.height] };
@@ -490,7 +490,7 @@
     return best(Math.abs(a.col - b.col) > 1.5 ? [turnFirst, turnLast, bend] : [bend, turnFirst, turnLast]);
   }
 
-  kinds.bars = function (scene, spec) {
+  kinds.bars = function (scene, spec, paper) {
     const items = spec.bars || [], keys = items.map(function (_, i) { return String(i); }), at = scene.order(keys);
     const top = TOP + 24, room = BOTTOM - 50 - top, step = Math.min(118, room / items.length), h = Math.min(66, step * 0.62), start = top + (room - step * items.length) / 2;
     const most = Math.max.apply(null, items.map(function (b) { return b.value; })) || 1, full = 860;
@@ -516,7 +516,7 @@
       });
     });
     const under = el('div', 'under', scene.root), way = { high: '높을수록 좋다', low: '낮을수록 좋다' }[spec.better];
-    under.textContent = [spec.source ? '논문의 ' + spec.source : '', way].filter(Boolean).join(' · ');
+    under.textContent = [spec.source ? paper.of + ' ' + spec.source : '', way].filter(Boolean).join(' · ');
     under.style.top = (BOTTOM - 28) + 'px';
     scene.move(under, scene.time.start + 0.4);
   };
@@ -548,7 +548,7 @@
     rows.forEach(function (r, i) { scene.move(r, at[keys[i]], function (t) { return scene.level(keys[i], t, 0.42); }); });
   };
 
-  kinds.plot = function (scene, spec) {
+  kinds.plot = function (scene, spec, paper) {
     const x0 = 330, x1 = 1500, y0 = BOTTOM - 74, y1 = TOP + 40, curves = spec.curves || [], keys = curves.map(function (_, i) { return String(i); }), at = scene.order(keys), t0 = scene.time.start;
     const xa = spec.x || {}, lo = +xa.min || 0, hi = xa.max == null ? 1 : +xa.max, layer = svg('svg', { class: 'plot', width: W, height: H }, scene.root);
     const measured = curves.some(function (c) { return c.points; }), log = xa.log === true;
@@ -586,7 +586,7 @@
         svg('path', { d: 'M' + x0 + ' ' + y + ' H' + x1, stroke: 'rgba(30,33,40,.09)', 'stroke-width': 2, fill: 'none' }, axes);
         tick(String(+v.toFixed(6)), x0 - 18, y - 19, 'translateX(-100%)');
       }
-      if (spec.source) { const under = el('div', 'under', scene.root); under.textContent = '논문의 ' + spec.source; under.style.top = (BOTTOM - 14) + 'px'; scene.move(under, t0 + 0.4); }
+      if (spec.source) { const under = el('div', 'under', scene.root); under.textContent = paper.of + ' ' + spec.source; under.style.top = (BOTTOM - 14) + 'px'; scene.move(under, t0 + 0.4); }
     }
     if (xa.label) {
       // Beside the arrow. A name too long for the margin takes more lines instead of running off the picture.
@@ -799,7 +799,7 @@
   function rgb(c) { return c[0] === '#' ? c : c.replace(/rgb\((\d+),(\d+),(\d+)\)/, hex); }
 
   /* Part of a table of the paper. */
-  kinds.table = function (scene, spec) {
+  kinds.table = function (scene, spec, paper) {
     const cols = spec.columns || [], lines = spec.cells || [], keys = lines.map(function (_, i) { return 'r' + i; });
     lines.forEach(function (l, i) { if (l.length !== cols.length) complain('table의 ' + (i + 1) + '번째 줄은 ' + cols.length + '칸이어야 한다'); });
     // Rows may be named 0, 1, 2 as well as r0, r1, r2.
@@ -821,7 +821,7 @@
         });
       });
     });
-    if (spec.source) { const under = el('div', 'under', scene.root); under.textContent = '논문의 ' + spec.source; under.style.top = (BOTTOM - 28) + 'px'; scene.move(under, scene.time.start + 0.4); }
+    if (spec.source) { const under = el('div', 'under', scene.root); under.textContent = paper.of + ' ' + spec.source; under.style.top = (BOTTOM - 28) + 'px'; scene.move(under, scene.time.start + 0.4); }
   };
 
   /* ---------- the paper's figures ---------- */
@@ -910,7 +910,7 @@
   /* ---------- the whole ---------- */
 
   const Film = {
-    /// input: { storyboard, timing, paper (figures only), basePath, about: { title, by }, width }
+    /// input: { storyboard, timing, paper (figures only), basePath, about: { title, by, of }, width }
     open: async function (input) {
       problems = []; scenes = []; figures = {}; shown = null; building = null;
       $('scenes').replaceChildren();

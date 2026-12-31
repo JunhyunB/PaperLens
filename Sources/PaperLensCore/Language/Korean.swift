@@ -253,8 +253,6 @@ extension UILanguage {
         "Stop answering": "답 중단",
         "Send (Return)": "보내기 (Return)",
         // PaperLens/PagePictures.swift
-        "The figure is no longer on the page": "페이지에 그림이 더 이상 없습니다",
-        "The site did not give the figure (%1)": "사이트가 그림을 주지 않았습니다 (%1)",
         "View Figure": "그림 크게 보기",
         // PaperLens/PaperLensApp.swift
         "Settings...": "설정...",
@@ -441,6 +439,9 @@ extension UILanguage {
         "%1: sentence alignment check failed (%2)": "%1: 대응 검증 실패 (%2)",
         // PaperLensCore/Util/ReaderBundle.swift
         "The reader files were not found": "reader 리소스를 찾을 수 없습니다",
+        // PaperLensCore/Web/PagePictureFiles.swift
+        "The figure is no longer on the page": "페이지에 그림이 더 이상 없습니다",
+        "The site did not give the figure (%1)": "사이트가 그림을 주지 않았습니다 (%1)",
         // PaperLensCore/Web/WebPage.swift
         "Couldn't open the page: %1": "페이지를 열 수 없습니다: %1",
         "The page did not finish loading in time.": "페이지 로딩이 제한 시간 안에 끝나지 않았습니다.",
@@ -604,6 +605,7 @@ extension UILanguage {
         "%1 and %2": "%1와 %2",
         "The video is ready: %1": "요약 영상이 준비됐습니다: %1",
         "Video failed": "요약 영상 실패",
+        "Figures left out of the video": "요약 영상에 그림이 빠짐",
         "Couldn't make the video: %1": "요약 영상을 만들지 못했습니다: %1",
         "summary": "요약",
         "Couldn't save the video: %1": "저장하지 못했습니다: %1",

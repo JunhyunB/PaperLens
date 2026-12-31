@@ -86,9 +86,9 @@ public final class FilmMaker {
     public func script(_ paper: Paper, _ subject: FilmRenderer.Subject, length: FilmLength = .full, agent: AskAgent, options: AskOptions, renderer: FilmRenderer, work: URL,
                        onStep: @escaping @Sendable (Step) -> Void) async throws -> (Storyboard, model: String?) {
         onStep(.looking)
-        let pictures = try await renderer.pictures(of: subject, into: work.appendingPathComponent("figures", isDirectory: true))
+        let pictures = try await renderer.pictures(of: subject, into: work.appendingPathComponent("figures", isDirectory: true), most: paper.source == .web ? PagePictureFiles.most : 10)
         let desk = library.appendingPathComponent("video-script", isDirectory: true), files = pictures.map(\.file)
-        let source = StoryboardPrompt.first(paper: paper, pictures: pictures), usable = Set(pictures.map(\.id)), known = Storyboard.numbers(of: paper)
+        let source = StoryboardPrompt.first(paper: paper, pictures: pictures), usable = Set(pictures.map(\.id)), known = Storyboard.numbers(of: paper).union(Storyboard.numbers(of: subject.figures.paper))
         // Many calls in a row: one that fails for a passing reason must not take the others with it.
         let ask: @Sendable (String) async throws -> AskAnswer = { task in
             let call = { try await AskRunner.write(agent, system: StoryboardPrompt.system, prompt: source, pictures: files, after: task, options: options, workDirectory: desk) }

@@ -24,7 +24,7 @@ Sources/PaperLensCore/   라이브러리 (UI 없음)
   Model/        Paper, Section, Block, Paragraph, Sentence / Translation, PaperDocument (translation.json), PaperFigures (그림 뷰어에 넘길 것만 추리기, 웹 페이지·레이아웃 PDF의 그림 목록을 뷰어용 논문으로 바꾸기, 저장할 파일 이름)
   Importers/    ArxivID, LaTeXMLParser (arXiv HTML/ar5iv), ArxivHTMLImporter (fetch+figures+metadata), ImageFetcher (그림 받기·다시 시도), PDFImporter (구조 폴백),
                 PDFFigureExtractor, PDFTextLocator (NormalizedText)
-  Web/          웹 페이지 모드: WebPageIndex (web.json), WebPageSession (화면 밖 WKWebView), WebPageImporter. 페이지 스크립트는 Reader/webpage.js
+  Web/          웹 페이지 모드: WebPageIndex (web.json), WebPageSession (화면 밖 WKWebView), WebPageImporter, PagePictureFiles (페이지의 그림을 파일로: 뷰어와 요약 영상이 같이 씀). 페이지 스크립트는 Reader/webpage.js
   Layout/       레이아웃 유지 모드: LayoutModel (layout.json / layout-index.json), LayoutFigures (설명 글로 그림 자리를 찾아 PDF로 오려 내기), LayoutExtractor (줄→블록→단위, 역할 분류),
                 TranslatedPDFRenderer (translated.pdf + 문장 좌표와 줄마다 글자 위치 색인), LayoutWords (고른 글자를 두 PDF에서 읽고 다시 찾기), LaTeXPlainText (⟦m⟧ → 유니코드 수식 텍스트)
   Text/         SentenceSplitter (NLTokenizer + 약어 보정), TextNormalizer, MathPlaceholder (⟦m12⟧)
@@ -83,7 +83,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 본문으로 가는 번호(`webJump`, `layoutJump`, `pdfJump`)는 `AppStore.nextJump()`에서만 받는다. 되풀이되면 화면이 새 이동을 무시한다. 논문을 바꾸면 셋 다 비운다.
 - 그림 뷰어(`viewer.js`)는 pointer 이벤트가 아니라 mouse 이벤트를 쓴다. 오른쪽 클릭 메뉴가 버튼 뗌을 가져가면 WebKit이 다음 클릭의 pointerdown을 보내지 않는다. 확대는 손짓 중에만 CSS transform이고 끝나면 실제 크기로 다시 놓는다(SVG가 흐려지지 않게). 막대의 단추 자리는 오른쪽 끝에서 잰 폭으로 앱에 알린다. 왼쪽에서 재면 창 폭이 바뀌는 순간 창을 끄는 영역이 단추를 덮는다.
 - 뷰어는 그림 파일만 안다. arXiv 논문과 구조 PDF는 논문 폴더의 파일을 바로 쓰고, 웹 페이지(`WebPictures`)와 레이아웃 PDF(`LayoutPictures`)는 `PictureSupply`가 필요할 때 만든다. 뷰어가 `need`로 달라고 하면 만들어 `Viewer.arrived`로 알린다. 파일은 `<서재>/viewer/<UUID>/`에 쓰고 앱을 켤 때마다 통째로 지운다. 논문 폴더에는 아무것도 쓰지 않는다.
-- 웹 페이지의 그림은 페이지가 그 클릭에 반응하지 않을 때만 연다. 누른 뒤 90ms 동안 페이지가 바뀌었거나, 링크·단추이거나, 페이지가 정한 커서가 있으면 열지 않는다(사이트의 동작이 먼저다). 그런 그림은 오른쪽 클릭 메뉴의 "그림 크게 보기"로 연다. 그림 파일은 앱이 직접 받고(http(s)와 data:만), 페이지가 그린 그림은 `WKWebView.pdf`로 지금 모습을 그대로 뜬다. 뜨는 동안 떠 있는 요소와 말풍선은 숨긴다(`pictureRect`, `pictureDone`).
+- 웹 페이지의 그림은 페이지가 그 클릭에 반응하지 않을 때만 연다. 누른 뒤 90ms 동안 페이지가 바뀌었거나, 링크·단추이거나, 페이지가 정한 커서가 있으면 열지 않는다(사이트의 동작이 먼저다). 그런 그림은 오른쪽 클릭 메뉴의 "그림 크게 보기"로 연다. 그림 파일은 앱이 직접 받고(http(s)와 data:만), 페이지가 그린 그림은 `WKWebView.pdf`로 지금 모습을 그대로 뜬다(`PagePictureFiles`). 뜨는 동안 떠 있는 요소와 말풍선은 숨긴다(`pictureRect`, `pictureDone`).
 - 레이아웃 PDF의 그림 자리 규칙(`LayoutFigures`)을 바꾸면 `paperlens-cli layout-figures <논문 폴더> -o <폴더>`로 오려 낸 그림을 모두 눈으로 본다. 본문 줄, 머리글, 옆 단 글자가 섞이기 쉽다.
 - 본문과 그림·표 속 글은 `LayoutExtractor.isRunningText`가 가른다. 그림 속 글이 되면 번역되지 않고 영어로 남으므로, 규칙을 바꾸면 `layout.json`에서 `role`이 `figure`인데 본문 크기에 낱말이 여덟 개가 넘는 블록을 모두 읽어 본다. PDFKit은 PDF에 박힌 글꼴의 이름을 대개 모른다(Helvetica라고 한다). 코드는 이름이 아니라 "폭 ÷ 글자 수"가 줄마다 같은지로 가린다(`PageLayout.code`).
 - SVG 그림의 복사·PNG·PDF는 화면 밖 웹 페이지로 그린다(`FigureRender`). AppKit으로 SVG를 읽으면 TikZ 그림의 글자가 사라진다.
@@ -108,6 +108,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 요약 영상의 대본은 데이터다. 모델이 쓴 글을 코드로 실행하지 않는다(글은 웹에서 온 것이라 지시문이 섞일 수 있다). 새 장면 종류는 `Storyboard.Kind`, `film.js`의 `kinds`, `StoryboardPrompt.system`을 같이 고친다. 지시문의 예시는 시험에 쓰는 논문과 무관한 소재로 둔다(모델이 예시를 베낀다).
 - 요약 영상은 한국어 전용이라 번역 언어가 한국어일 때만 보인다(`showsFilm`). 영상 속 글과 모델에게 보내는 말은 `StoryboardPrompt`, `Storyboard`, `FilmKorean`, `film.js`에만 한국어로 두고, 화면 글은 다른 곳처럼 `L()`로 쓴다.
 - 목소리를 늘리려면 `NarrationVoice.all`에 넣기 전에 `paperlens-cli speak`로 대본 20여 줄과 짧은 줄을 읽혀 받아쓰기로 채점한다. revision을 고정하고, pickle을 읽는 로더(`chatterbox_turbo`, `voxcpm` 등)를 쓰는 모델은 넣지 않는다.
+- 웹 글의 요약 영상에 쓰는 그림은 읽던 화면이 아니라 화면 밖에 따로 연 페이지에서 모은다(`PagePictureFiles.take`). 뷰어와 달리 링크가 걸린 그림과 `<figure>` 밖의 큰 도표도 넣는다(`webpage.js`의 `pictures(true)`). 그림 속 글자(`wordsIn`)는 에이전트에게 그림과 함께 주고, 거기 있는 숫자는 글에 있는 숫자로 친다. 규칙을 바꾸면 `paperlens-cli web-figures <논문 폴더> -o <폴더>`로 여러 사이트의 그림을 눈으로 본다.
 - `film.js`는 CSS 애니메이션과 타이머를 쓰지 않는다. `Film.seek(t)`가 `t`만으로 화면을 정해야 프레임을 나눠 그릴 수 있다. 바뀐 것이 없으면 `false`를 돌려주고 그 프레임은 찍지 않는다.
 - `AVAssetWriter`에는 소리와 화면을 따로 넣는다(`FilmWriter`). 한 줄로 번갈아 넣으면, 움직임이 없는 동안 서로를 기다리다 멈춘다.
 

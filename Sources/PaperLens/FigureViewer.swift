@@ -321,9 +321,6 @@ enum FigureRender {
         var errorDescription: String? { L("Couldn't read the figure file") }
     }
 
-    /// Longer side of a PNG made from a drawing.
-    static let longSide: CGFloat = 3000
-
     static func pdf(_ source: FigureSource, _ pick: FigurePick) async throws -> Data {
         let file = source.file(pick)
         if file.pathExtension.lowercased() == "pdf" { return try Data(contentsOf: file) }
@@ -335,27 +332,7 @@ enum FigureRender {
 
     static func png(_ source: FigureSource, _ pick: FigurePick) async throws -> Data {
         guard source.isDrawing(pick) else { return try png(fromFile: source.file(pick)) }
-        return try png(fromPDF: await pdf(source, pick))
-    }
-
-    static func png(fromPDF pdf: Data) throws -> Data {
-        guard let provider = CGDataProvider(data: pdf as CFData), let page = CGPDFDocument(provider)?.page(at: 1) else { throw Failure.unreadable }
-        let box = page.getBoxRect(.mediaBox), scale = longSide / max(box.width, box.height)
-        guard let context = CGContext(data: nil, width: Int((box.width * scale).rounded()), height: Int((box.height * scale).rounded()),
-                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw Failure.unreadable }
-        context.setFillColor(.white)
-        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
-        context.interpolationQuality = .high
-        context.scaleBy(x: scale, y: scale)
-        context.translateBy(x: -box.minX, y: -box.minY)
-        context.drawPDFPage(page)
-        guard let image = context.makeImage() else { throw Failure.unreadable }
-        let rep = NSBitmapImageRep(cgImage: image)
-        // Keeps the size it has in the paper when it is pasted, with the finer dots.
-        rep.size = box.size
-        guard let data = rep.representation(using: .png, properties: [:]) else { throw Failure.unreadable }
-        return data
+        return try PagePictureFiles.png(fromPDF: await pdf(source, pick))
     }
 
     static func png(fromFile url: URL) throws -> Data {

@@ -1076,7 +1076,7 @@
   const CAPTION = 'figcaption, .caption, .figure-caption';
   const CONTROL = 'a[href], button, input, select, textarea, label, summary, [role="button"], [onclick]';
 
-  function large(el) { const r = el.getBoundingClientRect(); return r.width >= 120 && r.height >= 60; }
+  function large(el, width) { const r = el.getBoundingClientRect(); return r.width >= width && r.height >= 60; }
 
   function figureOf(el) {
     let f = el.closest('figure'), up;
@@ -1086,12 +1086,15 @@
 
   /// The pictures of the page in reading order. A figure made of picture files is those files; any other figure
   /// (drawn in the page, or put together from several pieces) is one picture: the figure without its caption.
-  function pictures() {
+  /// `all`: for a video, where nobody clicks. A figure that is a link counts, too, and so does a large drawing without a figure
+  /// around it; a small picture outside a figure (a face) does not.
+  function pictures(all) {
     const out = [], known = new Map();
     for (const el of document.querySelectorAll('img, svg, canvas')) {
-      if ((el.parentElement && el.parentElement.closest('svg')) || !large(el) || el.closest('nav, footer, a[href], button, #paperlens-menu')) continue;
       const figure = figureOf(el);
-      if (!figure && tagOf(el) !== 'IMG') continue;   // a drawing outside a figure is decoration
+      if ((el.parentElement && el.parentElement.closest('svg')) || !large(el, all && !figure ? 240 : 120)) continue;
+      if (el.closest('nav, footer, #paperlens-menu') || (!(all && figure) && el.closest('a[href], button'))) continue;
+      if (!figure && tagOf(el) !== 'IMG' && !(all && large(el, 400))) continue;   // a drawing outside a figure is decoration
       const at = known.get(figure || el);
       if (at) { at.els.push(el); continue; }
       const p = { node: figure || el, figure, els: [el] };
@@ -1136,10 +1139,35 @@
     return { shown, source, math };
   }
 
+  /// What stands right before a picture tells what it is about when it has no caption.
+  function textBefore(p, units) {
+    let text = '';
+    for (const u of units) {
+      if (!p.node.contains(u.el) && u.el.compareDocumentPosition(p.node) & Node.DOCUMENT_POSITION_FOLLOWING) text = u.key;
+    }
+    text = text.replace(TOKEN, ' ').replace(/\s+/g, ' ').trim();
+    return text.length > 200 ? '...' + text.slice(-200).replace(/^\S*/, '') : text;
+  }
+
+  /// The words in a drawing. A number there is as good as one in the text, and small letters are hard to read off a picture.
+  function wordsIn(p) {
+    const caption = p.figure && p.figure.querySelector(CAPTION), words = p.els.map(e => e.getAttribute('alt') || '');
+    const walk = document.createTreeWalker(p.node, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const n = walk.currentNode, on = n.parentElement;
+      // Not the lists of a closed menu.
+      if (!(caption && caption.contains(n)) && !on.closest('script, style, option, desc') && on.checkVisibility({ visibilityProperty: true, opacityProperty: true })) words.push(n.data);
+    }
+    return words.join(' ').replace(/\s+/g, ' ').trim().slice(0, 3000);
+  }
+
   let listed = [];
-  function describePictures() {
-    listed = pictures();
+  function describePictures(all) {
+    listed = pictures(all);
+    const units = all ? collect() : [];
     return listed.map(p => Object.assign(captionOf(p), {
+      after: all ? textBefore(p, units) : undefined,
+      words: all ? wordsIn(p) : undefined,
       files: p.files ? p.els.map(e => { const src = bestSource(e); return src.startsWith('data:') ? src.slice(0, 40) : src; }) : [],
     }));
   }
@@ -1301,7 +1329,7 @@
     searching: () => state.pencil.found(),
     setBookmark, bookmarkHere, showBookmark: () => { if (line) aimAtLine(false); },
     report: reportPlace,
-    pictures: () => JSON.stringify(describePictures()), pictureRect, pictureDone,
+    pictures: all => JSON.stringify(describePictures(all)), pictureRect, pictureDone,
     pictureData: (i, k) => { const e = listed[i] && listed[i].els[k]; return e ? bestSource(e) : null; },
     sidsOf: (span) => { const r = sentenceRef(span); return JSON.stringify(r ? r.sids : []); },
     stats: () => JSON.stringify({ applied: state.applied.size, known: Object.keys(state.translations).length, mode: state.mode }),

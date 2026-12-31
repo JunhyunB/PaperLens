@@ -44,6 +44,9 @@ public struct PagePicture: Decodable, Sendable {
     public var math: [String: String]
     /// Addresses of the picture files (of a data: address only the beginning). Empty: drawn in the page.
     public var files: [String]
+    /// The text right before it, and the words in it. Only for a video.
+    public var after: String?
+    public var words: String?
 
     public func fileName(_ number: Int, _ file: Int) -> String {
         guard files.indices.contains(file) else { return "web\(number).pdf" }
@@ -59,6 +62,9 @@ public struct PagePicture: Decodable, Sendable {
         let ending = URL(string: address)?.pathExtension.lowercased() ?? ""
         return known.contains(ending) ? ending : "png"
     }
+
+    /// "Figure 10: ..." written into the drawing itself.
+    var ownCaption: String? { words?.firstMatch(of: #/(?:^|\s)((?:Figure|Fig\.)\s?\d+\s?:\s?\S.*)$/#).map { String($0.output.1) } }
 
     /// "Figure 3" when the caption begins with it, also in the languages papers are translated into.
     public static func label(of caption: String) -> String? {
