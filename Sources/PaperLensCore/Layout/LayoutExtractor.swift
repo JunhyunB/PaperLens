@@ -834,7 +834,7 @@ public enum LayoutExtractor {
                 let sideBySide = last.page == block.page && last.rect.minY < block.rect.maxY && block.rect.minY < last.rect.maxY
                     && (last.rect.maxX <= block.rect.minX + 2 || block.rect.maxX <= last.rect.minX + 2)
                 let continues = startsLowercase(block.text) || (endsMidSentence(prev.text) && !(block.text.first?.isUppercase ?? false))
-                if sameSize, continues, !sideBySide {
+                if sameSize, continues, !sideBySide, !LayoutSentences.beginsItem(block.text, after: prev.text) {
                     units[o].blocks.append(block)
                     units[o].text = PDFImporter.joinLines([prev.text, block.text])
                     open = endsMidSentence(units[o].text) ? o : nil
@@ -890,7 +890,8 @@ public enum LayoutExtractor {
         classify(&allBlocks, bodyFontSize: bodyFontSize, titleNorm: titleNorm)
         markFigureText(&allBlocks, pageBoxes: pageBoxes, pageColumns: pageColumns, bodyFontSize: bodyFontSize)
         let units = units(from: allBlocks)
-        return LayoutModel(pages: pages, blocks: allBlocks, units: units)
+        let whole = LayoutSentences.joined(units, blocks: &allBlocks, columns: pageColumns)
+        return LayoutModel(pages: pages, blocks: allBlocks, units: whole)
     }
 
     /// The Paper for a layout model: one paragraph per unit, all in a single section. The title is

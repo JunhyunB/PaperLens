@@ -70,6 +70,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 표도 선으로 알아본다(`LayoutTables`): "Table 1" 바로 위나 아래에 폭이 같은 선이 둘 이상 있을 때, 그 사이의 짧은 칸은 번역하지 않는다. 역할을 나누기 전에 표시해야 한다. 칸에 "References"가 있으면 그 뒤가 참고문헌이 된다.
 - 작은 그림이나 표를 비켜 흐르는 문단은 줄 폭에 따라 블록 여럿으로 나누고 `LayoutBlock.flow`로 묶는다(`LayoutExtractor.flowing`). 단위는 하나다. 상자 하나로 두면 문단의 흰 바탕이 옆의 표를 덮는다. 폭이 들쭉날쭉한 목록이나 표의 이름표는 나누지 않는다.
 - 인라인 수식은 `⟦m12⟧` 자리표시자 + `paper.inlineMath`. 번역 프롬프트는 자리표시자를 그대로 복사하게 한다.
+- 단위를 묶은 뒤 `LayoutSentences`가 한 번 더 훑어, 단이나 쪽이 바뀌면서 반으로 잘린 문장을 잇는다. 그림 설명과 각주는 건너뛴다. 앞 글이 문장을 끝내지 않았고, 앞의 끝줄에 뒤의 첫 낱말이 들어갈 자리가 없었고, 뒤가 목록 항목의 시작이 아니어야 한다. 대문자로 시작하면 새 문단일 수 있어서, 앞이 "of the"처럼 끝날 수 없는 말로 끝나고 뒤 낱말이 그 논문에 소문자로 나온 적이 없을 때만 잇는다.
 - 캐시 키는 문단 원문 sha256 + `TranslationPrompt.version(for:)`. 프롬프트를 바꾸면 version을 올린다. 한국어는 `v2-2`, 다른 언어는 `v2-2-ja`처럼 뒤에 언어가 붙는다. 한국어 지시문을 건드리면 이미 있는 번역이 모두 다시 번역되므로, 다른 언어의 규칙은 `other(...)`와 `Style`에만 쓴다.
 - 앱 화면의 글은 코드에 영어로 쓴다: `L("Add paper")`, `L("Saved \(name)")`, 세는 말은 `L("\(n, "paragraph") left")`. 한국어는 `Language/Korean.swift`에 넣는다(값 자리는 `%1`, 세는 말은 `%1{paragraph}`). 페이지(reader, chat, viewer, webpage)의 글은 `T('...')`로 쓰고 `UILanguage.pageKeys`에도 넣는다. `LanguageTests`가 빠진 것, 남는 것, 코드에 남은 한글을 찾는다. macOS가 넣는 메뉴와 파일 고르기 창은 `AppSettings.applyLanguage()`가 적는 `AppleLanguages`를 따르며, 앱을 켤 때만 읽는다.
 - 번역 언어는 논문마다 하나다(`Translation.targetLanguage`). 설정의 언어는 아직 번역한 문단이 없는 논문에만 쓰고, 이어서 번역과 실패한 문단 다시 번역은 그 논문의 언어를 쓴다(`AppStore.translationLanguage(of:)`). 다른 언어로 바꾸면 새 언어의 첫 결과가 왔을 때 예전 번역을 통째로 지운다. 하나도 오지 않으면 예전 번역이 남는다(`TargetLanguageTests`).
