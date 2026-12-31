@@ -34,7 +34,7 @@ enum LayoutAlgorithms {
     }
 
     /// Thin horizontal lines, longer than a quarter of a column.
-    private static func rules(on page: TranslatedPDFRenderer.PageInk) -> [CGRect] {
+    static func rules(on page: TranslatedPDFRenderer.PageInk) -> [CGRect] {
         let scale = TranslatedPDFRenderer.PageInk.scale, w = page.width, step = Int(20 * scale), shortest = Int(60 * scale)
         var found: [(from: Int, to: Int, first: Int, last: Int)] = []
         for y in 0..<page.height {

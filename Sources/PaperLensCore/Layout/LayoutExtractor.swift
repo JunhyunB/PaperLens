@@ -756,7 +756,9 @@ public enum LayoutExtractor {
             LayoutAlgorithms.mark(&lines, on: page)
             pageBoxes[index] = box
             pageColumns[index] = cols
-            allBlocks.append(contentsOf: blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID) { page()?.isPrinted(in: $0) ?? false })
+            var ofPage = blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID) { page()?.isPrinted(in: $0) ?? false }
+            LayoutTables.mark(&ofPage, on: page)
+            allBlocks.append(contentsOf: ofPage)
         }
         let titleNorm = PDFImporter.titleGuess(document: document).map(NormalizedText.normalizeQuery)
         classify(&allBlocks, bodyFontSize: bodyFontSize, titleNorm: titleNorm)

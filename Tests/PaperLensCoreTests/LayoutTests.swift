@@ -426,6 +426,43 @@ final class LayoutTests: XCTestCase {
         try assertKept(steps.map(\.rect) + rules.map { $0.insetBy(dx: 0, dy: -0.4) }, doc, layout, in: dir)
     }
 
+    /// The cells of a table keep their words, and only running text in it is translated. A cell "References" is not where the bibliography begins.
+    func testTablesKeepTheirCells() throws {
+        let rules = [640, 622, 530].map { CGRect(x: 100, y: $0, width: 400, height: 0.8) }
+        let url = try Self.makePDF(lines: [
+            ("The table shows how long the training of both models takes and where they were described for the first time, and", 72, 712, 468), ("what they answer to a question.", 72, 700, nil),
+            ("Table 1. The models of this paper.", 220, 652, nil),
+            ("Method", 106, 628, nil), ("Training Time", 200, 628, nil), ("References", 420, 628, nil),
+            ("Online memory", 106, 608, nil), ("four days", 200, 608, nil), ("another paper", 420, 608, nil),
+            ("The answer of the model is a paragraph that somebody wants to read, although", 106, 588, 390), ("it stands in a table. It tells how the memory is written while the model reads", 106, 576, 390),
+            ("one line after the other, what is kept of the first lines when the last ones are", 106, 564, 390), ("read, and why it is enough to keep a few of them for every page. Nobody would", 106, 552, 390),
+            ("read it in another language than the rest of the page.", 106, 540, nil),
+            ("After the table the text goes on as it did before, and none of it belongs to the bibliography of the paper, which", 72, 500, 468),
+            ("comes much later. The table only had a cell with the same word in it, and it is one of the words that stand at the", 72, 488, 468), ("top of a column.", 72, 476, nil),
+        ], rules: rules), dir = url.deletingPathExtension()
+        defer { [url, dir].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        let texts = doc.paper.translatableParagraphs().map(\.text), cells = layout.blocks.filter { $0.role == .table }
+        for cell in ["Method", "Training Time", "References", "Online memory", "four days", "another paper"] { XCTAssertTrue(cells.contains { $0.text.contains(cell) } && !texts.contains(cell), "\(cell): \(texts)") }
+        for text in ["Table 1.", "The answer of the model", "After the table"] { XCTAssertTrue(texts.contains { $0.hasPrefix(text) }, "\(text): \(texts)") }
+        try assertKept(cells.map(\.rect) + rules.map { $0.insetBy(dx: 0, dy: -0.4) }, doc, layout, in: dir)
+
+        // Two rules of the same width with a section between them belong to no table.
+        var section = LayoutBlock(id: "b2", page: 0, rect: CGRect(x: 100, y: 600, width: 90, height: 10), lines: [], role: .body, translate: true, fontSize: 10, linePitch: 12, centered: false, bold: true, text: "3.3 Results")
+        let title = LayoutBlock(id: "b1", page: 0, rect: CGRect(x: 220, y: 650, width: 150, height: 10), lines: [], role: .body, translate: true, fontSize: 10, linePitch: 12, centered: true, bold: false, text: "Table 1. The models of this paper.")
+        func isCell(_ block: LayoutBlock) throws -> Bool {
+            var blocks = [title, block]
+            let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+            LayoutTables.mark(&blocks) { TranslatedPDFRenderer.PageInk(page) }
+            return blocks[1].role == .table
+        }
+        XCTAssertFalse(try isCell(section))
+        for cell in ["Results", "0.4 M 0.9 M", Array(repeating: "Residual", count: 20).joined(separator: " ")] {
+            section.text = cell
+            XCTAssertTrue(try isCell(section), cell)
+        }
+    }
+
     /// Beside a small figure the lines of a paragraph are short. One box around all of them would lie over the figure, and the translation
     /// would paint it over.
     func testTextFlowsAroundAFigure() throws {
