@@ -10,6 +10,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
   font-family: "NanumSquare Neo OTF", "NanumSquareNeo", "Apple SD Gothic Neo", sans-serif; line-height: 1.45; word-break: keep-all; -webkit-font-smoothing: antialiased;
 }
 #film .katex { font-size: 1.06em; }
+#film sub, #film sup { font-size: .68em; line-height: 0; }
 .blue { color: var(--blue); } .green { color: var(--green); } .gold { color: var(--gold); }
 .red { color: var(--red); } .purple { color: var(--purple); } .teal { color: var(--teal); }
 
@@ -93,12 +94,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
 
 /* derive: a formula worked out line by line */
 .steps { width: 1640px; }
-.steps .step { display: grid; grid-template-columns: 1fr 560px; align-items: center; column-gap: 56px; padding: 17px 34px; border-radius: 16px; margin-bottom: 14px; }
+.steps .step { display: grid; grid-template-columns: 1fr; align-items: center; column-gap: 56px; padding: 17px 34px; border-radius: 16px; margin-bottom: 14px; }
 .steps .step:last-child { margin-bottom: 0; }
 .steps .step .f { font-size: 50px; text-align: right; white-space: nowrap; }
-.steps .step .f > span { display: inline-block; transform-origin: 100% 50%; }
+.steps .step .f > span { display: inline-block; }
 .steps .step .n { font-size: 32px; line-height: 1.42; color: var(--text); text-wrap: pretty; }
-.steps.bare .step { grid-template-columns: 1fr; } .steps.bare .step .f { text-align: center; } .steps.bare .step .f > span { transform-origin: 50% 50%; }
+.steps.bare .step .f { text-align: center; }
 
 /* grid: numbers the page works out */
 .cell { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 9px; font-variant-numeric: tabular-nums; }

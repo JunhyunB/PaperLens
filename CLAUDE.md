@@ -117,6 +117,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 요약 영상은 한국어 전용이라 번역 언어가 한국어일 때만 보인다(`showsFilm`). 영상 속 글과 모델에게 보내는 말은 `StoryboardPrompt`, `Storyboard`, `FilmKorean`, `film.js`에만 한국어로 두고, 화면 글은 다른 곳처럼 `L()`로 쓴다.
 - 목소리를 늘리려면 `NarrationVoice.all`에 넣기 전에 `paperlens-cli speak`로 대본 20여 줄과 짧은 줄을 읽혀 받아쓰기로 채점한다. revision을 고정하고, pickle을 읽는 로더(`chatterbox_turbo`, `voxcpm` 등)를 쓰는 모델은 넣지 않는다.
 - 웹 글의 요약 영상에 쓰는 그림은 읽던 화면이 아니라 화면 밖에 따로 연 페이지에서 모은다(`PagePictureFiles.take`). 뷰어와 달리 링크가 걸린 그림과 `<figure>` 밖의 큰 도표도 넣는다(`webpage.js`의 `pictures(true)`). 그림 속 글자(`wordsIn`)는 에이전트에게 그림과 함께 주고, 거기 있는 숫자는 글에 있는 숫자로 친다. 규칙을 바꾸면 `paperlens-cli web-figures <논문 폴더> -o <폴더>`로 여러 사이트의 그림을 눈으로 본다.
+- 대본의 글은 모두 `film.js`의 `rich()`로 화면에 놓는다. `textContent`로 넣으면 색 표시 `[blue:...]`와 `$수식$`이 그대로 보인다. 색 표시 안에는 대괄호가 또 올 수 있다(`[blue:[0, 1, 0]]`).
 - `film.js`는 CSS 애니메이션과 타이머를 쓰지 않는다. `Film.seek(t)`가 `t`만으로 화면을 정해야 프레임을 나눠 그릴 수 있다. 바뀐 것이 없으면 `false`를 돌려주고 그 프레임은 찍지 않는다.
 - `AVAssetWriter`에는 소리와 화면을 따로 넣는다(`FilmWriter`). 한 줄로 번갈아 넣으면, 움직임이 없는 동안 서로를 기다리다 멈춘다.
 
