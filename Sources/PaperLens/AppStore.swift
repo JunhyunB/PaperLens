@@ -684,6 +684,7 @@ final class AppStore: ObservableObject {
             return
         }
         let web = URL(string: trimmed).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil ? $0 : nil }
+        if let id = web.flatMap(ArxivID.init(link:)) { addArxiv(id, localPDF: nil, how); return }
         let isArxivHost = web?.host?.lowercased().hasSuffix("arxiv.org") ?? false
         if let web, !isArxivHost {
             // Any other link: a PDF file is downloaded, a page is translated in place.
