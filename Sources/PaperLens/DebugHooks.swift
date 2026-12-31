@@ -1288,7 +1288,7 @@ enum DebugHooks {
     /// picture that plays, and how long the app stands still meanwhile. PAPERLENS_UI_PICK=<paper>, PAPERLENS_UI_VOICE=<voice id>.
     /// PAPERLENS_UI_DO=sample (the voice's "들어 보기"), cancel (while
     /// the voice reads), quit (the same, by ending the app), delete (the paper goes) or close (the panel is closed meanwhile),
-    /// closewindow (ends the app by its window, to see it start again).
+    /// closewindow (ends the app by its window, to see it start again), nouv (uv is missing: the command and the button that copies it).
     /// The window stays off the screen.
     private static func filmTour(into dir: URL, claude: String, store: AppStore) {
         guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
@@ -1327,11 +1327,23 @@ enum DebugHooks {
             guard let id = store.selectedID else { note("no paper"); exit(1) }
             store.toggleFilm(); await wait(0.8); if let v = ProcessInfo.processInfo.environment["PAPERLENS_UI_VOICE"] { store.settings.filmVoice = v; await wait(0.4) }
             note("panel \(store.panelVisible && store.panel.tab == .film ? "open" : "closed"), voice \(store.filmVoice.id), needs \(store.needs(of: store.filmVoice) ?? "nothing")"); shot("1-panel")
+            if what == "nouv" {
+                let board = NSPasteboard(name: NSPasteboard.Name("paperlens.test.\(getpid())"))
+                FigureViewer.clipboard = board
+                store.films.show(.init(Narrator.Failure.noUV), for: id); await wait(0.6); shot("nouv")
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {   // the button, at the right end of the row
+                    if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: window.frame.width - 70, y: window.frame.height - 202), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                }
+                await wait(0.5); shot("nouv-copied")
+                note("clipboard '\(board.string(forType: .string) ?? "-")'"); await wait(1.8); shot("nouv-after")
+                board.releaseGlobally(); exit(0)
+            }
             if what == "sample" {
                 store.playSample(of: store.filmVoice)
                 var seen = ""
                 for _ in 0..<1200 {
-                    let now = store.films.sample.map { $0.playing ? "playing" : "\($0.step.map { "\($0)" } ?? "-")" } ?? (store.films.sampleTrouble ?? "idle")
+                    let now = store.films.sample.map { $0.playing ? "playing" : "\($0.step.map { "\($0)" } ?? "-")" } ?? (store.films.sampleTrouble?.text ?? "idle")
                     let kind = String(now.prefix { $0 != "(" })
                     if kind != seen { seen = kind; note(now); shot("sample-" + kind.filter(\.isLetter).prefix(20)) }
                     if store.films.sample?.playing == true || store.films.sampleTrouble != nil { break }

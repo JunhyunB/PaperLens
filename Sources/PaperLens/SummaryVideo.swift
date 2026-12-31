@@ -14,12 +14,24 @@ final class FilmModel: ObservableObject {
         var title: String
         var step: FilmMaker.Step = .looking
     }
-    struct Trouble: Equatable { var text: String; var account: CLIAccount? }
+    struct Trouble: Equatable {
+        var text: String
+        /// To be typed in Terminal.
+        var command: String?
+        var account: CLIAccount?
+
+        init(_ failure: Error, account: CLIAccount? = nil) {
+            let voice = failure as? Narrator.Failure
+            text = voice?.reason ?? failure.localizedDescription
+            command = voice?.command
+            self.account = account
+        }
+    }
     /// The sample of a voice: being made (`step`) or playing.
     struct Sample: Equatable { var voice: String; var step: Narrator.Step?; var playing = false }
 
     @Published fileprivate(set) var sample: Sample?
-    @Published fileprivate(set) var sampleTrouble: String?
+    @Published fileprivate(set) var sampleTrouble: Trouble?
     fileprivate var sampleTask: Task<Void, Never>?
     var speaker: AVAudioPlayer?
 
@@ -40,6 +52,8 @@ final class FilmModel: ObservableObject {
     let player = AVPlayer()
     fileprivate var task: Task<Void, Never>?
     private var keys: Any?
+
+    func show(_ trouble: Trouble, for paper: String) { self.trouble[paper] = trouble }
 
     /// Puts a paper's video into the player; the one that is there already goes on.
     fileprivate func load(_ paper: String, _ film: SummaryFilm, _ file: URL) {
@@ -77,7 +91,7 @@ final class FilmModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(p.duration + 0.2))
                 if !Task.isCancelled { self?.sample = nil; self?.speaker = nil }
             }
-        } catch { sampleTrouble = error.localizedDescription; sample = nil }
+        } catch { sampleTrouble = .init(error); sample = nil }
     }
 
     /// Ends the work, also the tools it started.
@@ -176,7 +190,7 @@ extension AppStore {
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.films.sample = nil
-                self?.films.sampleTrouble = error.localizedDescription
+                self?.films.sampleTrouble = .init(error)
             }
         }
     }
@@ -244,8 +258,9 @@ extension AppStore {
                 }
             } else if let failure {
                 self.failureLog.add(L("Video failed"), entry.title, failure.localizedDescription)
-                self.films.trouble[id] = .init(text: failure.localizedDescription, account: self.noteMissingLogin(failure, account: agent.account) ? agent.account : nil)
-                if !watching { self.flash(L("Couldn't make the video: \(failure.localizedDescription)")) }
+                let trouble = FilmModel.Trouble(failure, account: self.noteMissingLogin(failure, account: agent.account) ? agent.account : nil)
+                self.films.show(trouble, for: id)
+                if !watching { self.flash(L("Couldn't make the video: \(trouble.text)")) }
             }
         }
     }
@@ -381,12 +396,41 @@ struct FilmPanel: View {
         VStack(alignment: .leading, spacing: 13) {
             Text(L("The video could not be made")).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(PL.text)
             Text(trouble.text).textSelection(.enabled)
+            if let command = trouble.command { CommandRow(command: command) }
             HStack(spacing: 8) {
                 if let account = trouble.account { Button(L("Sign in to \(account.displayName)")) { store.openAccounts(signIn: account) }.buttonStyle(PlainCardStyle(height: 30)) }
                 Button(L("Try again")) { store.makeFilm(id) }.buttonStyle(PlainCardStyle(height: 30)).disabled(films.job != nil)
             }
         }
         .font(.system(size: 12.5)).foregroundStyle(PL.muted).lineSpacing(3)
+    }
+}
+
+/// A command for Terminal, with a button that copies it and nothing else.
+private struct CommandRow: View {
+    let command: String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(command).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(PL.text).textSelection(.enabled).lineLimit(1)
+            Spacer(minLength: 0)
+            Button {
+                FigureViewer.clipboard.clearContents()
+                FigureViewer.clipboard.setString(command, forType: .string)
+                copied = true
+            } label: {
+                Label(copied ? L("Copied") : L("Copy"), systemImage: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(PlainCardStyle(height: 27))
+            .accessibilityLabel(L("Copy the command"))
+        }
+        .padding(.leading, 12).padding(.trailing, 5).frame(height: 38)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(PL.pill))
+        .task(id: copied) {
+            guard copied, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }
+            copied = false
+        }
     }
 }
 
@@ -424,7 +468,10 @@ private struct FilmVoiceChoice: View {
                 .disabled(films.job != nil)
                 if let sample, !sample.playing { ProgressView().controlSize(.mini); Text(sample.step?.label ?? "").monospacedDigit() }
             }
-            if let why = films.sampleTrouble { Text(why).foregroundStyle(PL.warn).textSelection(.enabled) }
+            if let trouble = films.sampleTrouble {
+                Text(trouble.text).foregroundStyle(PL.warn).textSelection(.enabled)
+                if let command = trouble.command { CommandRow(command: command) }
+            }
         }
     }
 }

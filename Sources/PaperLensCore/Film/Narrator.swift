@@ -18,9 +18,12 @@ public struct Narrator: Sendable {
 
     public enum Failure: LocalizedError, Equatable {
         case noUV, notAppleSilicon, install(String), speech(String)
+        /// What to type in Terminal. The panel shows it with a button that copies it.
+        public var command: String? { self == .noUV ? "brew install uv" : nil }
+        public var reason: String { self == .noUV ? L("Making the voice needs uv. Install it with this command in Terminal, then try again.") : errorDescription ?? "" }
         public var errorDescription: String? {
             switch self {
-            case .noUV: return L("Making the voice needs uv. Install it with this command in Terminal, then try again.\n\nbrew install uv")
+            case .noUV: return reason + "\n\n" + (command ?? "")
             case .notAppleSilicon: return L("The voice model runs only on a Mac with Apple silicon.")
             case .install(let why): return L("Couldn't install the voice tools: \(why)")
             case .speech(let why): return L("Couldn't make the voice: \(why)")
