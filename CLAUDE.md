@@ -64,6 +64,10 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 문장 대응은 번역 결과에 들어 있다: 번역 문장마다 `src: [원문 문장 id]`. `AlignmentValidator`가 검증하고, 실패 시 `alignment: paragraph`로 degrade. 웹 reader에서는 좌표 기반 hover를 만들지 않는다.
 - 레이아웃 유지 모드(`paper.meta.layoutPath`): `layout.json`의 단위(`LayoutUnit`) 하나 = `Paragraph` 하나 (id 동일). 번역은 같은 파이프라인을 그대로 쓴다. 번역 PDF를 그릴 때 문장 좌표를 `layout-index.json`에 적고(원본 쪽은 PDFKit 선택 영역, 번역 쪽은 CoreText 줄), 앱의 클릭·hover는 이 색인만 본다. 좌표는 전부 PDFKit 페이지 공간(mediaBox, 원점 왼쪽 아래).
 - 번역 PDF의 번역되지 않은 블록(표·수식·참고문헌·그림 글자·저자)은 원본 그대로 남긴다. 덮개 아래에 원문 텍스트 레이어가 남아 있으므로 번역 PDF에서 PDFKit 텍스트 검색은 쓰지 않는다.
+- 별행 수식은 글자가 아니라 자리로 알아본다(`LayoutExtractor.markEquations`): 오른쪽 끝에 번호가 있거나, 양옆이 비고 낱말이 거의 없는 줄. 첨자가 풀린 글자("WQxt")는 글자 크기로 가려 낱말로 세지 않는다. PDFKit의 줄 상자는 큰 기호나 루트가 있으면 글자보다 두세 배 높고, `characterBounds`의 순번은 `page.string`과 맞지 않아 글자 높이를 재는 데 쓸 수 없다. 그래서 문단과 수식의 경계는 그릴 때 쪽의 빈 띠로 정한다(`TranslatedPDFRenderer.apart`).
+- 알고리즘 상자는 선으로 알아본다(`LayoutAlgorithms`): 제목 바로 위에 선이 있고 그 아래에 폭이 같은 선이 둘 더 있을 때만. "Algorithm 1 shows ..."로 시작하는 본문 줄에는 선이 없다. 제목은 설명 글처럼 번역하고 단계는 원본 그대로 둔다. 선은 쪽을 그린 그림(`PageInk`)에서 찾는다.
+- 표도 선으로 알아본다(`LayoutTables`): "Table 1" 바로 위나 아래에 폭이 같은 선이 둘 이상 있을 때, 그 사이의 짧은 칸은 번역하지 않는다. 역할을 나누기 전에 표시해야 한다. 칸에 "References"가 있으면 그 뒤가 참고문헌이 된다.
+- 작은 그림이나 표를 비켜 흐르는 문단은 줄 폭에 따라 블록 여럿으로 나누고 `LayoutBlock.flow`로 묶는다(`LayoutExtractor.flowing`). 단위는 하나다. 상자 하나로 두면 문단의 흰 바탕이 옆의 표를 덮는다. 폭이 들쭉날쭉한 목록이나 표의 이름표는 나누지 않는다.
 - 인라인 수식은 `⟦m12⟧` 자리표시자 + `paper.inlineMath`. 번역 프롬프트는 자리표시자를 그대로 복사하게 한다.
 - 캐시 키는 문단 원문 sha256 + `TranslationPrompt.version(for:)`. 프롬프트를 바꾸면 version을 올린다. 한국어는 `v2-2`, 다른 언어는 `v2-2-ja`처럼 뒤에 언어가 붙는다. 한국어 지시문을 건드리면 이미 있는 번역이 모두 다시 번역되므로, 다른 언어의 규칙은 `other(...)`와 `Style`에만 쓴다.
 - 앱 화면의 글은 코드에 영어로 쓴다: `L("Add paper")`, `L("Saved \(name)")`, 세는 말은 `L("\(n, "paragraph") left")`. 한국어는 `Language/Korean.swift`에 넣는다(값 자리는 `%1`, 세는 말은 `%1{paragraph}`). 페이지(reader, chat, viewer, webpage)의 글은 `T('...')`로 쓰고 `UILanguage.pageKeys`에도 넣는다. `LanguageTests`가 빠진 것, 남는 것, 코드에 남은 한글을 찾는다. macOS가 넣는 메뉴와 파일 고르기 창은 `AppSettings.applyLanguage()`가 적는 `AppleLanguages`를 따르며, 앱을 켤 때만 읽는다.

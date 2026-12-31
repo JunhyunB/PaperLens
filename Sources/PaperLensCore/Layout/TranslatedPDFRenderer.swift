@@ -69,7 +69,8 @@ public enum TranslatedPDFRenderer {
         var result = Result()
         var options = options
         options.language = doc.translation.language
-        let byID = Dictionary(uniqueKeysWithValues: layout.blocks.map { ($0.id, $0) })
+        let allBlocks = apart(layout.blocks, in: pdf)
+        let byID = Dictionary(uniqueKeysWithValues: allBlocks.map { ($0.id, $0) })
         let paragraphs = Dictionary(uniqueKeysWithValues: doc.paper.translatableParagraphs().map { ($0.id, $0) })
 
         // 1. Lay out every translated unit (CoreText frames per block rectangle).
@@ -84,7 +85,7 @@ public enum TranslatedPDFRenderer {
                 continue
             }
             let lu = layoutUnit(unit, blocks: blocks, paragraph: paragraph, translated: t, inlineMath: doc.paper.inlineMath,
-                                allBlocks: layout.blocks, options: options)
+                                allBlocks: allBlocks, options: options)
             laidOut.append(lu)
             if lu.overflow { result.overflow.append(unit.paragraphID) }
             result.rendered.append(unit.paragraphID)
@@ -164,6 +165,87 @@ public enum TranslatedPDFRenderer {
         return result
     }
 
+    // MARK: - Paragraphs beside equations
+
+    /// A line with an index or a root in it is taller than its words, so the box of a paragraph can reach into the equation above
+    /// or below it, and painting the paragraph over would cut the equation. It ends in the white between the two instead.
+    static func apart(_ blocks: [LayoutBlock], in pdf: PDFDocument) -> [LayoutBlock] {
+        let kept = Dictionary(grouping: blocks.filter { !$0.translate && [.math, .table, .figure].contains($0.role) }, by: \.page)
+        var pages: [Int: PageInk] = [:]
+        return blocks.map { block in
+            guard block.translate, let others = kept[block.page] else { return block }
+            let r = block.rect
+            let near = others.map(\.rect).filter { $0.intersects(r.insetBy(dx: 0, dy: -1.5)) }
+            let below = near.contains { $0.midY < r.minY }, above = near.contains { $0.midY > r.maxY }
+            guard below || above, let page = pdf.page(at: block.page), let ink = pages[block.page] ?? PageInk(page) else { return block }
+            pages[block.page] = ink
+            let rows = block.lines.map(\.rect)
+            var bottom = r.minY, top = r.maxY
+            if below, let last = rows.min(by: { $0.minY < $1.minY }), last.midY > r.minY - 1.5, let gap = ink.gap(x: r.minX...r.maxX, y: (r.minY - 1.5)...last.midY) {
+                bottom = max(bottom, gap.lowerBound + min(1.5, gap.upperBound - gap.lowerBound))
+            }
+            if above, let first = rows.max(by: { $0.maxY < $1.maxY }), first.midY < r.maxY + 1.5, let gap = ink.gap(x: r.minX...r.maxX, y: first.midY...(r.maxY + 1.5)) {
+                top = min(top, gap.upperBound - min(1.5, gap.upperBound - gap.lowerBound))
+            }
+            guard top - bottom > 0.5 * r.height else { return block }
+            var out = block
+            out.rect = CGRect(x: r.minX, y: bottom, width: r.width, height: top - bottom)
+            return out
+        }
+    }
+
+    /// A page in grey.
+    struct PageInk {
+        static let scale: CGFloat = 2
+        let box: CGRect
+        let width: Int, height: Int
+        let grey: [UInt8]
+
+        init?(_ page: PDFPage) {
+            box = page.bounds(for: .mediaBox)
+            width = Int(box.width * Self.scale)
+            height = Int(box.height * Self.scale)
+            guard width > 0, height > 0, let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                                             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.scaleBy(x: Self.scale, y: Self.scale)
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            page.draw(with: .mediaBox, to: ctx)
+            guard let data = ctx.data else { return nil }
+            grey = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
+        }
+
+        func isPrinted(in rect: CGRect) -> Bool {
+            let r = rect.intersection(box)
+            guard !r.isNull, r.width > 1, r.height > 1 else { return false }
+            let left = Int((r.minX - box.minX) * Self.scale), right = min(width, Int((r.maxX - box.minX) * Self.scale))
+            return (Int((r.minY - box.minY) * Self.scale)..<min(height, Int((r.maxY - box.minY) * Self.scale))).contains { row in
+                grey[((height - 1 - row) * width + left)..<((height - 1 - row) * width + right)].contains { $0 < 190 }
+            }
+        }
+
+        /// The widest band between two heights in which nothing is printed.
+        func gap(x: ClosedRange<CGFloat>, y: ClosedRange<CGFloat>) -> ClosedRange<CGFloat>? {
+            let left = max(0, Int((x.lowerBound - box.minX) * Self.scale)), right = min(width - 1, Int((x.upperBound - box.minX) * Self.scale))
+            let low = max(0, Int((y.lowerBound - box.minY) * Self.scale)), high = min(height - 1, Int((y.upperBound - box.minY) * Self.scale))
+            guard left < right, low < high else { return nil }
+            var best = 0..<0, start = low
+            for row in low...(high + 1) {
+                var blank = false
+                if row <= high {
+                    let line = grey[((height - 1 - row) * width + left)...((height - 1 - row) * width + right)]
+                    blank = line.max()! - line.min()! < 40
+                }
+                if blank { continue }
+                if row - start > best.count { best = start..<row }
+                start = row + 1
+            }
+            guard best.count >= 2 else { return nil }
+            return (box.minY + CGFloat(best.lowerBound) / Self.scale)...(box.minY + CGFloat(best.upperBound) / Self.scale)
+        }
+    }
+
     // MARK: - Unit layout
 
     struct PlacedFrame {
@@ -225,6 +307,9 @@ public enum TranslatedPDFRenderer {
                 for (i, block) in segment.blocks.enumerated() {
                     var rect = (lines[si] ?? block.rect).insetBy(dx: -0.5, dy: 0)
                     rect.origin.y -= 0.5; rect.size.height += 1
+                    // A block of one line has less height than a line needs, and would stay empty.
+                    let line = CGFloat(segment.blocks[0].linePitch * scale) + 0.5
+                    if rect.height < line { rect.origin.y -= line - rect.height; rect.size.height = line }
                     if i == segment.blocks.count - 1, extended { rect.origin.y -= extensions[si]; rect.size.height += extensions[si] }
                     let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: start, length: 0), CGPath(rect: rect, transform: nil), nil)
                     allFrames.append(PlacedFrame(block: block, page: block.page, rect: rect, cover: block.rect.insetBy(dx: -1.5, dy: -1.5), frame: frame))

@@ -64,6 +64,8 @@ public struct LayoutBlock: Codable, Hashable, Sendable, Identifiable {
     public var bold: Bool
     /// Lines joined into one string (hyphenated line breaks repaired).
     public var text: String
+    /// A paragraph that flows around something has a block for the lines beside it and others for the long ones: the id of the first.
+    public var flow: String?
 
     public init(id: String, page: Int, rect: CGRect, lines: [LayoutLine], role: Role, translate: Bool,
                 fontSize: Double, linePitch: Double, centered: Bool, bold: Bool, text: String) {

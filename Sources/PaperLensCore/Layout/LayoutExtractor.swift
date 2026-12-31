@@ -55,6 +55,17 @@ public enum LayoutExtractor {
         var bold: Bool
         var tabular: Bool
         var vertical: Bool
+        /// Words of running text in it.
+        var words = 0
+        /// Part of a display equation.
+        var equation = false
+        /// Part of an algorithm box.
+        var part: LayoutAlgorithms.Part?
+        /// About where its letters stand. The box is taller where a large sign or a root is in the line.
+        var core: CGRect {
+            let height = min(rect.height, 1.2 * fontSize)
+            return CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
+        }
     }
 
     /// Text lines of a page in content-stream order (PDFKit's order, which follows columns).
@@ -78,6 +89,7 @@ public enum LayoutExtractor {
             let vertical = b.height > 3 * size && b.width < 2.5 * size
             var rect = b
             var tabular = false
+            var words = proseWords(of: sel, size: size)
             if !vertical, b.width > 0.08 * box.width, location >= 0, text.contains(" ") {
                 // Words separated by big gaps: a table row, or a body line with a margin line number
                 // (review drafts). Drop margin numbers; what is left decides.
@@ -96,13 +108,14 @@ public enum LayoutExtractor {
                         length = last.range.location + last.range.length - location
                         if let kept = page.selection(for: NSRange(location: location, length: length)) {
                             (size, bold) = fontInfo(of: kept, fallbackHeight: rect.height)
+                            words = proseWords(of: kept, size: size)
                         }
                     }
                     tabular = segments.count >= 2 && !equationNumber && PDFFigureExtractor.captionInfo(text) == nil
                 }
             }
             out.append(RawLine(rect: rect, text: TextNormalizer.collapseWhitespace(text), location: location, length: length,
-                               fontSize: size, bold: bold, tabular: tabular, vertical: vertical))
+                               fontSize: size, bold: bold, tabular: tabular, vertical: vertical, words: words))
         }
         return out
     }
@@ -176,15 +189,159 @@ public enum LayoutExtractor {
                 boldCount += range.length
             }
         }
-        guard let best = sizes.max(by: { $0.value < $1.value }) else { return (fallbackHeight / 1.2, false) }
+        // As many letters of one size as of another: the larger one, and the same one every time.
+        guard let best = sizes.max(by: { ($0.value, $0.key) < ($1.value, $1.key) }) else { return (fallbackHeight / 1.2, false) }
         return (best.key, boldCount * 2 > attributed.length)
+    }
+
+    // MARK: - Display equations
+
+    static let shortWords: Set<String> = ["am", "an", "as", "at", "be", "by", "do", "he", "in", "is", "it", "no", "of", "on", "or", "so", "to", "up", "us", "we"]
+    /// Words that are at home in an equation.
+    static let functionNames: Set<String> = ["arg", "argmax", "argmin", "cos", "cosh", "cov", "det", "diag", "dim", "else", "exp", "if", "inf", "ker", "lim", "liminf", "limsup",
+                                             "log", "max", "min", "mod", "otherwise", "rank", "relu", "sgn", "sigmoid", "sign", "sin", "sinh", "softmax", "sup", "tan", "tanh",
+                                             "trace", "var"]
+
+    /// Words of running text. The letters of a formula are none: an index reads as part of a word ("WQxt"), but it is smaller.
+    static func proseWords(of selection: PDFSelection, size: CGFloat) -> Int {
+        guard let attributed = selection.attributedString else { return 0 }
+        var small = IndexSet()
+        attributed.enumerateAttribute(.font, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
+            if let font = value as? NSFont, font.pointSize < 0.85 * size { small.insert(integersIn: range.location..<(range.location + range.length)) }
+        }
+        return proseWords(attributed.string, small: small)
+    }
+
+    static func proseWords(_ text: String, small: IndexSet = []) -> Int {
+        var words = 0, offset = 0
+        for token in text.split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace) {
+            let range = offset..<(offset + token.utf16.count)
+            offset = range.upperBound + 1
+            let word = token.trimmingCharacters(in: .punctuationCharacters)
+            guard !range.isEmpty, !small.intersects(integersIn: range), word.allSatisfy({ $0.isLetter && $0.isCased || "-–'’".contains($0) }) else { continue }
+            let lower = word.lowercased()
+            // One capital at most, and that at the start or after a hyphen: not "KQV" or "WQx".
+            if word.count == 2 ? shortWords.contains(lower)
+                : word.count > 2 && word.dropFirst().filter(\.isUppercase).count <= word.filter({ "-–".contains($0) }).count && !functionNames.contains(lower) { words += 1 }
+        }
+        return words
+    }
+
+    static let equationNumber = try! NSRegularExpression(pattern: "(^|\\s)\\(([A-Z]\\.?)?\\d{1,3}(\\.\\d{1,3})?[a-z]?\\)$")
+    static let relations = CharacterSet(charactersIn: "=≠≈≃≅≡≜≔≤≥≪≫∝∼∈∉⊂⊆→←↦⇒⇔∑∏∫∇∂√∞⊗⊙⊕")
+
+    /// Marks the lines of display equations; they stay as they are in the translation. In the content stream they follow the text
+    /// above like one more line of it, an equation number comes after all lines of its equation, and a fraction or a sum falls into
+    /// many pieces. Their place tells: a number at the right edge, or white on both sides, and next to no words.
+    static func markEquations(_ lines: inout [RawLine], columns: [CGRect]) {
+        // Figures side by side make two columns of a page that has one: most of its text runs over both.
+        let area = columns.dropFirst().reduce(columns.first ?? .zero) { $0.union($1) }
+        let prose = lines.filter { $0.words >= 4 && !$0.vertical }
+        for column in prose.filter({ $0.rect.width > 0.55 * area.width }).count * 2 > prose.count ? [area] : columns {
+            let here = lines.indices.filter {
+                let r = lines[$0].rect
+                return !lines[$0].vertical && r.width <= column.width + 8 && r.midX >= column.minX - 4 && r.midX <= column.maxX + 4
+            }
+            // Small words under a brace belong to the equation.
+            let sizes = Dictionary(grouping: here.filter { lines[$0].words >= 4 }, by: { lines[$0].fontSize })
+            let small = 0.85 * (sizes.max { ($0.value.count, $0.key) < ($1.value.count, $1.key) }?.key ?? 0)
+            func words(_ items: [Int]) -> Int { items.reduce(0) { $0 + (lines[$1].fontSize < small ? 0 : lines[$1].words) } }
+            let texts = here.filter { words([$0]) >= 4 && !lines[$0].tabular }
+            let wide = texts.filter { lines[$0].rect.width > 0.5 * column.width }
+            let columnLeft = wide.map { lines[$0].rect.minX }.min() ?? column.minX, columnRight = wide.map { lines[$0].rect.maxX }.max() ?? column.maxX
+            /// The text around a place: a box or a list has its own edges.
+            func near(_ r: CGRect) -> [CGRect] {
+                let above = wide.filter { lines[$0].rect.midY > r.maxY }.sorted { lines[$0].rect.midY < lines[$1].rect.midY }
+                let below = wide.filter { lines[$0].rect.midY < r.minY }.sorted { lines[$0].rect.midY > lines[$1].rect.midY }
+                return (above.prefix(3) + below.prefix(3)).map { lines[$0].rect }.filter { $0.minY - r.maxY < 60 && r.minY - $0.maxY < 60 }
+            }
+            func left(of r: CGRect) -> CGFloat { near(r).map(\.minX).min() ?? columnLeft }
+            func right(of r: CGRect) -> CGFloat { near(r).map(\.maxX).max() ?? columnRight }
+            func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat { min(a.maxY, b.maxY) - max(a.minY, b.minY) }
+            func isNumbered(_ i: Int) -> Bool {
+                let l = lines[i]
+                return equationNumber.firstMatch(in: l.text, range: NSRange(l.text.startIndex..., in: l.text)) != nil
+                    && (near(l.rect).map(\.maxX) + [columnRight]).contains { abs($0 - l.rect.maxX) < 6 }
+            }
+
+            func isRelated(_ i: Int) -> Bool { lines[i].text.rangeOfCharacter(from: relations) != nil }
+            /// In one row with a line of text.
+            func isBeside(_ i: Int, _ text: Int) -> Bool {
+                let a = lines[i].core, b = lines[text].core
+                return overlap(a, b) > 0.4 * min(a.height, b.height)
+            }
+            /// The short last line of a paragraph; a tall equation below reaches up to it.
+            func isLastLine(_ i: Int) -> Bool {
+                (isRelated(i) ? 3 : 2) <= lines[i].words && lines[i].rect.minX < left(of: lines[i].rect) + 8
+            }
+
+            // A row with a number at its end, unless it starts as text does.
+            var found = Set<Int>()
+            for i in here where isNumbered(i) {
+                var row = here.filter { $0 == i || overlap(lines[$0].rect, lines[i].rect) > 0.4 * min(lines[$0].rect.height, lines[i].rect.height) }
+                let left = left(of: lines[i].rect)
+                if row.count == 1, lines[i].rect.width < 3 * lines[i].fontSize {   // halfway between two lines of one equation
+                    row += here.filter { $0 != i && overlap(lines[$0].rect, lines[i].rect) > -0.6 * lines[i].fontSize && isRelated($0) && lines[$0].rect.minX > left + 12 }
+                    if row.count == 1 { continue }
+                }
+                let text = row.filter { words([$0]) >= 4 && (lines[$0].rect.minX < left + 8 || !isRelated($0)) }
+                // The number belongs to the text when that goes on up to it: "as in equation (7)".
+                if text.contains(where: { isBeside(i, $0) && lines[$0].rect.maxX > lines[i].rect.minX - 3 * lines[i].fontSize }) { continue }
+                found.formUnion(row.filter { !isLastLine($0) && !text.contains($0) })
+            }
+
+            // The rest, in rows of pieces that overlap. What stands beside text is a formula in the text.
+            let text = here.filter { !found.contains($0) && !lines[$0].tabular && (words([$0]) >= 4 || isLastLine($0)) }
+            var rows: [(rect: CGRect, items: [Int])] = []
+            for i in here where found.contains(i) || !text.contains(i) && (!lines[i].tabular || words([i]) <= 1 && isRelated(i)) {
+                let r = lines[i].rect
+                let small = r.width < 6 * lines[i].fontSize   // the limit of a sum in the text, above or below its line
+                if !found.contains(i), text.contains(where: { small ? overlap(lines[$0].rect, r) > 0.4 * r.height : isBeside(i, $0) }) { continue }
+                var row = (rect: r, items: [i])
+                rows.removeAll { other in
+                    guard overlap(other.rect, row.rect) > 1 else { return false }
+                    row = (row.rect.union(other.rect), row.items + other.items)
+                    return true
+                }
+                rows.append(row)
+            }
+            var equations: [CGRect] = []
+            for row in rows {
+                if !row.items.contains(where: found.contains) {
+                    let l = left(of: row.rect), r = right(of: row.rect), words = words(row.items)
+                    let white = min(row.rect.minX - l, r - row.rect.maxX), off = abs(row.rect.midX - (l + r) / 2) / (r - l)
+                    guard white > 18 && (words <= 1 || words <= 3 && off < 0.04) || white > 4 && words <= 1 && off < 0.02,
+                          row.items.contains(where: isRelated),
+                          !row.items.contains(where: { PDFFigureExtractor.captionInfo(lines[$0].text) != nil }),
+                          // The last line of an indented paragraph.
+                          !text.contains(where: { abs(lines[$0].rect.minX - row.rect.minX) < 3 && (-3..<lines[$0].fontSize).contains(lines[$0].core.minY - row.rect.maxY) }) else { continue }
+                }
+                found.formUnion(row.items)
+                equations.append(row.rect)
+            }
+            // Further lines of an equation: "+ ...", a denominator, "subject to".
+            var grew = true
+            while grew {
+                grew = false
+                for row in rows where !row.items.contains(where: found.contains) && words(row.items) <= 2 {
+                    let size = found.map { lines[$0].fontSize }.max() ?? 10
+                    guard row.rect.minX > left(of: row.rect) + 12 || words(row.items) == 0 && row.items.contains(where: isRelated),
+                          equations.contains(where: { $0.minY - row.rect.maxY < 0.9 * size && row.rect.minY - $0.maxY < 0.9 * size && $0.minX < row.rect.maxX && row.rect.minX < $0.maxX }) else { continue }
+                    found.formUnion(row.items)
+                    equations.append(row.rect)
+                    grew = true
+                }
+            }
+            for i in found { lines[i].equation = true }
+        }
     }
 
     // MARK: - Blocks
 
     /// Groups the lines of one page into blocks. Lines arrive in reading order; a block ends at a
-    /// vertical gap, a column change, an indent (new paragraph), a font change, or a table row.
-    static func blocks(from allLines: [RawLine], page: Int, box: CGRect, columns: [CGRect], nextID: inout Int) -> [LayoutBlock] {
+    /// vertical gap, a column change, an indent (new paragraph), a font change, a table row, or an equation.
+    /// `isPrinted`: whether anything stands in a place of the page, words or not.
+    static func blocks(from allLines: [RawLine], page: Int, box: CGRect, columns: [CGRect], nextID: inout Int, isPrinted: (CGRect) -> Bool = { _ in false }) -> [LayoutBlock] {
         var groups: [[RawLine]] = []
         var current: [RawLine] = []
         // Margin line numbers (review drafts) sit between text lines in the content stream; keep
@@ -197,9 +354,12 @@ public enum LayoutExtractor {
             if marginNumber { groups.append([l]) } else { lines.append(l) }
         }
 
+        /// Where the last row of `current` begins.
+        var rowAt = 0
         func flush() {
             if !current.isEmpty { groups.append(current) }
             current = []
+            rowAt = 0
         }
 
         for line in lines {
@@ -207,20 +367,28 @@ public enum LayoutExtractor {
             if startsCaption(line, after: prev) { flush(); current.append(line); continue }
             var breakHere = false
             let fs = min(prev.fontSize, line.fontSize)
-            let gap = prev.rect.minY - line.rect.maxY
-            let xOverlap = line.rect.minX < prev.rect.maxX - 1 && line.rect.maxX > prev.rect.minX + 1
-            // A fragment on the same row (sub/superscript runs, a run-in heading's continuation).
-            let sameRow = !line.vertical && !prev.vertical && !line.tabular && !prev.tabular
-                && line.rect.midY >= prev.rect.minY - 1 && line.rect.midY <= prev.rect.maxY + 1
-                && (xOverlap || (line.rect.minX >= prev.rect.maxX - 2 && line.rect.minX - prev.rect.maxX < 1.2 * fs))
-            if sameRow { current.append(line); continue }
+            // A row with a formula in it comes in pieces. Text after it stands below the row, not below the last piece.
+            let pieces = line.words >= 2 ? current[rowAt...] : current.suffix(1)
+            let above = pieces.filter { $0.rect.height < 1.5 * $0.fontSize }.max { $0.rect.width < $1.rect.width } ?? prev
+            let gap = above.rect.minY - line.rect.maxY
+            let xOverlap = pieces.contains { line.rect.minX < $0.rect.maxX - 1 && line.rect.maxX > $0.rect.minX + 1 }
+            // A fragment on the same row (sub/superscript runs, a run-in heading's continuation). After a small piece that sits
+            // higher or lower (a limit of a sum) the row counts, not that piece.
+            let row = prev.fontSize < 0.85 * line.fontSize ? rows(of: current).last ?? prev.rect : prev.rect
+            // The caption of a figure that text flows around, and the text beside it.
+            let columns = prev.words >= 4 && line.words >= 4 && line.rect.minX - row.maxX > 0.75 * fs
+            let sameRow = !line.vertical && !prev.vertical && !line.tabular && !prev.tabular && line.equation == prev.equation && line.part == prev.part && !columns
+                && line.rect.midY >= row.minY - 1 && line.rect.midY <= row.maxY + 1
+                && (line.rect.minX < row.maxX - 1 && line.rect.maxX > row.minX + 1 || (line.rect.minX >= row.maxX - 2 && line.rect.minX - row.maxX < 1.2 * fs))
+            let sameTitle = line.part?.isTitle == true && line.part == prev.part
+            if sameRow || sameTitle { current.append(line); continue }
             if line.vertical || prev.vertical { breakHere = true }
-            else if prev.tabular != line.tabular { breakHere = true }
+            else if prev.tabular != line.tabular || prev.equation != line.equation || prev.part != line.part { breakHere = true }
             else if gap > max(3, 0.55 * fs) { breakHere = true }                       // blank space above
             else if gap < -0.6 * fs { breakHere = true }                                // not below: new column/flow
             else if !xOverlap { breakHere = true }
-            else if abs(prev.fontSize - line.fontSize) > 0.9 { breakHere = true }
-            else if prev.bold != line.bold { breakHere = true }
+            else if abs((pieces.map(\.fontSize).max() ?? prev.fontSize) - line.fontSize) > 0.9 { breakHere = true }
+            else if above.bold != line.bold { breakHere = true }
             else {
                 let sameCenter = abs(prev.rect.midX - line.rect.midX) < 2.5
                 let rowMinX = rowStart(of: current)
@@ -232,16 +400,17 @@ public enum LayoutExtractor {
                 }
             }
             if breakHere { flush() }
+            rowAt = current.count
             current.append(line)
         }
         flush()
 
         var out: [LayoutBlock] = []
-        for group in groups {
+        for (group, piece) in joined(groups).flatMap({ flowing($0, isPrinted) }) {
             let rect = group.dropFirst().reduce(group[0].rect) { $0.union($1.rect) }
             var weights: [CGFloat: Int] = [:]
             for l in group { weights[l.fontSize, default: 0] += l.text.count }
-            let fontSize = weights.max { $0.value < $1.value }?.key ?? group[0].fontSize
+            let fontSize = weights.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? group[0].fontSize
             let rowList = rows(of: group)
             let pitch: CGFloat = rowList.count >= 2
                 ? (rowList.first!.midY - rowList.last!.midY) / CGFloat(rowList.count - 1)
@@ -262,6 +431,45 @@ public enum LayoutExtractor {
                                    centered: centered, bold: bold, text: text))
             if group.allSatisfy(\.tabular) { out[out.count - 1].role = .table; out[out.count - 1].translate = false }
             if group.allSatisfy(\.vertical) { out[out.count - 1].role = .meta; out[out.count - 1].translate = false }
+            if let piece { out[out.count - 1].flow = piece == 0 ? out[out.count - 1].id : out[out.count - 2].flow }
+            if let part = group[0].part, group.allSatisfy({ $0.part == part }) { out[out.count - 1].role = part.isTitle ? .caption : .math; out[out.count - 1].translate = part.isTitle }
+            else if group.allSatisfy(\.equation) { out[out.count - 1].role = .math; out[out.count - 1].translate = false }
+        }
+        // The box of a paragraph can be so tall that the equation next to it stands inside. It ends at the equation.
+        let equations = out.filter { $0.role == .math }.map(\.rect)
+        for i in out.indices where out[i].translate {
+            for e in equations where out[i].rect.intersects(e) && e.midY > out[i].rect.minY && e.midY < out[i].rect.maxY {
+                let r = out[i].rect, isBelow = e.midY < r.midY
+                let rest = isBelow ? CGRect(x: r.minX, y: e.maxY, width: r.width, height: r.maxY - e.maxY) : CGRect(x: r.minX, y: r.minY, width: r.width, height: e.minY - r.minY)
+                if rest.height > 0.9 * CGFloat(out[i].fontSize), out[i].lines.allSatisfy({ $0.rect.midY > rest.minY && $0.rect.midY < rest.maxY }) { out[i].rect = rest }
+            }
+        }
+        return out
+    }
+
+    /// A fraction or a sum in the text can still cut a paragraph in two. The pieces then lie over each other, and so would their
+    /// translations: they are one paragraph, together with what is left of the formula between them.
+    static func joined(_ groups: [[RawLine]]) -> [[RawLine]] {
+        func rect(_ g: [RawLine]) -> CGRect { g.dropFirst().reduce(g[0].rect) { $0.union($1.rect) } }
+        func size(_ g: [RawLine]) -> CGFloat { g.max { $0.text.count < $1.text.count }?.fontSize ?? 10 }
+        func words(_ g: [RawLine]) -> Int { g.reduce(0) { $0 + $1.words } }
+        func isText(_ g: [RawLine]) -> Bool { !g.contains { $0.tabular || $0.equation || $0.vertical || $0.part != nil } }
+        func areOne(_ a: [RawLine], _ b: [RawLine]) -> Bool {
+            guard isText(a), isText(b), words(a) > 0, words(b) > 0, words(a) + words(b) >= 8, abs(size(a) - size(b)) <= 0.9, a.allSatisfy(\.bold) == b.allSatisfy(\.bold) else { return false }
+            let r = rect(a), q = rect(b), both = r.intersection(q)
+            return !both.isNull && both.height > 0.4 * size(b) && both.width > 0.5 * min(r.width, q.width)
+        }
+        var out: [[RawLine]] = [], i = 0
+        while i < groups.count {
+            var group = groups[i], next = i + 1
+            while let k = (next..<min(next + 4, groups.count)).first(where: { areOne(group, groups[$0]) }) {
+                let whole = rect(group).union(rect(groups[k])), between = groups[next..<k]
+                guard between.allSatisfy({ g in isText(g) && words(g) == 0 && whole.contains(CGPoint(x: rect(g).midX, y: rect(g).midY)) }) else { break }
+                group += between.flatMap { $0 } + groups[k]
+                next = k + 1
+            }
+            out.append(group)
+            i = next
         }
         return out
     }
@@ -290,6 +498,42 @@ public enum LayoutExtractor {
     /// Left edge of the last row of a group.
     static func rowStart(of lines: [RawLine]) -> CGFloat {
         rows(of: lines).last?.minX ?? lines.last!.rect.minX
+    }
+
+    /// Text that flows around a small figure, a table or an algorithm has short lines beside it and long ones above or below. One box
+    /// around all of them would lie over it, and the translation would paint it over: the short lines get a box of their own.
+    static func flowing(_ group: [RawLine], _ isPrinted: (CGRect) -> Bool) -> [(lines: [RawLine], piece: Int?)] {
+        guard !group.contains(where: { $0.tabular || $0.equation || $0.vertical || $0.part != nil }) else { return [(group, nil)] }
+        var rows: [(rect: CGRect, lines: [RawLine])] = []
+        for line in group {
+            if let last = rows.last, line.rect.midY >= last.rect.minY - 1, line.rect.midY <= last.rect.maxY + 1 {
+                rows[rows.count - 1] = (last.rect.union(line.rect), last.lines + [line])
+            } else {
+                rows.append((line.rect, [line]))
+            }
+        }
+        guard rows.count >= 3 else { return [(group, nil)] }
+        // Rows of the same width. The first of a paragraph can be indented, the last one short.
+        var runs: [(rect: CGRect, lines: [RawLine], count: Int)] = []
+        for (i, row) in rows.enumerated() {
+            if let run = runs.last, abs(row.rect.minX - run.rect.minX) < (i == 1 ? 40 : 6),
+               abs(row.rect.maxX - run.rect.maxX) < 6 || i == rows.count - 1 && row.rect.maxX < run.rect.maxX {
+                runs[runs.count - 1] = (run.rect.union(row.rect), run.lines + row.lines, run.count + 1)
+            } else {
+                runs.append((row.rect, row.lines, 1))
+            }
+        }
+        // The labels of a table and the entries of a list end where they end: that is no text that flows around something.
+        guard group.reduce(0, { $0 + $1.words }) >= 3 * rows.count, 4 * runs.filter({ $0.count > 1 }).reduce(0, { $0 + $1.count }) >= 3 * rows.count else { return [(group, nil)] }
+        let left = rows.map(\.rect.minX).min()!, right = rows.map(\.rect.maxX).max()!
+        var pieces: [[RawLine]] = [], wasBeside = true
+        for run in runs {
+            let r = run.rect, beside = run.count >= 2 && (right - r.maxX > 40 && isPrinted(CGRect(x: r.maxX + 3, y: r.minY, width: right - r.maxX - 3, height: r.height))
+                || r.minX - left > 40 && isPrinted(CGRect(x: left, y: r.minY, width: r.minX - left - 3, height: r.height)))
+            if beside || wasBeside { pieces.append(run.lines) } else { pieces[pieces.count - 1] += run.lines }
+            wasBeside = beside
+        }
+        return pieces.count == 1 ? [(group, nil)] : pieces.enumerated().map { ($0.element, $0.offset) }
     }
 
     /// Column x-ranges of a page: the full text area, or its two halves when lines cluster in both.
@@ -386,7 +630,8 @@ public enum LayoutExtractor {
         for i in blocks.indices {
             var b = blocks[i]
             defer { blocks[i] = b }
-            if b.role == .table || b.role == .meta { continue }
+            if b.role != .body { continue }   // known already: a table row, an equation, an algorithm
+            if let flow = b.flow, flow != b.id, i > 0, blocks[i - 1].flow == flow { b.role = blocks[i - 1].role; b.translate = blocks[i - 1].translate; continue }
             let text = b.text
             let lower = text.lowercased()
             let words = realWords(text)
@@ -526,7 +771,7 @@ public enum LayoutExtractor {
             for i in blocks.indices where blocks[i].page == caption.page && blocks[i].translate && blocks[i].role != .caption && !running.contains(blocks[i].id) {
                 let r = blocks[i].rect
                 let core = r.insetBy(dx: r.width * 0.25, dy: r.height * 0.25)
-                guard region.contains(core) else { continue }
+                guard region.contains(core), blocks[i].flow == nil else { continue }
                 // Running text that merely sits inside the span keeps translating; figure text is short, tiny or narrow.
                 if blocks[i].lines.count <= 4 || blocks[i].fontSize < 9 || r.width < 0.5 * min(region.width, col.width + 4) {
                     blocks[i].role = .figure
@@ -565,11 +810,22 @@ public enum LayoutExtractor {
     }
 
     /// Chains body blocks into units. A block joins the open unit when it reads as the continuation
-    /// of a sentence that the previous body block left unfinished.
+    /// of a sentence that the previous body block left unfinished. "... as follows:" is finished by the
+    /// equation after it: what leads to an equation stays in front of it.
     static func units(from blocks: [LayoutBlock]) -> [LayoutUnit] {
         var units: [(blocks: [LayoutBlock], text: String)] = []
         var open: Int? = nil
-        for block in blocks where block.translate {
+        for block in blocks where block.translate || block.role == .math {
+            if block.role == .math {
+                if let o = open, units[o].text.hasSuffix(":") { open = nil }
+                continue
+            }
+            if let flow = block.flow, let o = units.indices.last, units[o].blocks.last?.flow == flow {
+                units[o].blocks.append(block)
+                units[o].text = PDFImporter.joinLines([units[o].text, block.text])
+                open = block.role == .body && endsMidSentence(units[o].text) ? o : nil
+                continue
+            }
             if block.role == .body, let o = open, units[o].blocks.count < 6 {
                 let prev = units[o]
                 let last = prev.blocks.last!
@@ -606,14 +862,25 @@ public enum LayoutExtractor {
             for l in lines { sizeWeights[Double(l.fontSize), default: 0] += l.text.count }
             perPage.append((index, lines, box))
         }
-        let bodyFontSize = sizeWeights.max { $0.value < $1.value }?.key ?? 10
+        let bodyFontSize = sizeWeights.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? 10
         var pageBoxes: [Int: CGRect] = [:]
         var pageColumns: [Int: [CGRect]] = [:]
-        for (index, lines, box) in perPage {
-            let cols = columns(for: lines, box: box)
+        for (index, found, box) in perPage {
+            let cols = columns(for: found, box: box)
+            var lines = found
+            markEquations(&lines, columns: cols)
+            // Drawn only when needed.
+            var ink: TranslatedPDFRenderer.PageInk?
+            func page() -> TranslatedPDFRenderer.PageInk? {
+                if ink == nil { ink = document.page(at: index).flatMap(TranslatedPDFRenderer.PageInk.init) }
+                return ink
+            }
+            LayoutAlgorithms.mark(&lines, on: page)
             pageBoxes[index] = box
             pageColumns[index] = cols
-            allBlocks.append(contentsOf: blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID))
+            var ofPage = blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID) { page()?.isPrinted(in: $0) ?? false }
+            LayoutTables.mark(&ofPage, on: page)
+            allBlocks.append(contentsOf: ofPage)
         }
         // Before the roles are given: a head read as text ends up in the sentence that goes on below it.
         let heads = Set(runningHeads(in: allBlocks, pages: pages).values.map(\.id))
