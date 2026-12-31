@@ -315,4 +315,103 @@ final class LayoutTests: XCTestCase {
         XCTAssertFalse(older.knowsWords)
         XCTAssertEqual(older.selection(from: (page, from), to: (page, to)).pieces, [])
     }
+
+    // MARK: Equations
+
+    /// A page of single lines. Those with a width are stretched to it, as in a justified paragraph.
+    static func makePDF(lines: [(text: String, x: CGFloat, y: CGFloat, width: CGFloat?)]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-lines-\(UUID().uuidString).pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let consumer = CGDataConsumer(url: url as CFURL), let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else { throw NSError(domain: "test", code: 1) }
+        ctx.beginPDFPage(nil)
+        for l in lines {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: l.text, attributes: [
+                kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("TimesNewRomanPSMT" as CFString, 10, nil)]))
+            ctx.textPosition = CGPoint(x: l.x, y: l.y)
+            CTLineDraw(l.width.flatMap { CTLineCreateJustifiedLine(line, 1, Double($0)) } ?? line, ctx)
+        }
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return url
+    }
+
+    /// Two equations stand close under the text that leads to them, as one more line of it would; their numbers stand apart.
+    static let equations: [(text: String, x: CGFloat, y: CGFloat, width: CGFloat?)] = [
+        ("At every step the attention layer receives one input and produces one output, and it keeps a memory of keys", 72, 700, 468),
+        ("and values that grows with the length of the sequence, held in two matrices as follows:", 72, 688, nil),
+        ("q = WQx ;  k = WKx ;  v = WVx", 236, 675, nil), ("(7)", 528.4, 675, nil),
+        ("K = [K, k] ;  V = [V, v]", 252, 662, nil), ("(8)", 528.4, 662, nil),
+        ("where the three projections of the input are the trainable parameters of the model, and the brackets stand", 72, 648, 468),
+        ("for putting a vector at the end of a matrix, so that the memory gets longer at every step.", 72, 636, nil),
+        ("p(x) = N(x; m, s)", 270, 614, nil),
+        ("The last equation has no number, and the text after it is a paragraph of its own that goes on for two lines", 72, 592, 468),
+        ("and ends with a reference to the first of the equations above, which is the one that we call equation (7).", 72, 580, 468),
+    ]
+
+    func testEquationsAreNotText() throws {
+        let url = try Self.makePDF(lines: Self.equations), dir = url.deletingPathExtension()
+        defer { [url, dir].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        let kept = layout.blocks.filter { !$0.translate }
+        XCTAssertTrue(kept.allSatisfy { $0.role == .math }, "\(kept.map { "\($0.role) \($0.text)" })")
+        XCTAssertEqual(kept.flatMap(\.lines).map { $0.text.filter { !$0.isWhitespace } }.sorted(),
+                       ["(7)", "(8)", "K=[K,k];V=[V,v]", "p(x)=N(x;m,s)", "q=WQx;k=WKx;v=WVx"].sorted())
+        // What leads to the equations stays in front of them; the reference at the end of the text stays in it.
+        let texts = doc.paper.translatableParagraphs().map(\.text)
+        XCTAssertTrue(texts.contains { $0.hasSuffix("held in two matrices as follows:") } && texts.contains { $0.hasPrefix("where the three projections") }, "\(texts)")
+        XCTAssertTrue(texts.contains { $0.hasSuffix("the one that we call equation (7).") }, "\(texts)")
+
+        // In the translated PDF they look as before.
+        var translated = doc
+        for p in doc.paper.translatableParagraphs() {
+            translated.translation.paragraphs[p.id] = TranslatedParagraph(
+                paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done, alignment: .sentence,
+                sentences: p.sentences.map { TranslatedSentence(src: [$0.id], ko: String(repeating: "번역한 문장이 여기에 들어간다. ", count: 3)) },
+                provider: "test", model: nil, promptVersion: TranslationPrompt.version)
+        }
+        let pdf = dir.appendingPathComponent("paper.pdf")
+        try TranslatedPDFRenderer.render(document: translated, layout: layout, pdfURL: pdf, directory: dir)
+        let before = try XCTUnwrap(PDFDocument(url: pdf)?.page(at: 0).flatMap(TranslatedPDFRenderer.PageInk.init))
+        let after = try XCTUnwrap(PDFDocument(url: dir.appendingPathComponent(TranslatedPDFRenderer.pdfFileName))?.page(at: 0).flatMap(TranslatedPDFRenderer.PageInk.init))
+        func ink(_ page: TranslatedPDFRenderer.PageInk, _ r: CGRect) -> Int {
+            var n = 0
+            for y in Int(r.minY * 2)..<Int(r.maxY * 2) { for x in Int(r.minX * 2)..<Int(r.maxX * 2) where page.grey[(page.height - 1 - y) * page.width + x] < 128 { n += 1 } }
+            return n
+        }
+        for block in kept {
+            let was = ink(before, block.rect), now = ink(after, block.rect)
+            XCTAssertGreaterThan(was, 20)
+            XCTAssertEqual(Double(now), Double(was), accuracy: 0.06 * Double(was), block.text)
+        }
+        XCTAssertNotEqual(ink(after, layout.blocks[0].rect), ink(before, layout.blocks[0].rect))
+    }
+
+    /// The letters of a formula read as words when an index is taken for a letter of the text.
+    func testWordsOfTheText() {
+        XCTAssertEqual(LayoutExtractor.proseWords("where the so-called key is as wide as Eq. 7 says, (Dao, 2023)"), 10)
+        XCTAssertEqual(LayoutExtractor.proseWords("qt = WQxt; kt = WKxt; log softmax(KQV) if x > 0"), 0)
+        XCTAssertEqual(LayoutExtractor.proseWords("Ltotal = Lrecon + Laux"), 3)
+        XCTAssertEqual(LayoutExtractor.proseWords("Ltotal = Lrecon + Laux", small: [1, 10, 19]), 0, "their indices are smaller")
+    }
+
+    /// A sum in the text leaves pieces above and below its line. They must not cut the paragraph: its halves would be printed over each other.
+    func testASumInTheTextDoesNotCutIt() {
+        func line(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, size: CGFloat = 10) -> LayoutExtractor.RawLine {
+            .init(rect: CGRect(x: x, y: y, width: width, height: height), text: text, location: -1, length: 0, fontSize: size, bold: false, tabular: false, vertical: false,
+                  words: LayoutExtractor.proseWords(text))
+        }
+        // From a paper: "where, in the numerator, W is defined as W = sum of ... whose recurrent update function ...".
+        let lines = [line("where, in the numerator, Wt is defined as Wt =", 71.6, 598.9, 235.6, 10.7), line("t", 307.2, 605.4, 3, 6.2, size: 7),
+                     line("τ=1 vτ ⊗ϕ(kτ) ∈Rdout×dkey whose recurrent update", 307.2, 597.4, 232.8, 13.2),
+                     line("function can be derived similarly to the equations above, and zt in the denominator has the following", 72, 585.6, 468, 12.6),
+                     line("recurrent update equation with an initial value of zero.", 72, 575, 171, 9.8)]
+        let column = CGRect(x: 72, y: 72, width: 468, height: 648)
+        var id = 0
+        let blocks = LayoutExtractor.blocks(from: lines, page: 0, box: CGRect(x: 0, y: 0, width: 612, height: 792), columns: [column], nextID: &id)
+        XCTAssertEqual(blocks.map(\.lines.count), [5])
+        // Two halves that lie over each other, with a piece of the formula between them.
+        let cut = [[line("to compute the sample of the step before we take the mean", 108, 518, 396, 31)], [line("βt", 243, 528, 7, 8, size: 7)],
+                   [line("where the noise is drawn anew. The complete procedure", 108, 499, 396, 39)], [line("The next paragraph of the text.", 108, 470, 200, 10)]]
+        XCTAssertEqual(LayoutExtractor.joined(cut).map(\.count), [3, 1])
+    }
 }
