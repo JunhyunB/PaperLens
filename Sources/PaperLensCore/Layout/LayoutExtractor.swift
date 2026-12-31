@@ -23,22 +23,23 @@ public enum LayoutExtractor {
 
     // MARK: - Import
 
-    /// Builds layout.json + translation.json for a PDF (copied into the directory as paper.pdf).
+    /// Builds layout.json + translation.json for a PDF (copied into the directory as paper.pdf). What an earlier reading left there
+    /// stays with every paragraph whose text did not change (`LayoutReread`).
     public static func importPaper(pdfURL: URL, into directory: URL) throws -> (PaperDocument, LayoutModel) {
         guard let document = PDFDocument(url: pdfURL) else { throw LayoutImportError.unreadable(pdfURL.path) }
         let data = try Data(contentsOf: pdfURL)
         let hash = Hashing.sha256(data)
         let layout = extract(document: document)
         guard layout.units.contains(where: { !$0.blockIDs.isEmpty }) else { throw LayoutImportError.noText }
-        var paper = buildPaper(layout: layout, document: document, id: "pdfl-" + String(hash.prefix(12)), sourceURL: pdfURL)
+        let target = directory.appendingPathComponent("paper.pdf"), existing = try? PaperDocument.load(from: directory)
+        // The copy in the directory read again: the paper keeps the name of the file it came from.
+        let source = target.standardizedFileURL == pdfURL.standardizedFileURL ? existing.flatMap { URL(string: $0.paper.meta.sourceURL ?? "") } ?? pdfURL : pdfURL
+        var paper = buildPaper(layout: layout, document: document, id: "pdfl-" + String(hash.prefix(12)), sourceURL: source)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let target = directory.appendingPathComponent("paper.pdf")
         if target != pdfURL { try data.write(to: target, options: .atomic) }
         paper.meta.pdfPath = "paper.pdf"
         paper.meta.layoutPath = LayoutModel.fileName
-        var translation = Translation()
-        if let existing = try? PaperDocument.load(from: directory) { translation = existing.translation }
-        let doc = PaperDocument(paper: paper, translation: translation)
+        let doc = existing.map { LayoutReread.keep($0, try? LayoutModel.load(from: directory), in: paper, layout) } ?? PaperDocument(paper: paper)
         try layout.save(to: directory)
         try doc.save(to: directory)
         return (doc, layout)

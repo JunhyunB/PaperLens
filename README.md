@@ -193,6 +193,8 @@ The translating is done by the `claude` or `codex` command on your own Mac, unde
 <summary><b>PDF.</b> Drop a file on the sidebar. The translation is set into the places where the English stood, and the two PDFs are linked sentence by sentence.</summary>
 
 > "Choose PDF files..." under <kbd>⌘N</kbd> does the same. The original look is kept in a new PDF, which is drawn again every 25 seconds while the translation runs. "Make Translated PDF Again" in the Paper menu does it right away. Tables, equations and references stay in English.
+>
+> When a new version of the app reads PDFs better, "Read PDF Again" (<kbd>⇧⌘R</kbd>) in the Paper menu brings that to a paper you already have. It translates only the paragraphs that changed.
 
 </details>
 
