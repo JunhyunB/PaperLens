@@ -790,6 +790,25 @@ final class LayoutTests: XCTestCase {
         }
     }
 
+    /// A table with its title below it: the short sentence above the table is text of the paper, and a paragraph in a cell is translated,
+    /// too. The names of several rows in one block are not.
+    func testTheTextAboveATableAndInIt() throws {
+        let rules = [660, 642, 540].map { CGRect(x: 100, y: $0, width: 420, height: 0.8) }
+        let url = try Self.makePDF(lines: [
+            ("The table shows what each part of the model does, and we found it by reading the lines on which the part is active. It", 72, 712, 468), ("holds for both models.", 72, 700, nil),
+            ("We list our analysis of the most important parts in Table 4.", 72, 676, nil),
+            ("Part", 106, 648, nil), ("Analysis", 190, 648, nil),
+            ("Reader", 106, 628, nil), ("L31/N1290 the word that is followed by a year", 190, 628, nil), ("L28/N3343 the end of a name of a place", 190, 616, nil), ("L27/N3024 the first of the words in a list", 190, 604, nil),
+            ("Memory", 106, 568, nil), ("Writes down what the model has read so far, and is active on names of", 190, 568, 320), ("people and on the words that stand for them in the next sentences.", 190, 556, nil),
+            ("Table 4. Analysis of the parts of the model.", 200, 524, nil),
+            ("After the table the text goes on as it did before, and says what it costs to run the model with all of its parts, which", 72, 490, 468), ("is less than one would think.", 72, 478, nil),
+        ], rules: rules), dir = url.deletingPathExtension()
+        defer { [url, dir].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let texts = try LayoutExtractor.importPaper(pdfURL: url, into: dir).0.paper.translatableParagraphs().map(\.text)
+        for text in ["We list our analysis", "Writes down what", "Table 4.", "After the table"] { XCTAssertTrue(texts.contains { $0.hasPrefix(text) }, "\(text): \(texts)") }
+        XCTAssertFalse(texts.contains { $0.contains("L31") || $0.contains("Memory") || $0 == "Analysis" }, "\(texts)")
+    }
+
     /// Beside a small figure the lines of a paragraph are short. One box around all of them would lie over the figure, and the translation
     /// would paint it over.
     func testTextFlowsAroundAFigure() throws {

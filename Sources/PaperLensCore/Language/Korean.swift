@@ -667,7 +667,7 @@ extension UILanguage {
         "%1\n\nIf you quit now, it has to be made again from the start.": "%1\n\n지금 끝내면 처음부터 다시 만들어야 합니다.",
         "Keep making it": "계속 만들기",
         "Quit anyway": "끝내기",
-        "Making the voice needs uv. Install it in Terminal with brew install uv, then try again.": "음성을 만들려면 uv가 필요합니다. 터미널에서 brew install uv 로 설치한 뒤 다시 눌러 주세요.",
+        "Making the voice needs uv. Install it with this command in Terminal, then try again.\n\nbrew install uv": "음성을 만들려면 uv가 필요합니다. 터미널에서 이 명령으로 설치한 뒤 다시 눌러 주세요.\n\nbrew install uv",
         "The voice model runs only on a Mac with Apple silicon.": "음성 모델은 Apple Silicon Mac에서만 돌아갑니다.",
         "Couldn't install the voice tools: %1": "음성 도구를 설치하지 못했습니다: %1",
         "Couldn't make the voice: %1": "음성을 만들지 못했습니다: %1",

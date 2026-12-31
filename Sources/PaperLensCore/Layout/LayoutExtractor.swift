@@ -725,13 +725,15 @@ public enum LayoutExtractor {
         if b.fontSize < bodyFontSize - 0.6 { return notes && b.rect.width > 0.9 * column.width && words >= 12 && rows(of: b.lines.map(\.rect)).count >= 2 }
         let isLarge = b.fontSize > bodyFontSize + 0.8 && appendixHeading.firstMatch(in: b.text, range: NSRange(b.text.startIndex..., in: b.text)) != nil
         if b.role == .heading || beginsSection(b) || isLarge { return PDFImporter.splitHeading(b.text).0 != nil || beginsSection(b) || isLarge }
-        return b.rect.width > 0.6 * column.width && words >= 8 || b.text.hasPrefix("•") && words >= 3
+        // "We list the most important features in Table 4." is half a line wide.
+        let isSentence = b.text.hasSuffix(".") && b.text.first?.isUppercase == true && b.fontSize > bodyFontSize - 0.4 && abs(b.rect.minX - column.minX) < 3
+        return (b.rect.width > 0.6 * column.width || isSentence) && words >= 8 || b.text.hasPrefix("•") && words >= 3
     }
 
     /// Text that lies inside a figure region (above a "Figure N" caption) or a table region
     /// (below a "Table N" caption, or above it) is part of the graphic and stays as it is. The region runs from
-    /// the caption to the nearest running text in the caption's column, or to the page margin.
-    static func markFigureText(_ blocks: inout [LayoutBlock], pageBoxes: [Int: CGRect], pageColumns: [Int: [CGRect]], bodyFontSize: Double) {
+    /// the caption to the nearest running text in the caption's column, or to the page margin. `cellText`: blocks that hold a paragraph in a table, which is translated.
+    static func markFigureText(_ blocks: inout [LayoutBlock], pageBoxes: [Int: CGRect], pageColumns: [Int: [CGRect]], bodyFontSize: Double, cellText: Set<String> = []) {
         let running = Set(blocks.filter { isRunningText($0, columns: pageColumns[$0.page] ?? [], bodyFontSize: bodyFontSize, notes: true) }.map(\.id))
         for ci in blocks.indices where blocks[ci].role == .caption {
             let caption = blocks[ci]
@@ -751,7 +753,7 @@ public enum LayoutExtractor {
                 region = CGRect(x: left, y: caption.rect.maxY + 2, width: right - left, height: top - caption.rect.maxY - 4)
             case .table:
                 // The rows nearer to the caption are its own.
-                let rows = near.filter { $0.role == .table }.map(\.rect)
+                let rows = near.filter { $0.role == .table || cellText.contains($0.id) }.map(\.rect)
                 let above = rows.filter { $0.minY >= caption.rect.maxY - 1 }.map { $0.minY - caption.rect.maxY }.min() ?? .infinity
                 let below = rows.filter { $0.maxY <= caption.rect.minY + 1 }.map { caption.rect.minY - $0.maxY }.min() ?? .infinity
                 if above < below, above < 40 {
@@ -772,7 +774,7 @@ public enum LayoutExtractor {
             for i in blocks.indices where blocks[i].page == caption.page && blocks[i].translate && blocks[i].role != .caption && !running.contains(blocks[i].id) {
                 let r = blocks[i].rect
                 let core = r.insetBy(dx: r.width * 0.25, dy: r.height * 0.25)
-                guard region.contains(core), blocks[i].flow == nil else { continue }
+                guard region.contains(core), blocks[i].flow == nil, !cellText.contains(blocks[i].id) else { continue }
                 // Running text that merely sits inside the span keeps translating; figure text is short, tiny or narrow.
                 if blocks[i].lines.count <= 4 || blocks[i].fontSize < 9 || r.width < 0.5 * min(region.width, col.width + 4) {
                     blocks[i].role = .figure
@@ -855,6 +857,7 @@ public enum LayoutExtractor {
         var nextID = 0
         var sizeWeights: [Double: Int] = [:]
         var perPage: [(Int, [RawLine], CGRect)] = []
+        var cellText: Set<String> = []
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
             let box = page.bounds(for: .mediaBox)
@@ -880,7 +883,7 @@ public enum LayoutExtractor {
             pageBoxes[index] = box
             pageColumns[index] = cols
             var ofPage = blocks(from: lines, page: index, box: box, columns: cols, nextID: &nextID) { page()?.isPrinted(in: $0) ?? false }
-            LayoutTables.mark(&ofPage, on: page)
+            cellText.formUnion(LayoutTables.mark(&ofPage, on: page))
             allBlocks.append(contentsOf: ofPage)
         }
         // Before the roles are given: a head read as text ends up in the sentence that goes on below it.
@@ -888,7 +891,7 @@ public enum LayoutExtractor {
         for i in allBlocks.indices where heads.contains(allBlocks[i].id) { allBlocks[i].role = .meta; allBlocks[i].translate = false }
         let titleNorm = PDFImporter.titleGuess(document: document).map(NormalizedText.normalizeQuery)
         classify(&allBlocks, bodyFontSize: bodyFontSize, titleNorm: titleNorm)
-        markFigureText(&allBlocks, pageBoxes: pageBoxes, pageColumns: pageColumns, bodyFontSize: bodyFontSize)
+        markFigureText(&allBlocks, pageBoxes: pageBoxes, pageColumns: pageColumns, bodyFontSize: bodyFontSize, cellText: cellText)
         let units = units(from: allBlocks)
         let whole = LayoutSentences.joined(units, blocks: &allBlocks, columns: pageColumns)
         return LayoutModel(pages: pages, blocks: allBlocks, units: whole)

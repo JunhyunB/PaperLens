@@ -10,10 +10,11 @@ enum LayoutTables {
 
     private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool { pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
 
-    /// Marks the blocks of a page that are cells.
-    static func mark(_ blocks: inout [LayoutBlock], on page: () -> TranslatedPDFRenderer.PageInk?) {
+    /// Marks the blocks of a page that are cells. Returns the ids of those that hold a paragraph.
+    @discardableResult static func mark(_ blocks: inout [LayoutBlock], on page: () -> TranslatedPDFRenderer.PageInk?) -> Set<String> {
+        var texts: Set<String> = []
         let titles = blocks.filter { matches(title, $0.text) }.map(\.rect)
-        guard !titles.isEmpty, let rules = page().map(LayoutAlgorithms.rules) else { return }
+        guard !titles.isEmpty, let rules = page().map(LayoutAlgorithms.rules) else { return texts }
         // Rules of one table are as wide as each other.
         var groups: [[CGRect]] = []
         for rule in rules.sorted(by: { $0.midY > $1.midY }) {
@@ -33,16 +34,25 @@ enum LayoutTables {
             guard let table = nearest?.table, table.height > 15 else { continue }
             let inside = blocks.indices.filter { table.insetBy(dx: -3, dy: 0).contains(CGPoint(x: blocks[$0].rect.midX, y: blocks[$0].rect.midY)) }
             guard !inside.contains(where: { matches(section, blocks[$0].text) }) else { continue }
-            for i in inside where blocks[i].translate && !isText(blocks[i]) {
+            for i in inside where blocks[i].translate {
+                if isText(blocks[i]) { if isWrapped(blocks[i]) { texts.insert(blocks[i].id) }; continue }
                 blocks[i].role = .table
                 blocks[i].translate = false
             }
         }
+        return texts
     }
 
     /// A few lines of running text, and no column that says the same in every row. When it begins in the middle of a sentence, its first
     /// line went to the row of the table.
     private static func isText(_ block: LayoutBlock) -> Bool {
         LayoutExtractor.proseWords(Set(block.text.split(separator: " ")).joined(separator: " ")) >= 12 && !LayoutExtractor.startsLowercase(block.text)
+    }
+
+    /// A paragraph in one cell fills every line but its last. The names of several rows in one block do not, or begin like "L31/N1290" and "+the word".
+    private static func isWrapped(_ block: LayoutBlock) -> Bool {
+        let rows = LayoutExtractor.rows(of: block.lines.map(\.rect)).sorted { $0.midY > $1.midY }
+        return rows.dropLast().allSatisfy { $0.maxX > block.rect.minX + 0.97 * block.rect.width }
+            && block.text.first.map { $0.isLetter || "“\"‘'(".contains($0) } == true && !block.text.prefix { $0 != " " }.contains(where: \.isNumber)
     }
 }
