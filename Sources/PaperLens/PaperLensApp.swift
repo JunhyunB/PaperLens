@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !CommandInbox.launchedByCommand {
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateChecker.start() }
+            if ProcessInfo.processInfo.environment["PAPERLENS_UI_PROBE"] == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { DockIcon.refreshIfChanged() } }
         }
         CommandInbox.shared.start()
         keepShortcutsCurrent()
