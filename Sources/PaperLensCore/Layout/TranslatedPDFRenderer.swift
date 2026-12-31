@@ -7,7 +7,7 @@ import AppKit
 /// painted over and refilled with the translation (shrunk until it fits), and writes the render
 /// index that maps sentences to rectangles on both sides.
 public enum TranslatedPDFRenderer {
-    public static let version = "render-3"
+    public static let version = "render-4"
     public static let pdfFileName = "translated.pdf"
 
     public struct Options: Sendable {
@@ -150,11 +150,12 @@ public enum TranslatedPDFRenderer {
         var targets: [LayoutRenderIndex.Target] = []
         var units: [String: LayoutRenderIndex.UnitInfo] = [:]
         let pageStrings = (0..<pdf.pageCount).map { (pdf.page(at: $0)?.string ?? "") as NSString }
+        let starts = Dictionary(grouping: layout.blocks, by: \.page).mapValues { $0.flatMap(\.lines).map(\.location).filter { $0 >= 0 } }
         for lu in laidOut {
             targets.append(contentsOf: lu.targets)
             units[lu.unit.paragraphID] = LayoutRenderIndex.UnitInfo(rects: lu.blocks.map(\.pageRect), scale: lu.scale, overflow: lu.overflow)
             if let paragraph = paragraphs[lu.unit.paragraphID] {
-                sources.append(contentsOf: sourceRects(paragraph: paragraph, blocks: lu.blocks, pdf: pdf, pageStrings: pageStrings))
+                sources.append(contentsOf: sourceRects(paragraph: paragraph, blocks: lu.blocks, pdf: pdf, pageStrings: pageStrings, starts: starts))
             }
         }
         let index = LayoutRenderIndex(version: version, translationStamp: doc.translationStamp,
@@ -226,10 +227,11 @@ public enum TranslatedPDFRenderer {
                     rect.origin.y -= 0.5; rect.size.height += 1
                     if i == segment.blocks.count - 1, extended { rect.origin.y -= extensions[si]; rect.size.height += extensions[si] }
                     let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: start, length: 0), CGPath(rect: rect, transform: nil), nil)
-                    let visible = CTFrameGetVisibleStringRange(frame)
                     allFrames.append(PlacedFrame(block: block, page: block.page, rect: rect, cover: block.rect.insetBy(dx: -1.5, dy: -1.5), frame: frame))
+                    // Blocks after the end of the translation stay empty, but their English is painted over all the same.
+                    guard start < total else { continue }
+                    let visible = CTFrameGetVisibleStringRange(frame)
                     start = visible.location + visible.length
-                    if start >= total { break }
                 }
                 if start < total { allFit = false }
             }
@@ -452,20 +454,25 @@ public enum TranslatedPDFRenderer {
 
     // MARK: - Source rectangles (original PDF)
 
-    static func sourceRects(paragraph: Paragraph, blocks: [LayoutBlock], pdf: PDFDocument, pageStrings: [NSString]) -> [LayoutRenderIndex.Source] {
+    /// `starts`: where the lines of each page begin in its text.
+    static func sourceRects(paragraph: Paragraph, blocks: [LayoutBlock], pdf: PDFDocument, pageStrings: [NSString], starts: [Int: [Int]]) -> [LayoutRenderIndex.Source] {
         // Concatenate the page-string spans of the unit's blocks, remembering where each piece came from.
         struct Segment { var page: Int; var pageOffset: Int; var start: Int; var length: Int }
         var combined = ""
         var segments: [Segment] = []
-        for block in blocks {
-            guard block.page < pageStrings.count,
-                  let first = block.lines.first(where: { $0.location >= 0 }), let last = block.lines.last(where: { $0.location >= 0 }) else { continue }
-            let pageStr = pageStrings[block.page]
-            let loc = first.location
-            let len = min(pageStr.length, last.location + last.length) - loc
-            guard len > 0 else { continue }
-            segments.append(Segment(page: block.page, pageOffset: loc, start: combined.utf16.count, length: len))
-            combined += pageStr.substring(with: NSRange(location: loc, length: len)) + "\n"
+        for block in blocks where block.page < pageStrings.count {
+            let pageStr = pageStrings[block.page], own = Set(block.lines.map(\.location)), others = (starts[block.page] ?? []).filter { !own.contains($0) }
+            // The lines of a paragraph follow each other in the text of the page, unless they were put in order (`inReadingOrder`).
+            var spans: [Range<Int>] = []
+            for line in block.lines where line.location >= 0 {
+                let end = min(pageStr.length, line.location + line.length)
+                guard end > line.location else { continue }
+                if let span = spans.last, line.location >= span.upperBound, !others.contains(where: { $0 >= span.upperBound && $0 < line.location }) { spans[spans.count - 1] = span.lowerBound..<end } else { spans.append(line.location..<end) }
+            }
+            for span in spans {
+                segments.append(Segment(page: block.page, pageOffset: span.lowerBound, start: combined.utf16.count, length: span.count))
+                combined += pageStr.substring(with: NSRange(location: span.lowerBound, length: span.count)) + "\n"
+            }
         }
         let unitRects = blocks.map(\.pageRect)
         guard !segments.isEmpty else {

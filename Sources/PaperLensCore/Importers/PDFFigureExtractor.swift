@@ -17,18 +17,21 @@ public enum PDFFigureExtractor {
         public var dropped = 0                        // artifact paragraphs removed (table cells, headers)
     }
 
+    // "2", "S1", "D.1", "3.4", with what stands after it: "2.", "2:", "2 |".
+    private static let captionLabel = "(Figure|Fig\\.?|Table)\\s*((?:[A-Z]\\.?)?\\d+(?:\\.\\d+)*|[A-Z])\\s*(?:[.:]\\s+|\\|\\s*)"
     // "Figure 2. Title..." / "Table 1: ..." at the start of a text.
-    private static let captionAtStart = try! NSRegularExpression(pattern: "^(Figure|Fig\\.?|Table)\\s*(\\d+|[A-Z]\\d*)\\s*[.:]\\s+(?=\\S)", options: [.caseInsensitive])
+    private static let captionAtStart = try! NSRegularExpression(pattern: "^\(captionLabel)(?=\\S)", options: [.caseInsensitive])
     // Same, anywhere in a text, when preceded by start, whitespace or "(".
-    private static let captionAnywhere = try! NSRegularExpression(pattern: "(?:^|(?<=[\\s(]))(Figure|Fig\\.?|Table)\\s*(\\d+|[A-Z]\\d*)\\s*[.:]\\s+(?=[A-Z⟦])", options: [])
+    private static let captionAnywhere = try! NSRegularExpression(pattern: "(?:^|(?<=[\\s(]))\(captionLabel)(?=[A-Z⟦])", options: [])
     private static let referenceWords: Set<String> = ["in", "see", "of", "to", "from", "and", "as", "with", "by", "via", "on", "cf", "eg", "ie",
                                                       "at", "for", "than", "per", "vs", "or", "the", "our", "between", "into", "using", "under", "within"]
 
-    /// ("figure" | "table", number) when the paragraph starts like a caption.
-    public static func captionInfo(_ text: String) -> (Kind, String)? {
+    /// ("figure" | "table", number) when the paragraph starts like a caption. `anyLength`: something else says that it is one.
+    public static func captionInfo(_ text: String, anyLength: Bool = false) -> (Kind, String)? {
         guard let m = captionAtStart.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let kr = Range(m.range(at: 1), in: text), let nr = Range(m.range(at: 2), in: text) else { return nil }
-        if text.split(separator: " ").count > 160 { return nil }
+        // "Figure 2. ..." may also be the end of a sentence and the rest of its paragraph; "Figure 2: ..." is a caption of any length.
+        if !anyLength, text[nr.upperBound...].drop(while: \.isWhitespace).first == ".", text.split(separator: " ").count > 160 { return nil }
         let kind: Kind = text[kr].lowercased().hasPrefix("tab") ? .table : .figure
         return (kind, String(text[nr]))
     }
@@ -240,23 +243,31 @@ public enum PDFFigureExtractor {
         let lines: [CGRect]
         /// Lines whose words are separated by large horizontal gaps: table rows, axis ticks, legends.
         let tabular: Set<Int>
+        /// Lines that begin with "(a)": the first ones of the captions of parts.
+        let parts: [CGRect]
+        /// Lines of code.
+        let code: Set<Int>
+        /// The size of the text, when it is known. Much smaller lines are words of a figure.
+        let bodyFontSize: CGFloat
         /// Body text area: union of the wide lines.
         let textArea: CGRect
         let twoColumn: Bool
 
-        init(page: PDFPage) {
+        init(page: PDFPage, bodyFontSize: CGFloat = 0) {
             self.page = page
+            self.bodyFontSize = bodyFontSize
             let box = page.bounds(for: .mediaBox)
             self.box = box
             self.text = NormalizedText(page.string ?? "")
             var lines: [CGRect] = []
-            var tabular = Set<Int>()
+            var tabular = Set<Int>(), parts: [CGRect] = [], lengths: [Int] = []
             let pageText = (page.string ?? "") as NSString
             var cursor = 0
             if let all = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) {
                 for line in all.selectionsByLine() {
-                    let b = line.bounds(for: page)
+                    var b = line.bounds(for: page)
                     guard b.width > 2, b.height > 2 else { continue }
+                    if b.height < 7 { b = LayoutExtractor.full(b, fontSize: LayoutExtractor.fontInfo(of: line, fallbackHeight: b.height).0) }
                     // Locate this line's characters in the page string (lines come in page-string order).
                     var start = -1
                     if let str = line.string?.trimmingCharacters(in: .newlines), !str.isEmpty, cursor < pageText.length {
@@ -267,11 +278,19 @@ public enum PDFFigureExtractor {
                        Self.hasLargeGap(page: page, start: start, text: str) {
                         tabular.insert(lines.count)
                     }
+                    if line.string?.range(of: "^\\s*\\([a-z]\\)\\s", options: .regularExpression) != nil { parts.append(b) }
                     lines.append(b)
+                    let text = (line.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    lengths.append(text.unicodeScalars.contains { $0.value >= 0x2E80 } ? 0 : text.count)
                 }
             }
             self.lines = lines
             self.tabular = tabular
+            self.parts = parts
+            // PDFKit does not know the names of embedded fonts. But where every letter is as wide as the next, width by length is the same
+            // for lines of any length. In no other font do four lines agree to a ten-thousandth of a point. (Chinese is left out.)
+            let widths = Dictionary(grouping: lines.indices.filter { lengths[$0] >= 8 }, by: { (10000 * lines[$0].width / CGFloat(lengths[$0])).rounded() })
+            code = Set(widths.values.filter { same in same.count >= 4 && Set(same.map { lengths[$0] }).count >= 3 }.flatMap { $0 })
             let wide = lines.filter { $0.width > 0.25 * box.width }
             let area = wide.dropFirst().reduce(wide.first ?? box.insetBy(dx: 50, dy: 50)) { $0.union($1) }
             self.textArea = area
@@ -282,9 +301,10 @@ public enum PDFFigureExtractor {
             self.twoColumn = left >= 3 && right >= 3
         }
 
-        /// Column (x-range) the caption belongs to: full text width for wide captions or single-column pages.
+        /// Column (x-range) the caption belongs to: full text width for wide captions, captions over both columns or single-column pages.
         func column(for caption: CGRect) -> CGRect {
-            if !twoColumn || caption.width > 0.6 * textArea.width { return textArea }
+            if caption.width > textArea.width { return CGRect(x: caption.minX, y: textArea.minY, width: caption.width, height: textArea.height) }   // next to no text
+            if !twoColumn || caption.width > 0.6 * textArea.width || caption.minX < textArea.midX - 20 && caption.maxX > textArea.midX + 20 { return textArea }
             let half = textArea.width / 2
             return caption.midX < textArea.midX
                 ? CGRect(x: textArea.minX, y: textArea.minY, width: half, height: textArea.height)
@@ -311,13 +331,25 @@ public enum PDFFigureExtractor {
 
         private func bodyLines(in col: CGRect) -> [CGRect] {
             lines.enumerated().filter { (i, line) in
-                !tabular.contains(i) && line.midX >= col.minX - 2 && line.midX <= col.maxX + 2 && line.width > 0.8 * col.width
+                !tabular.contains(i) && !code.contains(i) && line.height > 0.6 * bodyFontSize && line.midX >= col.minX - 2 && line.midX <= col.maxX + 2 && line.width > 0.8 * col.width
             }.map(\.element)
         }
 
+        /// Most of the lines are code.
+        func isCode(_ region: CGRect) -> Bool {
+            let inside = lines.indices.filter { region.contains(CGPoint(x: lines[$0].midX, y: lines[$0].midY)) }
+            return inside.filter(code.contains).count * 2 > inside.count
+        }
+
+        /// "(a) ..." right above the caption of the whole figure, or beside "(b) ...".
+        private func isPartCaption(_ run: CGRect, above caption: CGRect) -> Bool {
+            parts.contains { abs($0.maxY - run.maxY) < 1 && $0.minX < run.minX + 1 && $0.maxX > run.minX }
+                && (run.minY - caption.maxY < 30 || parts.contains { abs($0.maxY - run.maxY) < 4 && ($0.minX > run.maxX || $0.maxX < run.minX) })
+        }
+
         /// Runs of at least three consecutive body lines (real paragraphs). Table rows and figure
-        /// titles are wide too, but they do not come in tight runs.
-        private func paragraphRuns(in col: CGRect) -> [CGRect] {
+        /// titles are wide too, but they do not come in tight runs. Captions of the parts of a figure do.
+        private func paragraphRuns(in col: CGRect, caption: CGRect?) -> [CGRect] {
             let body = bodyLines(in: col).sorted { $0.maxY > $1.maxY }
             var runs: [[CGRect]] = []
             for line in body {
@@ -328,18 +360,19 @@ public enum PDFFigureExtractor {
                 }
             }
             return runs.filter { $0.count >= 3 }.map { run in run.dropFirst().reduce(run[0]) { $0.union($1) } }
+                .filter { run in caption.map { !isPartCaption(run, above: $0) } ?? true }
         }
 
         /// Blocks that end a figure region: paragraph runs of the column, or of either column for a
         /// full-width region on a two-column page.
-        private func stopLines(for col: CGRect) -> [CGRect] {
+        private func stopLines(for col: CGRect, caption: CGRect? = nil) -> [CGRect] {
             if twoColumn, col.width > 0.9 * textArea.width {
                 let half = textArea.width / 2
                 let left = CGRect(x: textArea.minX, y: textArea.minY, width: half, height: textArea.height)
                 let right = CGRect(x: textArea.midX, y: textArea.minY, width: half, height: textArea.height)
-                return paragraphRuns(in: left) + paragraphRuns(in: right) + paragraphRuns(in: col)
+                return [left, right, col].flatMap { paragraphRuns(in: $0, caption: caption) }
             }
-            return paragraphRuns(in: col)
+            return paragraphRuns(in: col, caption: caption)
         }
 
         /// Normalized text of the lines that lie inside a region (used to drop table cells / axis labels
@@ -355,10 +388,11 @@ public enum PDFFigureExtractor {
         }
 
         /// Region above a figure caption (or below a table caption) up to the nearest body-text line.
-        /// Widens to the full text width when the other column is empty beside it.
-        func figureRegion(for caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect] = []) -> CGRect? {
+        /// Widens to the full text width when the other column is empty beside it. `toPageTop`: with no text above, a figure
+        /// has the whole page above its caption; else it ends where the wide lines of the page end, which may be its own words.
+        func figureRegion(for caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect] = [], toPageTop: Bool = false) -> CGRect? {
             var col = column(for: caption)
-            var region = regionInColumn(col, caption: caption, kind: kind, taken: taken)
+            var region = regionInColumn(col, caption: caption, kind: kind, taken: taken, toPageTop: toPageTop)
             guard var r = region else { return nil }
             // A full-width figure with a short caption: the caption is centered on the page (not on
             // its column) and no body text sits beside the region in the other column.
@@ -371,11 +405,19 @@ public enum PDFFigureExtractor {
                 let besides = bodyLines(in: other).filter { $0.maxY > r.minY && $0.minY < r.maxY }
                 if besides.isEmpty {
                     col = textArea
-                    region = regionInColumn(col, caption: caption, kind: kind, taken: taken)
+                    region = regionInColumn(col, caption: caption, kind: kind, taken: taken, toPageTop: toPageTop)
                     if let full = region, full.height >= r.height * 0.8 { r = full }
                 }
             }
             return r.intersection(box)
+        }
+
+        /// The table under its caption. nil when its rows stand over it: those nearer to the caption are its own.
+        func table(under caption: CGRect) -> CGRect? {
+            let col = column(for: caption), rows = tabular.map { lines[$0] }.filter { $0.midX >= col.minX - 2 && $0.midX <= col.maxX + 2 }
+            guard let below = rows.filter({ $0.maxY <= caption.minY + 1 }).map({ caption.minY - $0.maxY }).min(), below < 40,
+                  below <= rows.filter({ $0.minY >= caption.maxY - 1 }).map({ $0.minY - caption.maxY }).min() ?? .infinity else { return nil }
+            return figureRegion(for: caption, kind: .table)
         }
 
         func diagnostics(for caption: CGRect, kind: PDFFigureExtractor.Kind) -> String {
@@ -391,17 +433,17 @@ public enum PDFFigureExtractor {
             return "caption=\(r(caption)) col=\(r(col)) twoCol=\(twoColumn) tabularLines=\(tab)/\(lines.count) nearRuns=\(near)"
         }
 
-        private func regionInColumn(_ col: CGRect, caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect]) -> CGRect? {
+        private func regionInColumn(_ col: CGRect, caption: CGRect, kind: PDFFigureExtractor.Kind, taken: [CGRect], toPageTop: Bool) -> CGRect? {
             // Paragraph runs and regions already cut out on this page both end a region.
             let overlapping = taken.filter { min($0.maxX, col.maxX) - max($0.minX, col.minX) > 12 }
-            let body = stopLines(for: col) + overlapping
+            let body = stopLines(for: col, caption: kind == .figure ? caption : nil) + overlapping
             let pad: CGFloat = 3
             switch kind {
             case .figure:
                 let above = body.filter { $0.minY >= caption.maxY - 1 }
-                let top = above.map(\.minY).min() ?? min(box.maxY - 20, textArea.maxY + 8)
+                let top = above.map(\.minY).min() ?? (toPageTop ? box.maxY - 20 : min(box.maxY - 20, textArea.maxY + 8))
                 let region = CGRect(x: col.minX - 2, y: caption.maxY + pad, width: col.width + 4, height: top - caption.maxY - 2 * pad)
-                return region.height >= 40 ? region : nil
+                return region.height >= (toPageTop ? 8 : 40) ? region : nil
             case .table:
                 let below = body.filter { $0.maxY <= caption.minY + 1 }
                 var bottom = below.map(\.maxY).max() ?? max(box.minY + 20, textArea.minY - 8)
