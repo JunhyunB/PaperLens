@@ -3,6 +3,11 @@
 이 문서는 PaperLens의 의미 있는 변경 사항과 개선 사항을 날짜별로 기록한다.
 최신 항목이 위에 오도록 유지한다.
 
+## 2027-01-01
+
+### Implemented Updates
+- 페이지와 논문이 시스템에 넘길 수 있는 주소를 한 곳에서 정한다(`OutsideLink`). 밖으로 여는 주소는 http, https, mailto뿐이다(`opens`). 질문 화면이 쓰던 규칙이고, 웹 페이지 화면과 논문 화면의 링크도 이제 같다. 웹 페이지 모드의 페이지는 누른 뒤에만 새 창을 열 수 있고(`javaScriptCanOpenWindowsAutomatically`), 글을 가져올 때 화면 밖에서 페이지를 읽는 웹 뷰(`WebPageSession`)는 이동을 직접 판단해서 스스로 띄울 수 있는 주소만 받는다(`loads`).
+
 ## 2026-12-31
 
 ### Implemented Updates (0.0.10)
