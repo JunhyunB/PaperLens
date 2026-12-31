@@ -602,7 +602,7 @@ public enum LayoutExtractor {
             guard let page = document.page(at: index) else { continue }
             let box = page.bounds(for: .mediaBox)
             pages.append(LayoutPage(index: index, width: Double(box.width), height: Double(box.height)))
-            let lines = inRows(lines(of: page).map { var line = $0; line.rect = full(line.rect, fontSize: line.fontSize); return line })
+            let lines = inReadingOrder(inRows(lines(of: page).map { var line = $0; line.rect = full(line.rect, fontSize: line.fontSize); return line }), box: box)
             for l in lines { sizeWeights[Double(l.fontSize), default: 0] += l.text.count }
             perPage.append((index, lines, box))
         }
