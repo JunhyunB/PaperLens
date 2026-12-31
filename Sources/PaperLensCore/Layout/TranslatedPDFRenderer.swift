@@ -180,10 +180,10 @@ public enum TranslatedPDFRenderer {
             pages[block.page] = ink
             let rows = block.lines.map(\.rect)
             var bottom = r.minY, top = r.maxY
-            if below, let last = rows.min(by: { $0.minY < $1.minY }), let gap = ink.gap(x: r.minX...r.maxX, y: (r.minY - 1.5)...last.midY) {
+            if below, let last = rows.min(by: { $0.minY < $1.minY }), last.midY > r.minY - 1.5, let gap = ink.gap(x: r.minX...r.maxX, y: (r.minY - 1.5)...last.midY) {
                 bottom = max(bottom, gap.lowerBound + min(1.5, gap.upperBound - gap.lowerBound))
             }
-            if above, let first = rows.max(by: { $0.maxY < $1.maxY }), let gap = ink.gap(x: r.minX...r.maxX, y: first.midY...(r.maxY + 1.5)) {
+            if above, let first = rows.max(by: { $0.maxY < $1.maxY }), first.midY < r.maxY + 1.5, let gap = ink.gap(x: r.minX...r.maxX, y: first.midY...(r.maxY + 1.5)) {
                 top = min(top, gap.upperBound - min(1.5, gap.upperBound - gap.lowerBound))
             }
             guard top - bottom > 0.5 * r.height else { return block }
@@ -213,6 +213,15 @@ public enum TranslatedPDFRenderer {
             page.draw(with: .mediaBox, to: ctx)
             guard let data = ctx.data else { return nil }
             grey = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height))
+        }
+
+        func isPrinted(in rect: CGRect) -> Bool {
+            let r = rect.intersection(box)
+            guard !r.isNull, r.width > 1, r.height > 1 else { return false }
+            let left = Int((r.minX - box.minX) * Self.scale), right = min(width, Int((r.maxX - box.minX) * Self.scale))
+            return (Int((r.minY - box.minY) * Self.scale)..<min(height, Int((r.maxY - box.minY) * Self.scale))).contains { row in
+                grey[((height - 1 - row) * width + left)..<((height - 1 - row) * width + right)].contains { $0 < 190 }
+            }
         }
 
         /// The widest band between two heights in which nothing is printed.
