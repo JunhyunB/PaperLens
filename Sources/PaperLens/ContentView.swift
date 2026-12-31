@@ -6,21 +6,21 @@ struct ContentView: View {
     @EnvironmentObject var store: AppStore
 
     @AppStorage("paperlens.sidebarWidth", store: AppSettings.defaults) private var sidebarWidth = 272.0
-    @AppStorage("paperlens.panelWidth", store: AppSettings.defaults) private var notesWidth = 368.0
-    @AppStorage("paperlens.filmWidth", store: AppSettings.defaults) private var filmWidth = 520.0
+    /// One width for all tabs of the panel: changing the tab moves nothing.
+    @AppStorage("paperlens.panelWidth", store: AppSettings.defaults) private var chosenPanelWidth = 368.0
     /// Set only when opening the panel folded the sidebar, so closing the panel brings it back.
     @State private var sidebarFoldedByPanel = false
     @State private var tabWidth: CGFloat = 200
     @State private var fullScreen = false
     @Environment(\.accessibilityReduceMotion) private var still
 
-    private var panelWidth: Double { store.panelShowsFilm ? filmWidth : notesWidth }
-
     var body: some View {
         GeometryReader { g in
             let width = g.size.width
             let side = store.sidebarVisible, panel = store.panelVisible
             let left = side ? CGFloat(sidebarWidth) : PL.gap
+            // The text keeps 480 points, however wide the panel was made in a larger window.
+            let widest = min(900, max(290, Double(width - left) - 480)), panelWidth = min(chosenPanelWidth, widest)
             let right = panel ? CGFloat(panelWidth) : PL.gap
             // With the sidebar folded the tab stands right of the window buttons and the sidebar button.
             let lights: CGFloat = fullScreen ? 0 : 78
@@ -66,7 +66,7 @@ struct ContentView: View {
                         .offset(x: sidebarWidth - 10, y: PL.barHeight)
                 }
                 if panel {
-                    ColumnHandle(width: store.panelShowsFilm ? $filmWidth : $notesWidth, range: store.panelShowsFilm ? 360...900 : 290...540, edge: .leading)
+                    ColumnHandle(width: Binding(get: { panelWidth }, set: { chosenPanelWidth = $0 }), range: 290...widest, edge: .leading)
                         .frame(height: max(0, g.size.height - PL.barHeight))
                         .offset(x: width - panelWidth, y: PL.barHeight)
                 }
@@ -91,9 +91,7 @@ struct ContentView: View {
             }
             .animation(still ? nil : PL.fold, value: side)
             .animation(still ? nil : PL.fold, value: panel)
-            .animation(still ? nil : PL.fold, value: store.panelShowsFilm)
             .onChange(of: panel) { makeRoom(width) }
-            .onChange(of: store.panelShowsFilm) { makeRoom(width) }
             .onChange(of: store.readerMode) { makeRoom(width) }
         }
         // Dates, and symbols with letters in them.
@@ -109,7 +107,7 @@ struct ContentView: View {
     /// The panel next to a document (or next to two) needs the room the sidebar takes on a narrow window.
     private func makeRoom(_ width: CGFloat) {
         let sideBySide = store.readerMode == .compare || store.readerMode == .layoutPDF
-        if store.panelVisible, store.sidebarVisible, width - sidebarWidth - panelWidth < (sideBySide ? 860 : store.panelShowsFilm ? 480 : 560) {
+        if store.panelVisible, store.sidebarVisible, width - sidebarWidth - chosenPanelWidth < (sideBySide ? 860 : 560) {
             sidebarFoldedByPanel = true
             store.sidebarVisible = false
         } else if !store.panelVisible, sidebarFoldedByPanel {

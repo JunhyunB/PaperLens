@@ -1288,7 +1288,7 @@ enum DebugHooks {
     /// picture that plays, and how long the app stands still meanwhile. PAPERLENS_UI_PICK=<paper>, PAPERLENS_UI_VOICE=<voice id>.
     /// PAPERLENS_UI_DO=sample (the voice's "들어 보기"), cancel (while
     /// the voice reads), quit (the same, by ending the app), delete (the paper goes) or close (the panel is closed meanwhile),
-    /// closewindow (ends the app by its window, to see it start again), nouv (uv is missing: the command and the button that copies it).
+    /// closewindow (ends the app by its window, to see it start again), nouv (uv is missing: the command and the button that copies it), tabs (the width of the panel on every tab).
     /// The window stays off the screen.
     private static func filmTour(into dir: URL, claude: String, store: AppStore) {
         guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.styleMask.contains(.titled) }) else { return }
@@ -1338,6 +1338,26 @@ enum DebugHooks {
                 await wait(0.5); shot("nouv-copied")
                 note("clipboard '\(board.string(forType: .string) ?? "-")'"); await wait(1.8); shot("nouv-after")
                 board.releaseGlobally(); exit(0)
+            }
+            if what == "tabs" {   // the panel keeps its width: where the text ends on every tab, at several widths
+                store.settings.targetLanguage = "ko"
+                for size in [1360.0, 1100] {
+                    window.setContentSize(NSSize(width: size, height: 880))
+                    for width in [290.0, 368, 760] {
+                        AppSettings.defaults.set(width, forKey: "paperlens.panelWidth")
+                        var ends: [String] = []
+                        for tab in [PanelModel.Tab.memo, .ask, .film, .memo, .film, .ask] {
+                            store.panel.tab = tab; await wait(0.12)
+                            let early = Int(store.reader.webView.convert(store.reader.webView.bounds, to: nil).maxX); await wait(0.5)
+                            let r = store.reader.webView.convert(store.reader.webView.bounds, to: nil)
+                            ends.append("\(early)/\(Int(r.minX))-\(Int(r.maxX))")
+                            if ends.count <= 3 { shot("tabs-\(Int(size))-\(Int(width))-\(tab)") }
+                        }
+                        store.panel.tab = .film; store.films.remaking = id; await wait(0.6); shot("tabs-\(Int(size))-\(Int(width))-choices"); store.films.remaking = nil
+                        note("window \(Int(size)), panel \(Int(width)), library \(store.sidebarVisible ? "open" : "folded"): \(Set(ends).count == 1 ? "same" : "MOVES") \(ends.joined(separator: " "))")
+                    }
+                }
+                exit(0)
             }
             if what == "sample" {
                 store.playSample(of: store.filmVoice)

@@ -368,12 +368,8 @@ struct FilmPanel: View {
         VStack(alignment: .leading, spacing: 13) {
             Text(films.remaking == id ? L("Make the video again") : L("A video that explains this paper")).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(PL.text)
             Text(L("It reads the text and the figures, then explains the idea, the formulas and the results step by step, in Korean. The voice is made on this Mac."))
-            Picker(L("Length"), selection: $length) {
-                Text(L("Short, ~4 min")).tag(FilmLength.brief.rawValue)
-                Text(L("Detailed, ~10 min")).tag(FilmLength.full.rawValue)
-                Text(L("In depth, ~16 min")).tag(FilmLength.deep.rawValue)
-            }
-            .pickerStyle(.segmented).labelsHidden()
+            // A menu where the three do not fit next to each other.
+            ViewThatFits(in: .horizontal) { lengths.pickerStyle(.segmented); lengths.pickerStyle(.menu) }
             Text(FilmPanel.about(length))
             FilmWriterChoice()
             FilmVoiceChoice(films: films)
@@ -390,6 +386,15 @@ struct FilmPanel: View {
             }
         }
         .font(.system(size: 12.5)).foregroundStyle(PL.muted).lineSpacing(3)
+    }
+
+    private var lengths: some View {
+        Picker(L("Length"), selection: $length) {
+            Text(L("Short, ~4 min")).tag(FilmLength.brief.rawValue)
+            Text(L("Detailed, ~10 min")).tag(FilmLength.full.rawValue)
+            Text(L("In depth, ~16 min")).tag(FilmLength.deep.rawValue)
+        }
+        .labelsHidden()
     }
 
     private func failed(_ id: String, _ trouble: FilmModel.Trouble) -> some View {
@@ -496,7 +501,7 @@ private struct FilmWriterChoice: View {
                     .accessibilityAddTraits(a == agent ? .isSelected : [])
                 }
             }
-            HStack(spacing: 8) {
+            let menus = Group {
                 ChoiceMenu(value: sections.flatMap(\.items).first { $0.id == model.wrappedValue }?.label ?? model.wrappedValue, width: 220) {
                     Picker(L("Model"), selection: model) {
                         ForEach(sections) { section in
@@ -514,6 +519,10 @@ private struct FilmWriterChoice: View {
                     }
                     .accessibilityLabel("Effort")
                 }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { menus }
+                VStack(alignment: .leading, spacing: 8) { menus }
             }
         }
         .onAppear { store.refreshModels() }
@@ -606,23 +615,32 @@ private struct FilmWatch: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(PL.line))
-            HStack(spacing: 6) {
-                Button(L("Watch large")) { films.enlarge(true) }
-                Button(L("Save a copy")) { store.saveFilm(paper) }.help(L("Save the video file somewhere else"))
-                Menu {
-                    Button(L("Make it again...")) { films.player.pause(); films.remaking = paper }.disabled(films.job != nil)
-                    Button(L("Show in Finder")) { store.revealFilm(paper) }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
-                Spacer(minLength: 0)
-                Text(L("Explained by AI")).font(.system(size: 11)).foregroundStyle(PL.subtle).lineLimit(1)
-                    .help(L("Script: \(film.model.map(ModelCatalog.readableName) ?? film.agent). Voice: \(film.voice). It may differ from the paper."))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { buttons; Spacer(minLength: 6); origin }
+                VStack(alignment: .leading, spacing: 8) { HStack(spacing: 6) { buttons }; origin }
             }
-            .buttonStyle(PlainCardStyle(height: 28))
             .padding(.vertical, 10)
             Spacer(minLength: 0)
         }
         .padding(.leading, 18).padding(.trailing, 16).padding(.top, 4)
+    }
+
+    private var buttons: some View {
+        Group {
+            Button(L("Watch large")) { films.enlarge(true) }
+            Button(L("Save a copy")) { store.saveFilm(paper) }.help(L("Save the video file somewhere else"))
+            Menu {
+                Button(L("Make it again...")) { films.player.pause(); films.remaking = paper }.disabled(films.job != nil)
+                Button(L("Show in Finder")) { store.revealFilm(paper) }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden)
+        }
+        .buttonStyle(PlainCardStyle(height: 28)).fixedSize()
+    }
+
+    private var origin: some View {
+        Text(L("Explained by AI")).font(.system(size: 11)).foregroundStyle(PL.subtle).fixedSize()
+            .help(L("Script: \(film.model.map(ModelCatalog.readableName) ?? film.agent). Voice: \(film.voice). It may differ from the paper."))
     }
 }
 
