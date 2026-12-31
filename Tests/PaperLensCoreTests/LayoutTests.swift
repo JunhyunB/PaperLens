@@ -137,6 +137,11 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(translatesAfter(block("C Proofs", bold: true)))
         XCTAssertTrue(translatesAfter(block("Further Results", size: 12)))
         for text in ["A. VASWANI, N. SHAZEER, AND N. PARMAR.", "A Mathematical Framework for Transformer Circuits.", "K V", "NEURIPS"] { XCTAssertFalse(translatesAfter(block(text, size: 9.5)), text) }
+        // Lines with an address can be larger than the text (Gemma, DeepSeek-R1).
+        for text in ["programs. 2018. URL http://github.com/google/jax.", "Learning Representations, 2023. URL", "Workshop on Mechanistic Interpretabil-", "MODEL_CARD.md."] {
+            XCTAssertFalse(translatesAfter(block(text, size: 12)), text)
+        }
+        XCTAssertTrue(translatesAfter(block("C. Using them to produce a kernel den-", size: 12)))
     }
 
     private static func set(_ text: String, _ size: CGFloat, _ rect: CGRect, font: String = "TimesNewRomanPSMT", in ctx: CGContext) {

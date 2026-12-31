@@ -312,6 +312,9 @@ public enum LayoutExtractor {
 
     static let referencesHeading = try! NSRegularExpression(pattern: "^(references|bibliography)\\s*$", options: [.caseInsensitive])
     static let referenceEntry = try! NSRegularExpression(pattern: "^(\\[\\d+\\]|\\d+\\.)\\s")
+    /// Part of an entry and no heading: an address, a year with a full stop, the end of a sentence. The addresses of some papers come in
+    /// larger letters than the text.
+    static let referenceRest = try! NSRegularExpression(pattern: "https?:|www\\.|\\bURL\\b|/\\S*/|\\b(19|20)\\d\\d[a-z]?\\.|[.,;]$")
     /// "Appendix", "6 APPENDIX", "A PROOFS", "B.1 SETUP"; not "A. VASWANI, N. SHAZEER".
     static let appendixHeading = try! NSRegularExpression(pattern: "^(\\d+\\.?\\s+)?(?i:appendix|appendices|supplementary|supplemental)\\b|^[A-Z](\\.\\d+)*\\s+\\S|^[A-Z](\\.\\d+)*\\.\\s+[^,]+$")
     static let pageNumber = try! NSRegularExpression(pattern: "^(page\\s+)?\\d{1,4}(\\s*(of|/)\\s*\\d{1,4})?$", options: [.caseInsensitive])
@@ -346,9 +349,11 @@ public enum LayoutExtractor {
     }
 
     static func endsReferences(_ b: LayoutBlock, words: Int, bodyFontSize: Double) -> Bool {
-        guard b.lines.count <= 2, !b.text.contains("("), !b.text.lowercased().contains("et al"),
-              referenceEntry.firstMatch(in: b.text, range: NSRange(b.text.startIndex..., in: b.text)) == nil else { return false }
-        return b.fontSize > bodyFontSize + 0.8 && words <= 10 || words <= 16 && isAppendixHeading(b)
+        func matches(_ pattern: NSRegularExpression) -> Bool { pattern.firstMatch(in: b.text, range: NSRange(b.text.startIndex..., in: b.text)) != nil }
+        guard b.lines.count <= 2, !b.text.contains("("), !b.text.lowercased().contains("et al"), !matches(referenceEntry) else { return false }
+        if words <= 16, isAppendixHeading(b) { return true }
+        // Half a word at the end: the first line of a heading ("C. Using a kernel den-"), or a line of an entry.
+        return b.fontSize > bodyFontSize + 0.8 && words <= 10 && !matches(referenceRest) && (!b.text.hasSuffix("-") || matches(appendixHeading))
     }
 
     /// The line at the top of a page that comes back on other pages ("Published as a conference paper at ...").
