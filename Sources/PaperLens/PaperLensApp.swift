@@ -145,9 +145,9 @@ struct AppCommands: Commands {
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
             Button(L("Cut Out PDF Figures and Tables")) { store.extractFiguresSelected() }
                 .disabled(store.selectedID == nil || store.isTranslatingSelected || !store.selectedIsStructuredPDF)
-            Button(L("Read Web Page Again (Translates Only What Changed)")) { store.rereadWebSelected() }
+            Button(store.selectedHasLayout ? L("Read PDF Again (Translates Only What Changed)") : L("Read Web Page Again (Translates Only What Changed)")) { store.rereadSelected() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(store.selectedID == nil || !store.selectedIsWeb || store.isTranslatingSelected)
+                .disabled(store.selectedID == nil || !store.selectedIsWeb && !store.selectedHasLayout || store.isTranslatingSelected)
             Button(L("Make Translated PDF Again")) { store.renderSelected() }
                 .disabled(store.selectedID == nil || !store.selectedHasLayout)
             Button(L("Repair PDF Formulas (LLM)")) { store.restoreMathSelected() }

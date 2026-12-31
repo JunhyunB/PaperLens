@@ -206,7 +206,7 @@
 <details>
 <summary><b>PDF.</b> Drop a file on the sidebar. Korean is set into the places where the English stood, and the two PDFs are linked sentence by sentence.</summary>
 
-> **PDF 파일.** 사이드바에 떨어뜨리거나 <kbd>⌘N</kbd>의 "PDF 파일 선택..."으로 넣습니다. 원본 PDF의 글 자리에 한국어를 채운 `translated.pdf`를 만들고, 원본과 문장끼리 연결합니다. 번역이 끝나면 "PDF 대조" 화면이 열립니다. 번역하는 동안에도 25초마다 번역 PDF를 새로 만들고, 논문 메뉴의 "번역 PDF 다시 만들기"로 직접 갱신할 수도 있습니다.
+> **PDF 파일.** 사이드바에 떨어뜨리거나 <kbd>⌘N</kbd>의 "PDF 파일 선택..."으로 넣습니다. 원본 PDF의 글 자리에 한국어를 채운 `translated.pdf`를 만들고, 원본과 문장끼리 연결합니다. 번역이 끝나면 "PDF 대조" 화면이 열립니다. 번역하는 동안에도 25초마다 번역 PDF를 새로 만들고, 논문 메뉴의 "번역 PDF 다시 만들기"로 직접 갱신할 수도 있습니다. 새 버전이 PDF를 더 잘 읽게 되면 "PDF 다시 읽기"(<kbd>⇧⌘R</kbd>)로 이미 넣은 논문에도 적용할 수 있고, 바뀐 문단만 다시 번역합니다.
 
 </details>
 

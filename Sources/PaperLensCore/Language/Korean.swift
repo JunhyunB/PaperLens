@@ -38,6 +38,8 @@ extension UILanguage {
         "%1{paragraph} new or changed, %2 gone": "바뀌거나 새로 생긴 문단 %1개, 없어진 문단 %2개",
         ". %1{note or question} lost their place": ". 제자리를 못 찾은 메모·질문 %1개",
         "Couldn't read the page again: %1": "다시 읽기 실패: %1",
+        "Reading the PDF again": "PDF를 다시 읽는 중",
+        "Couldn't read the PDF again: %1": "PDF 다시 읽기 실패: %1",
         "Opening the page: %1": "페이지를 여는 중: %1",
         "Downloading the PDF: %1": "PDF 내려받는 중: %1",
         "Couldn't download the PDF: %1": "PDF 내려받기 실패: %1",
@@ -283,6 +285,7 @@ extension UILanguage {
         "Turn Wrong PDF Headings Back into Text": "PDF 제목 오인식 되돌리기",
         "Cut Out PDF Figures and Tables": "PDF 그림·표 추출",
         "Read Web Page Again (Translates Only What Changed)": "웹 페이지 다시 읽기 (바뀐 문단만 번역)",
+        "Read PDF Again (Translates Only What Changed)": "PDF 다시 읽기 (바뀐 문단만 번역)",
         "Make Translated PDF Again": "번역 PDF 다시 만들기",
         "Repair PDF Formulas (LLM)": "PDF 수식 복원 (LLM)",
         // PaperLens/SidebarOutline.swift

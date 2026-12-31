@@ -500,6 +500,53 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(index.translationStamp, doc.translationStamp)
     }
 
+    /// A newer version finds other paragraphs in the same PDF. What it finds as before keeps its translation and its formulas, under its new number.
+    func testReadingAgainKeepsTranslations() throws {
+        let url = try Self.makePDF()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("layout-again-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: dir) }
+        let (doc, layout) = try LayoutExtractor.importPaper(pdfURL: url, into: dir)
+        XCTAssertGreaterThan(doc.paper.translatableParagraphs().count, 4)
+
+        // An older version gave other numbers, and lost the end of one paragraph. The formulas of another one are repaired.
+        func number(_ id: String) -> String { "p" + String(100 + Int(id.dropFirst())!) }
+        func older(_ p: Paragraph) -> Paragraph {
+            var texts = p.sentences.map(\.text)
+            if p.text.hasPrefix("Recent work") { texts.removeLast() }
+            if p.text.hasPrefix("Existing unlearning") { texts[0] += " ⟦m7⟧" }
+            return Paragraph(id: number(p.id), sentences: texts.enumerated().map { Sentence(id: "\(number(p.id))-s\($0.offset + 1)", text: $0.element) }, sourceId: p.sourceId)
+        }
+        var old = doc, oldLayout = layout
+        old.paper.title = older(doc.paper.title)
+        old.paper.sections[0].blocks = doc.paper.sections[0].blocks.flatMap(\.paragraphs).map { .paragraph(older($0)) }
+        old.paper.inlineMath = ["m7": "x^2"]
+        old.paper.meta.restoredMath = old.paper.translatableParagraphs().filter { $0.text.contains("⟦m7⟧") }.map(\.id)
+        for p in old.paper.translatableParagraphs() {
+            old.translation.paragraphs[p.id] = TranslatedParagraph(paragraphId: p.id, sourceHash: Hashing.sha256(p.text), status: .done, alignment: .sentence,
+                                                                   sentences: p.sentences.map { TranslatedSentence(src: [$0.id], ko: "번역 " + $0.text) }, provider: "test", model: nil, promptVersion: TranslationPrompt.version)
+        }
+        for i in oldLayout.units.indices {
+            oldLayout.units[i].paragraphID = number(oldLayout.units[i].paragraphID)
+            let blocks = oldLayout.blocks.indices.filter { oldLayout.units[i].blockIDs.contains(oldLayout.blocks[$0].id) }
+            if let b = blocks.last, oldLayout.blocks[blocks[0]].text.hasPrefix("Recent work") { oldLayout.blocks[b].text = String(oldLayout.blocks[b].text.dropLast(20)) }
+        }
+        try old.save(to: dir)
+        try oldLayout.save(to: dir)
+
+        let again = try LayoutExtractor.importPaper(pdfURL: dir.appendingPathComponent("paper.pdf"), into: dir).0
+        XCTAssertEqual(again.paper.translatableParagraphs().map(\.id), doc.paper.translatableParagraphs().map(\.id))
+        XCTAssertEqual(again.paper.meta.sourceURL, doc.paper.meta.sourceURL)
+        XCTAssertEqual(again.pendingParagraphs(promptVersion: TranslationPrompt.version).map { String($0.text.prefix(11)) }, ["Recent work"])
+        for p in again.paper.translatableParagraphs() where !p.text.hasPrefix("Recent work") {
+            let t = try XCTUnwrap(again.translation.paragraphs[p.id])
+            XCTAssertEqual(t.sentences.map(\.ko), p.sentences.map { "번역 " + $0.text })
+            XCTAssertEqual(t.sentences.map(\.src), p.sentences.map { [$0.id] })
+        }
+        let repaired = try XCTUnwrap(again.paper.translatableParagraphs().first { $0.text.contains("⟦m7⟧") })
+        XCTAssertEqual(again.paper.meta.restoredMath, [repaired.id])
+        XCTAssertEqual(again.paper.inlineMath, ["m7": "x^2"])
+    }
+
     /// A heading of one line that got longer takes the room beside it instead of shrinking or breaking.
     func testLongHeadingsUseTheirColumn() throws {
         let url = try Self.makePDF()

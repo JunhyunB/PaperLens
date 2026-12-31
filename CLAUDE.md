@@ -63,6 +63,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 번역 가능한 모든 것(제목·초록·섹션 제목·본문·캡션·목록 항목)은 `Paragraph { id, sentences[] }`. 문장 id는 `p{n}-s{k}`.
 - 문장 대응은 번역 결과에 들어 있다: 번역 문장마다 `src: [원문 문장 id]`. `AlignmentValidator`가 검증하고, 실패 시 `alignment: paragraph`로 degrade. 웹 reader에서는 좌표 기반 hover를 만들지 않는다.
 - 레이아웃 유지 모드(`paper.meta.layoutPath`): `layout.json`의 단위(`LayoutUnit`) 하나 = `Paragraph` 하나 (id 동일). 번역은 같은 파이프라인을 그대로 쓴다. 번역 PDF를 그릴 때 문장 좌표를 `layout-index.json`에 적고(원본 쪽은 PDFKit 선택 영역, 번역 쪽은 CoreText 줄), 앱의 클릭·hover는 이 색인만 본다. 좌표는 전부 PDFKit 페이지 공간(mediaBox, 원점 왼쪽 아래).
+- "PDF 다시 읽기"(`AppStore.rereadPDF`)는 문단 번호를 믿지 않는다. 읽는 규칙이 바뀌면 번호가 밀리므로, `LayoutReread`가 `layout.json`의 글이 같은 문단끼리 번역과 복원한 수식을 옮긴다(수식을 복원한 문단은 `translation.json`의 글이 PDF와 다르다). 메모와 질문은 웹 페이지처럼 `reanchorNotes`가 원문으로 다시 찾는다. `PAPERLENS_REREAD=1`이면 켠 뒤 저절로 다시 읽는다.
 - 번역 PDF의 번역되지 않은 블록(표·수식·참고문헌·그림 글자·저자)은 원본 그대로 남긴다. 덮개 아래에 원문 텍스트 레이어가 남아 있으므로 번역 PDF에서 PDFKit 텍스트 검색은 쓰지 않는다.
 - 별행 수식은 글자가 아니라 자리로 알아본다(`LayoutExtractor.markEquations`): 오른쪽 끝에 번호가 있거나, 양옆이 비고 낱말이 거의 없는 줄. 첨자가 풀린 글자("WQxt")는 글자 크기로 가려 낱말로 세지 않는다. PDFKit의 줄 상자는 큰 기호나 루트가 있으면 글자보다 두세 배 높고, `characterBounds`의 순번은 `page.string`과 맞지 않아 글자 높이를 재는 데 쓸 수 없다. 그래서 문단과 수식의 경계는 그릴 때 쪽의 빈 띠로 정한다(`TranslatedPDFRenderer.apart`).
 - 알고리즘 상자는 선으로 알아본다(`LayoutAlgorithms`): 제목 바로 위에 선이 있고 그 아래에 폭이 같은 선이 둘 더 있을 때만. "Algorithm 1 shows ..."로 시작하는 본문 줄에는 선이 없다. 제목은 설명 글처럼 번역하고 단계는 원본 그대로 둔다. 선은 쪽을 그린 그림(`PageInk`)에서 찾는다.

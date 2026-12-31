@@ -98,6 +98,8 @@ final class AppStore: ObservableObject {
     /// Bumped whenever a translated PDF is rewritten, so the PDF view reloads it.
     @Published private(set) var layoutReloadToken = 0
     @Published private(set) var renderingIDs: Set<String> = []
+    /// Asked for while one was being drawn, from an older translation: what to do after the next one.
+    private var nextRenders: [String: () -> Void] = [:]
     private var layoutModels: [String: LayoutModel] = [:]
     /// Bumped whenever a web page paper gets new translated paragraphs, so the page view pushes them.
     @Published private(set) var webRevision = 0
@@ -206,7 +208,7 @@ final class AppStore: ObservableObject {
                 }
             }
             if env["PAPERLENS_REREAD"] == "1" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.rereadWebSelected() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.rereadSelected() }
             }
         }
         // PAPERLENS_ADD="a,b": add these inputs right after launch, as if typed into the add sheet.
@@ -402,7 +404,10 @@ final class AppStore: ObservableObject {
         return index
     }
 
-    func rereadWebSelected() { if let id = selectedID { rereadWeb(id) } }
+    func rereadSelected() {
+        guard let id = selectedID else { return }
+        if hasLayout(id) { rereadPDF(id) } else { rereadWeb(id) }
+    }
 
     /// Opens the page again and rebuilds its units. Translations stay with every paragraph whose text
     /// did not change; only new or edited paragraphs are left to translate.
@@ -428,8 +433,7 @@ final class AppStore: ObservableObject {
                 let added = newKeys.subtracting(oldKeys).count, removed = oldKeys.subtracting(newKeys).count
                 self.webReloadToken += 1
                 NSLog("PaperLens reread %@: +%d changed/new, -%d gone, %d/%d translated", id, added, removed, p.done, p.total)
-                let summary = added == 0 && removed == 0 ? L("No paragraphs have changed") : L("\(added, "paragraph") new or changed, \(removed) gone")
-                self.flash(lost > 0 ? summary + L(". \(lost, "note or question", "notes or questions") lost their place") : summary)
+                self.flashReread(added: added, removed: removed, lost: lost)
                 if p.done < p.total { self.translate(id) }
             } catch {
                 self?.tasks[id] = nil
@@ -439,6 +443,50 @@ final class AppStore: ObservableObject {
         }
         tasks[id] = task
         activeTaskIDs.insert(id)
+    }
+
+    /// Reads a PDF again, for what a newer version of the app does better. Translations, notes and questions stay with every paragraph
+    /// whose text did not change; only the others are left to translate.
+    func rereadPDF(_ id: String) {
+        guard hasLayout(id), let entry = entry(id), let before = document(for: id) else { return }
+        if tasks[id] != nil { flash(L("A translation is running. Cancel it first.")); return }
+        let dir = directory(for: entry), pdf = dir.appendingPathComponent(before.paper.meta.pdfPath ?? "paper.pdf")
+        flash(L("Reading the PDF again"))
+        let task = Task { [weak self] in
+            do {
+                let (doc, layout) = try await Task.detached { try LayoutExtractor.importPaper(pdfURL: pdf, into: dir) }.value
+                guard let self else { return }
+                self.tasks[id] = nil
+                self.activeTaskIDs.remove(id)
+                self.documents[id] = doc
+                self.layoutModels[id] = layout
+                let p = doc.progress, isTranslated = before.progress.done > 0
+                self.update(id) { $0.title = doc.paper.title.text; $0.status = .ready; $0.done = p.done; $0.total = p.total; $0.failed = p.failed }
+                let lost = self.reanchorNotes(id, in: doc)
+                let old = Set(before.paper.translatableParagraphs().map(\.text)), new = Set(doc.paper.translatableParagraphs().map(\.text))
+                NSLog("PaperLens reread %@: +%d changed/new, -%d gone, %d/%d translated", id, new.subtracting(old).count, old.subtracting(new).count, p.done, p.total)
+                // The translated PDF goes by the old numbers of the paragraphs: it is drawn again before anything is translated.
+                if isTranslated {
+                    self.renderTranslatedPDF(id) {
+                        guard p.done < p.total else { return }
+                        if self.settings.restorePDFMath { self.restoreMath(id, thenTranslate: true) } else { self.translate(id) }
+                    }
+                }
+                if self.selectedID == id { self.selectionChanged() }
+                self.flashReread(added: new.subtracting(old).count, removed: old.subtracting(new).count, lost: lost)
+            } catch {
+                self?.tasks[id] = nil
+                self?.activeTaskIDs.remove(id)
+                self?.flash(L("Couldn't read the PDF again: \(error.localizedDescription)"))
+            }
+        }
+        tasks[id] = task
+        activeTaskIDs.insert(id)
+    }
+
+    private func flashReread(added: Int, removed: Int, lost: Int) {
+        let summary = added == 0 && removed == 0 ? L("No paragraphs have changed") : L("\(added, "paragraph") new or changed, \(removed) gone")
+        flash(lost > 0 ? summary + L(". \(lost, "note or question", "notes or questions") lost their place") : summary)
     }
 
     private func addWeb(_ url: URL, _ how: AddOptions) {
@@ -519,7 +567,12 @@ final class AppStore: ObservableObject {
 
     /// Rewrites translated.pdf and the sentence index from the current translation (background).
     func renderTranslatedPDF(_ id: String, then: (() -> Void)? = nil) {
-        guard !renderingIDs.contains(id), let entry = entry(id), let doc = document(for: id),
+        if renderingIDs.contains(id) {
+            let before = nextRenders[id]
+            nextRenders[id] = { before?(); then?() }
+            return
+        }
+        guard let entry = entry(id), let doc = document(for: id),
               let layout = layoutModel(for: id), let pdfPath = doc.paper.meta.pdfPath else { then?(); return }
         let dir = directory(for: entry)
         let pdfURL = dir.appendingPathComponent(pdfPath)
@@ -545,6 +598,7 @@ final class AppStore: ObservableObject {
             flash(L("Couldn't make the translated PDF: \(error.localizedDescription)"))
         }
         then?()
+        if let next = nextRenders.removeValue(forKey: id) { renderTranslatedPDF(id, then: next) }
     }
 
     func adjustFontSize(_ delta: Int) { setFontSize(settings.fontSize + delta) }
