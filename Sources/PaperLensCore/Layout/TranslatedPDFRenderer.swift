@@ -7,7 +7,7 @@ import AppKit
 /// painted over and refilled with the translation (shrunk until it fits), and writes the render
 /// index that maps sentences to rectangles on both sides.
 public enum TranslatedPDFRenderer {
-    public static let version = "render-3"
+    public static let version = "render-4"
     public static let pdfFileName = "translated.pdf"
 
     public struct Options: Sendable {
@@ -127,6 +127,8 @@ public enum TranslatedPDFRenderer {
                 ctx.clip(to: f.rect.insetBy(dx: -2, dy: -2))
                 CTFrameDraw(f.frame, ctx)
                 ctx.restoreGState()
+                ctx.setFillColor(.black)
+                for (formula, place) in formulas(in: f) { FormulaSetter.shared.draw(formula.piece, at: place, size: formula.size, in: ctx) }
                 if options.debug {
                     ctx.setStrokeColor(CGColor(red: 0, green: 0.4, blue: 1, alpha: 0.6))
                     ctx.setLineWidth(0.4)
@@ -387,6 +389,10 @@ public enum TranslatedPDFRenderer {
             CTParagraphStyleSetting(spec: .maximumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: &maxHeight),
         ]
         let style = CTParagraphStyleCreate(settings, settings.count)
+        // For a text with a tall formula in it: that line takes the room it needs, as it does in the original. The others stay as they are.
+        var none: CGFloat = 0
+        let loose = settings.dropLast() + [CTParagraphStyleSetting(spec: .maximumLineSpacing, valueSize: MemoryLayout<CGFloat>.size, value: &none)]
+        let looseStyle = CTParagraphStyleCreate(Array(loose), loose.count)
         let base: [NSAttributedString.Key: Any] = [
             kCTFontAttributeName as NSAttributedString.Key: font,
             kCTParagraphStyleAttributeName as NSAttributedString.Key: style,
@@ -396,18 +402,105 @@ public enum TranslatedPDFRenderer {
         ]
         let mathAttrs: [NSAttributedString.Key: Any] = [kCTFontAttributeName as NSAttributedString.Key: mathFont]
 
+        // Where the text hardly fits, no line is made taller: words would be lost at the end.
+        let room = CGSize(width: blocks.map(\.rect.width).max() ?? 0, height: scale > 0.7 ? blocks.map(\.rect.height).min() ?? 0 : 0)
+        var isLoose = false
         let out = NSMutableAttributedString()
         var ranges: [(Int, NSRange)] = []
         for k in indices {
             let (plain, mathRanges) = LaTeXPlainText.substitute(t.sentences[k].ko, inlineMath: inlineMath)
             guard !plain.isEmpty else { continue }
             if out.length > 0 { out.append(NSAttributedString(string: options.language.sentenceGap, attributes: base)) }
-            let start = out.length
-            out.append(NSAttributedString(string: plain, attributes: base))
-            for r in mathRanges where r.length > 0 { out.addAttributes(mathAttrs, range: NSRange(location: start + r.location, length: r.length)) }
-            ranges.append((k, NSRange(location: start, length: plain.utf16.count)))
+            let words = NSMutableAttributedString(string: plain, attributes: base)
+            for (id, r) in zip(MathPlaceholder.ids(in: t.sentences[k].ko), mathRanges).reversed() where r.length > 0 {
+                guard let formula = formula(inlineMath[id] ?? "", as: (plain as NSString).substring(with: r), font: font, pitch: pitch, room: room) else {
+                    words.addAttributes(mathAttrs, range: r)
+                    continue
+                }
+                isLoose = isLoose || formula.contains(where: \.isTall)
+                // No new line between ε and "-prediction".
+                if r.upperBound < plain.utf16.count, "-‐‑–".utf16.contains((plain as NSString).character(at: r.upperBound)) {
+                    words.insert(NSAttributedString(string: joiner, attributes: base), at: r.upperBound)
+                }
+                words.replaceCharacters(in: r, with: formula.reduce(into: NSMutableAttributedString()) { $0.append($1.sign(base)) })
+            }
+            ranges.append((k, NSRange(location: out.length, length: words.length)))
+            out.append(words)
         }
+        if isLoose { out.addAttribute(kCTParagraphStyleAttributeName as NSAttributedString.Key, value: looseStyle, range: NSRange(location: 0, length: out.length)) }
         return UnitText(attributed: out, sentenceRanges: ranges)
+    }
+
+    // MARK: - Formulas in a line
+
+    static let formulaKey = NSAttributedString.Key("PaperLensFormula")
+    /// Holds two signs together at the end of a line, and is no letter of the text.
+    static let joiner = "\u{2060}"
+
+    /// A piece of a formula, which stands in the text as one sign.
+    final class Formula {
+        let piece: FormulaSetter.Piece, size: CGFloat, letters: String
+        /// It would run into the words of the next line.
+        let isTall: Bool
+        let ascent: CGFloat, descent: CGFloat
+
+        init(_ piece: FormulaSetter.Piece, size: CGFloat, letters: String, font: CTFont, pitch: CGFloat, mayBeTall: Bool) {
+            self.piece = piece; self.size = size; self.letters = letters
+            let height = piece.height * size, depth = piece.depth * size, letter = CTFontGetSize(font)
+            isTall = mayBeTall && (height > pitch - 0.1 * letter || depth > pitch - 0.7 * letter)
+            // Otherwise no more than the words around it have, or the lines would not stay evenly spaced.
+            ascent = isTall ? height : min(height, CTFontGetAscent(font))
+            descent = isTall ? depth : min(depth, CTFontGetDescent(font))
+        }
+
+        func sign(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+            var callbacks = CTRunDelegateCallbacks(version: kCTRunDelegateCurrentVersion, dealloc: { Unmanaged<Formula>.fromOpaque($0).release() },
+                                                   getAscent: { Unmanaged<Formula>.fromOpaque($0).takeUnretainedValue().ascent },
+                                                   getDescent: { Unmanaged<Formula>.fromOpaque($0).takeUnretainedValue().descent },
+                                                   getWidth: { let f = Unmanaged<Formula>.fromOpaque($0).takeUnretainedValue(); return f.piece.width * f.size })
+            var attributes = attributes
+            attributes[formulaKey] = self
+            attributes[kCTRunDelegateAttributeName as NSAttributedString.Key] = CTRunDelegateCreate(&callbacks, Unmanaged.passRetained(self).toOpaque())
+            return NSAttributedString(string: "\u{FFFC}", attributes: attributes)
+        }
+    }
+
+    /// The formula in type; nil when it has to be written as text. `letters`: how it is written as text, which is what is selected in it.
+    /// `room`: how wide a line may be, and how tall.
+    static func formula(_ latex: String, as letters: String, font: CTFont, pitch: CGFloat, room: CGSize) -> [Formula]? {
+        guard let pieces = FormulaSetter.shared.pieces(of: latex), let widest = pieces.map(\.width).max(), let tallest = pieces.map({ $0.height + $0.depth }).max() else { return nil }
+        // As large as in the original: the words are drawn a little smaller there (`initialScale`).
+        var size = CTFontGetSize(font) * 1.05
+        if widest * size > room.width {
+            guard room.width > widest * size * 0.6 else { return nil }
+            size = room.width / widest
+        }
+        let mayBeTall = tallest * size < room.height
+        if !mayBeTall, tallest * size > 1.5 * pitch { size = 1.5 * pitch / tallest }
+
+        let all = Array(letters), total = pieces.reduce(0) { $0 + $1.width }
+        var x: CGFloat = 0, start = 0
+        return pieces.map { piece in
+            x += piece.width
+            let end = total > 0 ? max(start, min(all.count, Int((CGFloat(all.count) * x / total).rounded()))) : all.count
+            defer { start = end }
+            return Formula(piece, size: size, letters: String(all[start..<end]), font: font, pitch: pitch, mayBeTall: mayBeTall)
+        }
+    }
+
+    /// Where the formulas of a frame stand on the page.
+    static func formulas(in f: PlacedFrame) -> [(Formula, CGPoint)] {
+        let lines = CTFrameGetLines(f.frame) as! [CTLine]
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(f.frame, CFRange(location: 0, length: 0), &origins)
+        return zip(lines, origins).flatMap { line, origin in
+            (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
+                guard let formula = (CTRunGetAttributes(run) as NSDictionary)[formulaKey.rawValue] as? Formula else { return nil }
+                var place = CGPoint.zero
+                CTRunGetPositions(run, CFRange(location: 0, length: 1), &place)
+                return (formula, CGPoint(x: f.rect.minX + origin.x + place.x, y: f.rect.minY + origin.y))
+            }
+        }
     }
 
     /// Rectangles of each translated sentence inside the frames (line origins are relative to the frame rect).
@@ -432,12 +525,15 @@ public enum TranslatedPDFRenderer {
                     guard x1 - x0 > 0.5 else { continue }
                     let rect = CGRect(x: origin.x + x0, y: origin.y - descent, width: x1 - x0, height: ascent + descent)
                     rectsByIndex[k, default: []].append(PageRect(page: f.page, rect: rect))
-                    // Where every character begins, for memos on single words.
-                    let words = string.substring(with: inter)
-                    var offset = inter.location, xs: [Double] = []
-                    for c in words {
-                        xs.append(Double(origin.x + CTLineGetOffsetForStringIndex(line, offset, nil)))
+                    // Where every character begins, for memos on single words. A formula is one sign of the line, but has letters to select.
+                    var words = "", offset = inter.location, xs: [Double] = []
+                    for c in string.substring(with: inter) {
+                        let letters = (text.attributed.attribute(formulaKey, at: offset, effectiveRange: nil) as? Formula)?.letters ?? (c == Character(joiner) ? "" : String(c))
+                        let from = CTLineGetOffsetForStringIndex(line, offset, nil)
                         offset += String(c).utf16.count
+                        let step = (CTLineGetOffsetForStringIndex(line, offset, nil) - from) / CGFloat(max(1, letters.count))
+                        xs += letters.indices.enumerated().map { Double(origin.x + from + CGFloat($0.offset) * step) }
+                        words += letters
                     }
                     xs.append(Double(rect.maxX))
                     linesByIndex[k, default: []].append(LayoutRenderIndex.Line(text: words, x: xs.map { ($0 * 10).rounded() / 10 }))
