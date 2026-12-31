@@ -26,7 +26,7 @@ Sources/PaperLensCore/   라이브러리 (UI 없음)
                 PDFFigureExtractor, PDFTextLocator (NormalizedText)
   Web/          웹 페이지 모드: WebPageIndex (web.json), WebPageSession (화면 밖 WKWebView), WebPageImporter. 페이지 스크립트는 Reader/webpage.js
   Layout/       레이아웃 유지 모드: LayoutModel (layout.json / layout-index.json), LayoutFigures (설명 글로 그림 자리를 찾아 PDF로 오려 내기), LayoutExtractor (줄→블록→단위, 역할 분류),
-                TranslatedPDFRenderer (translated.pdf + 문장 좌표와 줄마다 글자 위치 색인), LayoutWords (고른 글자를 두 PDF에서 읽고 다시 찾기), LaTeXPlainText (⟦m⟧ → 유니코드 수식 텍스트)
+                TranslatedPDFRenderer (translated.pdf + 문장 좌표와 줄마다 글자 위치 색인), LayoutWords (고른 글자를 두 PDF에서 읽고 다시 찾기), FormulaSetter (⟦m⟧ → 조판한 수식), LaTeXPlainText (⟦m⟧ → 유니코드 수식 텍스트), LayoutIndices (글자 크기로 첨자 찾기)
   Text/         SentenceSplitter (NLTokenizer + 약어 보정), TextNormalizer, MathPlaceholder (⟦m12⟧)
   Translation/  TranslationProvider, ClaudeCLIProvider, CodexCLIProvider, CLIRunner/CLILocator,
                 TranslationPrompt (version!), AlignmentValidator, Batcher, TranslationRunner (actor, 재개 가능),
@@ -90,6 +90,8 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - SwiftUI는 메뉴를 열 때만 항목의 켜짐·꺼짐을 고친다. 그래서 ⌘ 키를 누를 때마다 `keepShortcutsCurrent()`(PaperLensApp)가 메뉴를 먼저 새로 고친다. 이것을 빼면 앱을 켠 뒤 메뉴를 한 번 열기 전까지 ⌘F 같은 단축키가 듣지 않는다.
 - 메모와 질문은 고른 글자만 칠한다. 문장 전체를 칠하지 않는다. `NotePiece`(문단 id, 고른 쪽 `ko`/`src`, 글자, 바로 앞 24자)를 `notes.json`에 적고, 화면마다 공백과 붙임표를 뺀 글자로 다시 찾는다. 찾는 규칙은 `marks.js`의 `find`와 `NotePiece.find`가 같아야 한다(`PaperNotesTests`가 둘을 견준다). 고르지 않은 언어 쪽 문장은 칠하지 않고, 고른 글자가 화면에 없을 때만(번역만 보기, 다시 번역된 뒤) 그 문장에 점선을 긋는다. 0.0.5까지의 메모는 `pieces`가 없으므로 `quote`를 양쪽에서 찾는다.
 - 번역 PDF에서 고른 글자는 PDFKit에 묻지 않는다(덮개 아래 원문이 섞여 나온다). 그릴 때 적어 둔 `Target.lines`(줄의 글자와 x 좌표)로 읽는다. 이 색인이 없는 번역 PDF는 논문을 열 때 다시 그린다(`TranslatedPDFRenderer.version`).
+- 번역 PDF의 수식은 웹 화면 없이 그린다(`FormulaSetter`). 앱에 든 KaTeX를 `JSContext`에서 돌려 상자 나무(`katex.__renderToHTMLTree`)를 받고, `katex.min.css`가 하는 셈을 그대로 해서 KaTeX 글꼴로 그린다. KaTeX를 올리면 `FormulaSetterTests`에 적힌 폭(웹 페이지에서 잰 값)이 그대로인지 본다. KaTeX가 모르는 명령은 전처럼 글자로 쓴다(`LaTeXPlainText`). 줄 안에서 수식 조각은 글자 하나(U+FFFC)이고, 고르거나 메모할 때 쓰는 글자는 `Formula.letters`다.
+- 복원할 문단을 글자만 보고 고르지 않는다. PDF의 글에는 첨자가 보통 글자로 들어 있어서("st") 낱말처럼 보인다. 앞 글자에 붙은 더 작은 글자가 있는 문단을 PDF를 넣을 때 `meta.hiddenMath`에 적어 둔다(`LayoutIndices`). 각주 번호와 "1st", 작은 대문자는 뺀다.
 - 질문은 처음 고른 곳(`Conversation.anchor`)과, 이어서 물을 때 붙인 곳(`ChatMessage.quotes`)을 가진다. 붙인 곳의 표시 이름은 `ask:<대화>/<메시지>/<번호>`(`Conversation.quoteID`)라서, 칠한 글자를 누르면 그 질문까지 내려간다. "이어서 질문"은 패널에 대화가 보일 때만 나오고(`AppStore.followUp`), 바뀔 때마다 읽기 화면과 웹 페이지에 알려 준다. 이어지는 세션에는 질문 글만 보내므로 붙인 곳은 `AskPrompt.next`가 함께 적는다.
 
 - 페이지 스크립트는 문법이 하나만 틀려도(같은 이름을 두 번 선언하는 것 포함) 통째로 돌지 않고, 앱은 오류를 알리지 않은 채 웹 페이지가 영어로 남는다. `WebPageTests.testPageScriptsParse`가 잡는다.

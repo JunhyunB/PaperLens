@@ -209,6 +209,8 @@ public struct PaperMeta: Codable, Hashable, Sendable {
     public var journalRef: String?
     /// Paragraph ids whose garbled PDF math was rebuilt as LaTeX by the model (see MathRestorer).
     public var restoredMath: [String]?
+    /// Paragraph ids with indices or exponents that the text of the PDF has as plain letters (see LayoutIndices).
+    public var hiddenMath: [String]?
     /// "layout.json" for layout-preserving PDF papers (see LayoutExtractor).
     public var layoutPath: String?
     /// "web.json" for web pages translated in place (see WebPageIndex).

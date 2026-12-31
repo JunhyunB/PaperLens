@@ -531,6 +531,7 @@ public enum LayoutExtractor {
         let section = Section(id: "sec1", level: 1, blocks: paragraphs.map { .paragraph($0) })
         var meta = PaperMeta(extractorVersion: version, sourceURL: sourceURL.absoluteString)
         meta.layoutPath = LayoutModel.fileName
+        meta.hiddenMath = LayoutIndices.paragraphs(paragraphs, layout: layout, document: document)
         return Paper(id: id, source: .pdf, arxivId: PDFImporter.detectArxivID(in: document)?.base, title: title, authors: [],
                      abstract: nil, sections: [section], inlineMath: [:], meta: meta)
     }
