@@ -50,17 +50,24 @@ public enum MathRestorer {
         return strong >= 1 || weak >= 2
     }
 
-    /// Paragraphs worth sending (body text, captions, list items; not the title or short headings).
+    /// The phi and epsilon of most papers, and the letters of fonts with signs of their own for formulas.
+    private static let otherLetters = try! NSRegularExpression(pattern: "[ϑϕϖϰϱϵ\\x{1D400}-\\x{1D7FF}]")
+
+    /// Text that shows by itself that formulas were in it. A few words with a sign among them are a label.
+    static func showsMath(_ text: String) -> Bool {
+        text.split(separator: " ").count >= 8 && (looksMathy(text) || otherLetters.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil)
+    }
+
+    /// Paragraphs worth sending (body text, captions, list items; not the title, and short headings only with an index in them).
     public static func candidates(in document: PaperDocument, includeRestored: Bool = false) -> [Paragraph] {
         let paper = document.paper
-        let restored = Set(paper.meta.restoredMath ?? [])
+        let restored = Set(paper.meta.restoredMath ?? []), hidden = Set(paper.meta.hiddenMath ?? [])
         return paper.translatableParagraphs().filter { p in
             if p.id == paper.title.id { return false }
             if !includeRestored, restored.contains(p.id) { return false }
             let text = p.text
-            if text.split(separator: " ").count < 8 { return false }
             if MathPlaceholder.ids(in: text).count > 0 { return false }   // already structured math
-            return looksMathy(text)
+            return showsMath(text) || hidden.contains(p.id)
         }
     }
 
