@@ -79,7 +79,7 @@ docs/readme/             README의 그림 (draw.py가 영어판과 한국어판(
 - 일반 폴더(`PlainFolder`)에는 사본만 둔다. 어느 논문의 사본인지는 폴더의 확장 속성(`kr.sangjin.paperlens.paper`)에 적는다. 앱에서 논문을 지워도 사본은 지우지 않고, 폴더는 비었을 때만 지운다.
 - 예전 버전에서 올라온 설정에는 `SettingsUpgrade`가 한국어 화면, 한국어 번역, vault(없으면 "앱 안에만")를 채운다. 새 항목의 기본값이 새 사용자와 기존 사용자에게 달라야 하면 여기에 넣는다.
 - `translation.json` 하나가 정본. reader.js와 Swift가 같은 JSON을 읽는다. 필드를 추가할 때는 옵션으로, 둘 다 고친다.
-- Claude CLI는 `--bare`를 쓰지 않는다 (keychain 인증을 건너뛰어 실패). 대신 `--system-prompt` + `--tools ""` + 빈 작업 디렉토리.
+- Claude CLI는 `--bare`를 쓰지 않는다 (keychain 인증을 건너뛰어 실패). 대신 `--system-prompt` + `--tools ""` + 빈 작업 디렉토리. 번역과 질문 모두 `--setting-sources project --strict-mcp-config`도 붙인다: 읽는 글이 밖에서 온 것이고, `--tools ""`는 기본 도구만 끄므로 사용자의 설정·훅·MCP 서버를 붙이지 않는다(`testClaudeCallsLeaveTheUsersSetupOut`).
 - 앱은 App Sandbox 없음 (CLI 자식 프로세스 + `~/.claude`, `~/.codex` 인증 필요). App Store 배포 없음.
 - 번역 호출은 전부 `CallQueue` 하나를 거친다(앱의 `AppStore.calls`, 모두 합쳐 `callLimit`개). 실패의 뜻은 `CallTrouble.error`가 정한다: 한도(`limitReached`)와 혼잡·연결 문제(`busy`)는 줄 전체가 기다렸다가 같은 호출을 다시 하므로 문단이 실패로 남지 않는다. 다른 이유는 한 번 더 해 보고 `errorDetail`에 적으며, 묶음 5개가 연달아 실패하면 그 논문을 멈추고 나머지는 번역 전으로 둔다.
 - `CallTrouble`에는 CLI의 오류 문구만 넘긴다. Codex는 실패할 때 프롬프트(논문 글)까지 stderr에 찍으므로 마지막 `ERROR:` 줄만 읽는다.
