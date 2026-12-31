@@ -1,3 +1,4 @@
+import CoreText
 import WebKit
 import XCTest
 @testable import PaperLensCore
@@ -80,10 +81,102 @@ final class FilmPageTests: XCTestCase {
         XCTAssertFalse(above.zero); XCTAssertEqual(above.axis, above.foot, accuracy: 2)
     }
 
+    func testTheFrameOfAPartIsSeenWhole() async throws {
+        let file = folder.appendingPathComponent("a.png")
+        try FigureFrameTests.png(FigureFrameTests.drawing()).write(to: file)
+        let zooms = ["[0,0,0.4,1]", "[0.6,0,1,1]", "[0,0,1,0.3]", "[0.5,0.7,1,1]"]
+        let (page, timing) = try await open("[{\"kind\":\"figure\",\"figure\":\"fig1\",\"heading\":\"가\",\"beats\":[\(zooms.map { "{\"sub\":\"가\",\"tts\":\"가\",\"zoom\":\($0)}" }.joined(separator: ","))]}]",
+                                            figures: [Figure(id: "fig1", images: ["a.png"], caption: nil, label: "Figure 1")])
+        for beat in timing.scenes[0].beats {
+            let r = try await measure(page, "(Film.seek(\(beat.end - 0.05)), ['.stage', '.around'].map(s => box(document.querySelector(s))))")
+            for k in 0..<4 { XCTAssertGreaterThan((r[1][k] - r[0][k]) * (k < 2 ? 1 : -1), 3, "side \(k)") }
+        }
+    }
+
     /// The words on an arrow grow pale with it. The line must not show through behind them.
     func testALineStaysHiddenBehindPaleWords() async throws {
         let (page, timing) = try await open(#"[{"kind":"flow","heading":"가","nodes":[{"id":"a","text":"가","at":[0,0]},{"id":"b","text":"나","at":[1,1]},{"id":"c","text":"다","at":[2,0]}],"edges":[{"from":"a","to":"b","text":"더한다"}],"beats":[{"sub":"가","tts":"가","focus":["c"]}]}]"#)
         let seen = try await read(page, "(Film.seek(\(timing.duration - 0.5)), [getComputedStyle(document.querySelector('.wire-text')).opacity, getComputedStyle(document.querySelector('.wire-text > span')).opacity])")
         XCTAssertEqual(seen.compactMap(Double.init), [1, 0.35])
+    }
+}
+
+/// Where the frame around a part of a figure stands.
+final class FigureFrameTests: XCTestCase {
+    /// Two boxes with words in them, arrows and labels, 1000 x 500 dots.
+    static func drawing() -> CGImage {
+        let ctx = CGContext(data: nil, width: 1000, height: 500, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 1000, height: 500))
+        func words(_ s: String, _ x: CGFloat, _ y: CGFloat) {
+            ctx.textPosition = CGPoint(x: x, y: 500 - y)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.init(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 22, nil)])), ctx)
+        }
+        ctx.setLineWidth(3)
+        for x in [80.0, 620] { ctx.stroke(CGRect(x: x, y: 500 - 220, width: 280, height: 160)); ctx.move(to: CGPoint(x: x + 140, y: 500 - 340)); ctx.addLine(to: CGPoint(x: x + 140, y: 500 - 232)); ctx.strokePath() }
+        words("Learning", 170, 130); words("Algorithm", 165, 160)
+        words("Sequence Model", 680, 130); words("Dynamics", 715, 160)
+        words("target", 100, 380); words("observation", 240, 380)
+        words("(delayed) target", 560, 380); words("observation", 800, 380)
+        return ctx.makeImage()!
+    }
+    static func png(_ image: CGImage) -> Data {
+        let data = NSMutableData(), to = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(to, image, nil); CGImageDestinationFinalize(to)
+        return data as Data
+    }
+    private func cut(_ z: [Double], _ f: FigureFrame) -> [CGRect] {
+        let frame = CGRect(x: z[0] * f.size.width, y: z[1] * f.size.height, width: (z[2] - z[0]) * f.size.width, height: (z[3] - z[1]) * f.size.height)
+        return f.pieces.map(\.rect).filter { let r = $0.insetBy(dx: 2, dy: 2); return frame.intersects(r) && !frame.contains(r) }
+    }
+
+    func testReadsWordsAndBoxes() throws {
+        let f = try XCTUnwrap(FigureFrame(Self.drawing()))
+        XCTAssertEqual(f.pieces.filter { $0.kind == .box }.count, 2)
+        // "(delayed) target" is one piece, and the two arrows are none.
+        XCTAssertEqual(f.pieces.filter { $0.kind == .words }.count, 8)
+        let delayed = try XCTUnwrap(f.pieces.first { abs($0.rect.minX - 562) < 5 && $0.rect.midY > 300 })
+        XCTAssertEqual(delayed.rect.width, 160, accuracy: 25)
+    }
+
+    func testNothingIsCut() throws {
+        let f = try XCTUnwrap(FigureFrame(Self.drawing()))
+        // Through a box, through words beside it, right at the edge of some words, and a part that is good as it is.
+        let asked: [[Double]] = [[0.55, 0.4, 0.97, 0.9], [0.1, 0.05, 0.62, 0.5], [0.06, 0.66, 0.36, 0.82], [0.04, 0.05, 0.42, 0.9]]
+        for z in asked {
+            let s = f.settled(z)
+            XCTAssertEqual(cut(s, f), [], "\(z) → \(s)")
+            for k in 0..<4 { XCTAssertEqual(s[k], z[k], accuracy: 0.15) }
+            for (again, first) in zip(f.settled(s), s) { XCTAssertEqual(again, first, accuracy: 0.002, "a good frame stays") }
+        }
+        XCTAssertFalse(cut(asked[0], f).isEmpty)
+        // The labels under the right box were asked for, its lower side was not.
+        let labels = f.settled(asked[0])
+        XCTAssertGreaterThan(labels[1], 0.44); XCTAssertGreaterThan(labels[3], 0.78)
+        XCTAssertEqual(f.settled(asked[3])[0], 0.04, accuracy: 0.01)
+    }
+
+    func testAVerySmallPartGetsWider() {
+        let f = FigureFrame(size: CGSize(width: 1000, height: 500), pieces: []), s = f.settled([0.98, 0.5, 1, 0.52])
+        XCTAssertEqual((s[2] - s[0]) * (s[3] - s[1]), 0.06, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(s[2], 1.01)
+        XCTAssertEqual(f.settled([0.2, 0.7, 0.6, 0.1]), [0.2, 0.1, 0.6, 0.7])
+    }
+
+    /// Of a table or a plot that fills the figure a part can still be shown.
+    func testAPartOfALargeBoxStaysThere() {
+        let f = FigureFrame(size: CGSize(width: 1000, height: 500), pieces: [.init(kind: .box, rect: CGRect(x: 60, y: 40, width: 900, height: 420))])
+        for (a, b) in zip(f.settled([0.3, 0.3, 0.6, 0.6]), [0.3, 0.3, 0.6, 0.6]) { XCTAssertEqual(a, b, accuracy: 0.001) }
+    }
+
+    func testOnlyFiguresThatWereSeenAreFramed() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("frame-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Self.png(Self.drawing()).write(to: file)
+        let figure = { (id: String) in "{\"kind\":\"figure\",\"figure\":\"\(id)\",\"beats\":[{\"sub\":\"가\",\"tts\":\"가\"},{\"sub\":\"가\",\"tts\":\"가\",\"zoom\":[0.55,0.4,0.97,0.9]}]}" }
+        let board = Storyboard(title: "", scenes: try JSONDecoder().decode([Storyboard.Scene].self, from: Data("[\(figure("fig1")),\(figure("fig2"))]".utf8)))
+        let framed = board.framed(by: [.init(id: "fig1", label: nil, caption: "", file: file)])
+        XCTAssertNil(framed.scenes[0].beats[0].zoom)
+        XCTAssertGreaterThan(try XCTUnwrap(framed.scenes[0].beats[1].zoom)[1], 0.44)
+        XCTAssertEqual(framed.scenes[1], board.scenes[1])
     }
 }

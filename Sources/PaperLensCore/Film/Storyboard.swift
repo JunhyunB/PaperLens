@@ -30,7 +30,7 @@ public struct Storyboard: Codable, Hashable, Sendable {
         public var tts: String
         public var show: [Key]?
         public var focus: [Key]?
-        /// The part of the figure to go to: [x0, y0, x1, y1], each 0...1 from the upper left corner.
+        /// The part of the figure to go to: [x0, y0, x1, y1], each 0...1 from the upper left corner. The agent gives it by eye, `framed` puts it right.
         public var zoom: [Double]?
 
         public init(sub: String, tts: String, show: [Key]? = nil, focus: [Key]? = nil, zoom: [Double]? = nil) {

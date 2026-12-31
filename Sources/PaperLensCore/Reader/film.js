@@ -301,7 +301,7 @@
     stage.style.top = top + 'px'; stage.style.height = h + 'px';
     const camera = el('div', 'camera', stage), plate = f.shared();
     camera.appendChild(plate);
-    const veil = el('div', 'veil', camera), ring = el('i', '', veil);
+    const veil = el('div', 'veil', camera), sides = ['left', 'right', 'top', 'bottom'].map(function (n) { return el('div', 'fade ' + n, stage); }), ring = el('div', 'around', stage);
     const under = el('div', 'under', scene.root);
     under.style.top = (BOTTOM - 28) + 'px';
     under.textContent = paper.of + ' ' + (f.label || '그림');
@@ -311,18 +311,13 @@
     const views = spec.beats.map(function (b) {
       const z = b.zoom;
       if (!z || z.length !== 4) return whole;
-      let x0 = clamp(Math.min(z[0], z[2])) * f.width, x1 = clamp(Math.max(z[0], z[2])) * f.width, y0 = clamp(Math.min(z[1], z[3])) * f.height, y1 = clamp(Math.max(z[1], z[3])) * f.height;
-      // A very small part is bare lines without a word: the window around it is made wider.
-      const small = 0.06 * f.width * f.height / Math.max(1, (x1 - x0) * (y1 - y0));
-      if (small > 1) {
-        const k = Math.sqrt(small), nw = Math.min(f.width, (x1 - x0) * k), nh = Math.min(f.height, (y1 - y0) * k), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        x0 = Math.min(f.width - nw, Math.max(0, cx - nw / 2)); x1 = x0 + nw; y0 = Math.min(f.height - nh, Math.max(0, cy - nh / 2)); y1 = y0 + nh;
-      }
-      const bw = Math.max(20, x1 - x0), bh = Math.max(20, y1 - y0), pad = 14 / fit;
+      // The sides stand where they cut nothing (FigureFrame.swift).
+      const x0 = Math.min(z[0], z[2]) * f.width, x1 = Math.max(z[0], z[2]) * f.width, y0 = Math.min(z[1], z[3]) * f.height, y1 = Math.max(z[1], z[3]) * f.height;
+      const bw = Math.max(20, x1 - x0), bh = Math.max(20, y1 - y0);
       const s = Math.max(fit, Math.min(w * 0.8 / bw, h * 0.8 / bh, fit * 2.8, f.sharp || 99));
-      // Keeps the paper under the window: no empty ground when the part lies at an edge.
-      const keep = function (c, size, room) { const half = room / s / 2; return size * s <= room ? size / 2 : Math.min(size - half, Math.max(half, c)); };
-      return { x: keep((x0 + x1) / 2, f.width, w), y: keep((y0 + y1) / 2, f.height, h), s: s, on: 1, box: [x0 - pad, y0 - pad, bw + 2 * pad, bh + 2 * pad] };
+      // Keeps the paper under the window, with room for the frame when the part lies at an edge.
+      const keep = function (c, size, room) { const half = room / s / 2, air = 0.01 * size + 14 / s; return (size + 2 * air) * s <= room ? size / 2 : Math.min(size + air - half, Math.max(half - air, c)); };
+      return { x: keep((x0 + x1) / 2, f.width, w), y: keep((y0 + y1) / 2, f.height, h), s: s, on: 1, box: [x0, y0, bw, bh] };
     });
     scene.move(stage, t0 + 0.12);
     scene.move(under, t0 + 0.4);
@@ -335,12 +330,15 @@
       const s = mix(a.s, b.s, p), x = mix(a.x, b.x, p), y = mix(a.y, b.y, p);
       camera.style.transform = 'translate(' + (w / 2 - x * s).toFixed(3) + 'px,' + (h / 2 - y * s).toFixed(3) + 'px) scale(' + s.toFixed(5) + ')';
       const on = mix(a.on, b.on, p), from = a.on ? a : b, to = b.on ? b : a;
-      veil.style.opacity = on.toFixed(4);
+      veil.style.opacity = ring.style.opacity = on.toFixed(4);
       if (on > 0) {
-        const r = from.box.map(function (v, k) { return mix(v, to.box[k], a.on && b.on ? p : 1); });
+        const r = from.box.map(function (v, k) { return mix(v, to.box[k], a.on && b.on ? p : 1); }), left = w / 2 + (r[0] - x) * s, up = h / 2 + (r[1] - y) * s;
         veil.style.left = r[0] + 'px'; veil.style.top = r[1] + 'px'; veil.style.width = r[2] + 'px'; veil.style.height = r[3] + 'px';
-        ring.style.borderWidth = (4 / s) + 'px';
-      }
+        ring.style.left = left + 'px'; ring.style.top = up + 'px'; ring.style.width = (r[2] * s) + 'px'; ring.style.height = (r[3] * s) + 'px';
+        // What the window cuts off fades out, except where the frame itself comes close to its side.
+        const near = clamp((s / fit - 1) / 0.2) * on, gaps = [left, w - left - r[2] * s, up, h - up - r[3] * s];
+        sides.forEach(function (e, k) { e.style.opacity = (near * clamp((gaps[k] - 24) / 40)).toFixed(3); });
+      } else sides.forEach(function (e) { e.style.opacity = 0; });
     });
   };
 
