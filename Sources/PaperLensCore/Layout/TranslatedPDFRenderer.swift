@@ -66,6 +66,7 @@ public enum TranslatedPDFRenderer {
     public static func render(document doc: PaperDocument, layout: LayoutModel, pdfURL: URL, directory: URL,
                               options: Options = Options()) throws -> Result {
         guard let pdf = PDFDocument(url: pdfURL) else { throw RenderError.unreadable(pdfURL.path) }
+        let layout = evenlySpaced(layout)
         var result = Result()
         var options = options
         options.language = doc.translation.language
@@ -291,6 +292,14 @@ public enum TranslatedPDFRenderer {
                 endBlock[s.id] = lastBlock
             }
         }
+        if let places = normalized.places(of: paragraph.sentences) {
+            var last = 0
+            for (s, place) in zip(paragraph.sentences, places) {
+                startBlock[s.id] = place.map { blockIndex(at: $0.location) } ?? last
+                endBlock[s.id] = place.map { blockIndex(at: $0.location + $0.length - 1) } ?? last
+                last = endBlock[s.id]!
+            }
+        }
         // Boundaries that may split: interrupted on the page and not crossed by any sentence.
         var splitAfter = Set<Int>()
         for i in 0..<(blocks.count - 1) {
@@ -429,6 +438,25 @@ public enum TranslatedPDFRenderer {
         }
         if isLoose { out.addAttribute(kCTParagraphStyleAttributeName as NSAttributedString.Key, value: looseStyle, range: NSRange(location: 0, length: out.length)) }
         return UnitText(attributed: out, sentenceRanges: ranges)
+    }
+
+    // MARK: - Line spacing
+
+    /// A fraction or an index makes its line taller, and a paragraph with some of them seems to have all its lines far apart: the
+    /// translation would be drawn small to find room between them. It gets the spacing of the other text of its size.
+    static func evenlySpaced(_ layout: LayoutModel) -> LayoutModel {
+        func usual(_ blocks: [LayoutBlock]) -> Double? {
+            let spacings = blocks.filter { $0.translate && $0.lines.count >= 3 }.map { (spacing: $0.linePitch / $0.fontSize, letters: $0.text.count) }.sorted { $0.spacing < $1.spacing }
+            var rest = spacings.reduce(0) { $0 + $1.letters } / 2
+            return spacings.first { rest -= $0.letters; return rest <= 0 }?.spacing
+        }
+        let ofSize = Dictionary(grouping: layout.blocks, by: \.fontSize).compactMapValues(usual), ofAll = usual(layout.blocks)
+        var out = layout
+        for (i, block) in layout.blocks.enumerated() {
+            guard let spacing = ofSize[block.fontSize] ?? ofAll, block.linePitch > 1.12 * spacing * block.fontSize else { continue }
+            out.blocks[i].linePitch = spacing * block.fontSize
+        }
+        return out
     }
 
     // MARK: - Formulas in a line
@@ -583,6 +611,7 @@ public enum TranslatedPDFRenderer {
             if let found { cursor = found.location + (partial ? 0 : found.length) }
             hits.append((s, found, partial))
         }
+        if let places = normalized.places(of: paragraph.sentences) { hits = zip(paragraph.sentences, places).map { ($0, $1, false) } }
         // A partial hit (prefix window) extends to the next sentence's start.
         for i in hits.indices where hits[i].partial {
             guard let r = hits[i].range else { continue }
@@ -665,6 +694,59 @@ public enum TranslatedPDFRenderer {
 }
 
 extension NormalizedText {
+    /// Where the sentences of a paragraph with repaired formulas stand. The text of the PDF has the loose letters of the formulas between their
+    /// words, so all the words of the paragraph are laid beside those of the PDF, in order. nil for a paragraph without formulas.
+    func places(of sentences: [Sentence]) -> [NSRange?]? {
+        guard sentences.contains(where: { $0.text.contains(MathPlaceholder.open) }) else { return nil }
+        var words: [(text: String, from: Int, to: Int)] = [], start = 0
+        let units = Array(normalized.utf16)
+        for i in 0...units.count where i == units.count || units[i] == 0x20 {
+            if i > start { words.append((String(utf16CodeUnits: Array(units[start..<i]), count: i - start), start, i)) }
+            start = i + 1
+        }
+        // A formula is a word of its own that is found nowhere.
+        let own = sentences.map { s in
+            s.text.replacingOccurrences(of: "⟦m\\d+⟧", with: " ⟦ ", options: .regularExpression).split(separator: "⟦", omittingEmptySubsequences: false)
+                .map { Self.normalizeQuery(String($0)).split(separator: " ").map(String.init) }.joined(separator: ["⟦"]).map { $0 }
+        }
+        let all = own.flatMap { $0 }
+        var partner = [Int?](repeating: nil, count: all.count), removed = Set<Int>(), inserted = Set<Int>()
+        for change in all.difference(from: words.map(\.text)) {
+            switch change {
+            case .remove(let i, _, _): removed.insert(i)
+            case .insert(let i, _, _): inserted.insert(i)
+            }
+        }
+        var k = 0
+        for i in all.indices where !inserted.contains(i) {
+            while removed.contains(k) { k += 1 }
+            partner[i] = k
+            k += 1
+        }
+        var found: [(first: Int, last: Int)?] = [], next = 0
+        for sentence in own {
+            let here = partner[next..<(next + sentence.count)].compactMap { $0 }
+            found.append(here.first.map { ($0, here.last!) })
+            next += sentence.count
+        }
+        // The letters between two sentences belong to the one that has a formula there. If both have, the first one goes on to its full stop.
+        for i in found.indices.dropLast() {
+            guard let a = found[i], let b = found[i + 1], b.first > a.last + 1 else { continue }
+            var end = a.last
+            if own[i].suffix(2).contains("⟦") {
+                let stop = own[i + 1].prefix(2).contains("⟦") ? (a.last + 1..<b.first).first { words[$0].text.last == own[i].last?.last } : nil
+                end = stop ?? b.first - 1
+            }
+            found[i]!.last = end
+            found[i + 1]!.first = end + 1
+        }
+        if let first = found.first, first != nil { found[0]!.first = 0 }
+        if let last = found.last, last != nil { found[found.count - 1]!.last = words.count - 1 }
+        return found.map { place in
+            place.map { NSRange(location: map[words[$0.first].from], length: map[words[$0.last].to - 1] + 1 - map[words[$0.first].from]) }
+        }
+    }
+
     /// Like `find`, but only matches that start at or after the given ORIGINAL offset.
     public func find(_ query: String, after originalOffset: Int) -> NSRange? {
         let q = Self.normalizeQuery(query)

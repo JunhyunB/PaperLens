@@ -103,6 +103,32 @@ final class FormulaSetterTests: XCTestCase {
         }
     }
 
+    /// A fraction in it makes a paragraph look as if all its lines stood far apart.
+    func testTheSpacingOfOtherParagraphs() {
+        func block(_ id: Int, size: Double = 10, pitch: Double, lines: Int = 4) -> LayoutBlock {
+            let line = LayoutLine(rect: .zero, text: "words", location: 0, length: 5, fontSize: size, bold: false)
+            return LayoutBlock(id: "b\(id)", page: 0, rect: .zero, lines: Array(repeating: line, count: lines), role: .body, translate: true, fontSize: size,
+                               linePitch: pitch, centered: false, bold: false, text: String(repeating: "words ", count: 10 * lines))
+        }
+        let blocks = [block(1, pitch: 11), block(2, pitch: 11.2), block(3, pitch: 23), block(4, pitch: 12), block(5, pitch: 11), block(6, size: 8, pitch: 9.6), block(7, size: 8, pitch: 14, lines: 2)]
+        let even = TranslatedPDFRenderer.evenlySpaced(LayoutModel(pages: [], blocks: blocks, units: []))
+        XCTAssertEqual(even.blocks[2].linePitch, 11.2, accuracy: 0.01)
+        XCTAssertEqual(even.blocks[6].linePitch, 9.6, accuracy: 0.01, "small text has its own")
+        for i in [0, 1, 3, 4, 5] { XCTAssertEqual(even.blocks[i].linePitch, blocks[i].linePitch) }
+    }
+
+    /// The PDF has loose letters where the repaired sentence has its formulas.
+    func testSentencesWithFormulasAreFoundInThePDF() throws {
+        let pdf = ["Equation (10) reveals that µθ must predict 1 √αt xt− βt √1− ¯ αt ϵ given xt.", "Since xt is available as input to the model, we may choose the parameter-\nization where ϵθ is a function intended to predict ϵ.",
+                   "xt−1 ∼pθ(xt−1|xt) is what is sampled."]
+        let repaired = ["Equation (10) reveals that ⟦m1⟧ must predict ⟦m2⟧ given ⟦m3⟧.", "Since ⟦m4⟧ is available as input to the model, we may choose the parameterization where ⟦m5⟧ is a function intended to predict ⟦m6⟧.",
+                        "⟦m7⟧ is what is sampled."].enumerated().map { Sentence(id: "s\($0.offset)", text: $0.element) }
+        let text = pdf.joined(separator: " ")
+        let places = try XCTUnwrap(NormalizedText(text).places(of: repaired))
+        XCTAssertEqual(places.map { $0.map { (text as NSString).substring(with: $0) } }, pdf)
+        XCTAssertNil(NormalizedText(text).places(of: [Sentence(id: "s", text: "No formula in it.")]))
+    }
+
     func testTallFormulasTakeRoom() throws {
         let words = String(repeating: "여러 줄에 걸치는 번역 글이 이어진다. ", count: 3)
         func lines(_ latex: String) throws -> [CGFloat] {
