@@ -58,6 +58,7 @@ final class AppStore: ObservableObject {
     /// What is selected in the text can be added to the conversation in the panel.
     var followUp = false
     var followWatch: AnyCancellable?
+    private var translatingWatch: AnyCancellable?
     let search = LibrarySearch()
     var notesCache: [String: PaperNotes] = [:]
     /// Bumped on every change to notes, so views holding highlights refresh.
@@ -180,6 +181,8 @@ final class AppStore: ObservableObject {
             reader.loadPage(readerDirectory: readerDirectory, readAccess: rootDirectory)
             connectChat()
             watchConversation()
+            translatingWatch = Publishers.CombineLatest($activeTaskIDs, $selectedID).map { active, id in id.map(active.contains) ?? false }.removeDuplicates()
+                .sink { [weak self] in self?.reader.setTranslating($0) }
             chat.load(reader: readerDirectory)
         }
         // Any paper left "translating" by a previous run is just pending now.
