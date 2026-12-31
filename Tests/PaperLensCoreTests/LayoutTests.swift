@@ -139,6 +139,12 @@ final class LayoutTests: XCTestCase {
         for text in ["A. VASWANI, N. SHAZEER, AND N. PARMAR.", "A Mathematical Framework for Transformer Circuits.", "K V", "NEURIPS"] { XCTAssertFalse(translatesAfter(block(text, size: 9.5)), text) }
     }
 
+    private static func set(_ text: String, _ size: CGFloat, _ rect: CGRect, font: String = "TimesNewRomanPSMT", in ctx: CGContext) {
+        let attr = NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName(font as CFString, size, nil)])
+        ctx.textMatrix = .identity
+        CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(attr), CFRange(location: 0, length: 0), CGPath(rect: rect, transform: nil), nil), ctx)
+    }
+
     /// Pages of one column. `draw` gets the number of the page and sets text of a size into a rectangle.
     private static func makePages(_ count: Int, _ draw: (Int, CGContext, (String, CGFloat, CGRect) -> Void) -> Void) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-pages-\(UUID().uuidString).pdf")
@@ -146,11 +152,7 @@ final class LayoutTests: XCTestCase {
         let ctx = try XCTUnwrap(CGDataConsumer(url: url as CFURL).flatMap { CGContext(consumer: $0, mediaBox: &box, nil) })
         for n in 0..<count {
             ctx.beginPDFPage(nil)
-            draw(n, ctx) { text, size, rect in
-                let attr = NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("TimesNewRomanPSMT" as CFString, size, nil)])
-                ctx.textMatrix = .identity
-                CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(attr), CFRange(location: 0, length: 0), CGPath(rect: rect, transform: nil), nil), ctx)
-            }
+            draw(n, ctx) { set($0, $1, $2, in: ctx) }
             ctx.endPDFPage()
         }
         ctx.closePDF()
@@ -244,6 +246,149 @@ final class LayoutTests: XCTestCase {
         let top = try XCTUnwrap(found.first).rect, beside = try XCTUnwrap(found.last).rect
         XCTAssertTrue(bars.allSatisfy(top.contains) && top.minX < 80 && top.maxY < 740 && top.minY > 545, "\(top)")
         XCTAssertTrue(beside.contains(small) && beside.minX > 302 && beside.maxY < 440, "\(beside)")
+    }
+
+    // MARK: Captions of all kinds, text around tables, figures of all shapes
+
+    /// DeepSeek and DeepMind write "Figure 1 | ...", long papers "Figure 2.1", appendices "Figure D.1".
+    func testCaptionForms() {
+        for (text, number) in ["Figure 1 |Top1 accuracy of open models": "1", "Figure 2.1: The four methods": "2.1", "Figure D.1. The network": "D.1", "Table S3 | Names": "S3", "FIG. 4. Search results": "4", "Table A: Notation": "A"] {
+            XCTAssertEqual(PDFFigureExtractor.captionInfo(text)?.1, number, text)
+        }
+        for text in ["Figure 3.2 shows the result.", "Figure 4 shows it.", "Figure 5", "Figures 1 and 2: both"] { XCTAssertNil(PDFFigureExtractor.captionInfo(text), text) }
+
+        let long = "Figure 1. " + Array(repeating: "word", count: 170).joined(separator: " ")
+        var blocks = [block(long, size: 9), block(long, size: 10)]
+        LayoutExtractor.classify(&blocks, bodyFontSize: 10)
+        XCTAssertEqual(blocks.map(\.role), [.caption, .body], "in smaller letters it is no paragraph")
+    }
+
+    func testCaptionsBetweenTheReferences() {
+        var blocks = [block("References"), block("Ashish Vaswani, Noam Shazeer, and Niki Parmar. Attention is all you need. In NeurIPS, 2017."),
+                      block("Figure 3: The attention of one head in the last layer."), block("Oriol Vinyals and Quoc Le. A neural conversational model. In ICML, 2015.")]
+        LayoutExtractor.classify(&blocks, bodyFontSize: 10)
+        XCTAssertEqual(blocks.map(\.role), [.heading, .reference, .caption, .reference])
+        XCTAssertTrue(blocks[2].translate)
+    }
+
+    private func line(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat) -> LayoutExtractor.RawLine {
+        .init(rect: CGRect(x: x, y: y, width: width, height: 9), text: text, location: 0, length: 0, fontSize: 10, bold: false, tabular: false, vertical: false)
+    }
+
+    /// The caption of a real paper as PDFKit gives it: two columns of words where there is one line.
+    func testTornLines() {
+        let torn = [line("Figure 2:", 108, 565, 37), line("better).", 108, 554, 28), line("FIDs", 153, 565, 20), line("on CIFAR-10 with other settings (lower is", 176, 565, 328)]
+        XCTAssertEqual(LayoutExtractor.inRows(torn).map(\.text), ["Figure 2:", "FIDs", "on CIFAR-10 with other settings (lower is", "better)."])
+        // Columns stand further apart than words.
+        let columns = [line("a line of the left column", 108, 565, 190), line("and the next one", 108, 554, 190), line("a line of the right column", 306, 565, 190), line("and the next one", 306, 554, 190)]
+        XCTAssertEqual(LayoutExtractor.inRows(columns).map(\.rect), columns.map(\.rect))
+    }
+
+    func testCaptionsBelowTheWordsOfTheirFigure() {
+        func texts(_ lines: [LayoutExtractor.RawLine]) -> [String] {
+            var id = 0
+            return LayoutExtractor.blocks(from: lines, page: 0, box: CGRect(x: 0, y: 0, width: 612, height: 792), columns: [CGRect(x: 108, y: 72, width: 396, height: 650)], nextID: &id).map(\.text)
+        }
+        XCTAssertEqual(texts([line("(b) Regression", 343, 600, 92), line("Figure 2: Precision and recall of both measures, which", 108, 588, 396), line("capture the accuracy.", 108, 577, 90)]),
+                       ["(b) Regression", "Figure 2: Precision and recall of both measures, which capture the accuracy."])
+        XCTAssertEqual(texts([line("sees every pair of numbers at least once. We report the results in", 108, 600, 396), line("Figure 29. The model does not generalize.", 108, 589, 200)]).count, 1, "one paragraph")
+    }
+
+    /// The font of the Mamba paper: the box of a line ends at its small letters.
+    func testFlatLines() {
+        XCTAssertEqual(LayoutExtractor.full(CGRect(x: 72, y: 223, width: 490, height: 4.5), fontSize: 10), CGRect(x: 72, y: 221, width: 490, height: 9))
+        XCTAssertEqual(LayoutExtractor.full(CGRect(x: 72, y: 223, width: 490, height: 8.9), fontSize: 10).height, 8.9)
+    }
+
+    /// Tables over both columns, one with its caption above and one with it below. The columns are half as wide: their text is no part of either.
+    func testTextAroundWideTables() throws {
+        for isAbove in [true, false] {
+            let url = try Self.makePages(1) { _, _, text in
+                text("Table 1: Both models on the test set of this paper, explained in a caption that runs over both of its columns.", 10, CGRect(x: 72, y: isAbove ? 700 : 630, width: 468, height: 26))
+                for i in 0..<3 {
+                    let y = (isAbove ? 672 : 700) - CGFloat(i) * 14
+                    text(["Model", "The small one", "The large one"][i], 10, CGRect(x: 110, y: y, width: 90, height: 14))
+                    for k in 0..<2 { text(["Accuracy", "\(91 + i).\(k)", "\(93 + i).\(k)"][i], 10, CGRect(x: 280 + CGFloat(k) * 120, y: y, width: 60, height: 14)) }
+                }
+                text("4.1 Settings", 10, CGRect(x: 72, y: 600, width: 200, height: 14))
+                text(Self.paragraphs[0], 10, CGRect(x: 72, y: 500, width: 225, height: 94))
+                text(Self.paragraphs[1], 10, CGRect(x: 72, y: 400, width: 225, height: 90))
+                text(Self.paragraphs[2], 10, CGRect(x: 315, y: 500, width: 225, height: 110))
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            let blocks = LayoutExtractor.extract(document: try XCTUnwrap(PDFDocument(url: url))).blocks
+            for start in ["4.1", "Large language", "Existing unlearning", "Recent work", "Table 1"] { XCTAssertEqual(blocks.first { $0.text.hasPrefix(start) }?.translate, true, "\(start) \(isAbove)") }
+            XCTAssertFalse(blocks.contains { $0.text.contains("one") && $0.text.count < 40 && $0.translate }, "cells \(isAbove)")
+        }
+    }
+
+    private func figures(on draw: (Int, CGContext, (String, CGFloat, CGRect) -> Void) -> Void) throws -> [LayoutFigure] {
+        let url = try Self.makePages(1, draw)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        return LayoutFigures.find(in: LayoutExtractor.extract(document: pdf), pdf: pdf)
+    }
+    private static let text = paragraphs.joined(separator: " ")
+
+    func testFiguresSideBySideAndUnderATable() throws {
+        let left = CGRect(x: 90, y: 480, width: 190, height: 110), right = CGRect(x: 330, y: 480, width: 190, height: 110)
+        let found = try figures { _, ctx, text in
+            // The caption of the table stands under it: what follows is not its table.
+            for i in 0..<3 { for k in 0..<3 { text("\(i + k).5", 10, CGRect(x: 110 + CGFloat(k) * 150, y: 690 - CGFloat(i) * 14, width: 40, height: 14)) } }
+            text("Table 1: Nine numbers.", 10, CGRect(x: 72, y: 640, width: 468, height: 14))
+            ctx.fill([left, right])
+            text("Figure 1: Churches. FID 7.9", 10, CGRect(x: 120, y: 455, width: 150, height: 14))
+            text("Figure 2: Bedrooms. FID 4.9", 10, CGRect(x: 360, y: 455, width: 150, height: 14))
+            text(Self.text, 10, CGRect(x: 72, y: 330, width: 468, height: 110))
+        }
+        guard found.map(\.label) == ["Figure 1", "Figure 2"] else { return XCTFail("\(found)") }
+        XCTAssertTrue(found[0].rect.contains(left) && !found[0].rect.intersects(right) && found[0].rect.maxY < 635, "\(found[0].rect)")
+        XCTAssertTrue(found[1].rect.contains(right) && !found[1].rect.intersects(left), "\(found[1].rect)")
+    }
+
+    /// Wider than the text; beside its caption; over captions of its parts that look like two paragraphs.
+    func testFiguresOfOtherShapes() throws {
+        let wide = CGRect(x: 30, y: 520, width: 552, height: 100), beside = CGRect(x: 80, y: 560, width: 290, height: 150), parts = [CGRect(x: 80, y: 600, width: 200, height: 90), CGRect(x: 330, y: 600, width: 200, height: 90)]
+        var found = try figures { _, ctx, text in
+            text(Self.text, 10, CGRect(x: 72, y: 640, width: 468, height: 100))
+            ctx.fill(wide)
+            text("Figure 1: A bar.", 10, CGRect(x: 260, y: 495, width: 150, height: 14))
+            text(Self.text, 10, CGRect(x: 72, y: 380, width: 468, height: 100))
+        }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertTrue(found.first?.rect.contains(wide) == true && found[0].rect.maxY < 640, "\(found)")
+
+        found = try figures { _, ctx, text in
+            ctx.fill(beside)
+            text("Figure 2: The caption of this figure stands to the right of it and is as narrow as a column of a newspaper.", 10, CGRect(x: 390, y: 600, width: 150, height: 90))
+            text(Self.text, 10, CGRect(x: 72, y: 440, width: 468, height: 100))
+        }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertTrue(found.first?.rect.contains(beside) == true && found[0].rect.maxX < 390 && found[0].rect.minY > 540, "\(found)")
+
+        found = try figures { _, ctx, text in
+            ctx.fill(parts)
+            for (k, p) in parts.enumerated() { text("(\(["a", "b"][k])) The accuracy of the reward models that were trained with one of the two ways to collect the data, over training sets of all sizes.", 10, CGRect(x: p.minX, y: 550, width: 200, height: 42)) }
+            text("Figure 3: Outcomes and processes, compared over the amount of training.", 10, CGRect(x: 140, y: 525, width: 360, height: 14))
+            text(Self.text, 10, CGRect(x: 72, y: 400, width: 468, height: 100))
+        }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertTrue(parts.allSatisfy { found.first?.rect.contains($0) == true }, "\(found)")
+    }
+
+    /// Code between two rules: its lines are no paragraph above the figure, and the first ones belong to it.
+    func testCodeAsAFigure() throws {
+        let code = ["def gated(x, W_gate, b_gate, W_mag, b_mag, W_dec, b_dec):", "    # The bias of the decoder comes off before the encoder, as usual,", "    # and goes on again at the end. Nothing here is normalized, and no", "    # gradient runs back through the decisions of the gate, as before.",
+                    "    centered = x - b_dec", "    active = (centered @ W_gate + b_gate) > 0", "    return active * relu(centered @ W_mag + b_mag) @ W_dec + b_dec"]
+        let found = try figures { _, ctx, text in
+            text(Self.text, 10, CGRect(x: 72, y: 660, width: 468, height: 100))
+            ctx.fill([CGRect(x: 72, y: 640, width: 468, height: 0.8), CGRect(x: 72, y: 540, width: 468, height: 0.8)])
+            for (i, line) in code.enumerated() { Self.set(line, 10, CGRect(x: 76, y: 622 - CGFloat(i) * 12, width: 460, height: 14), font: "Courier", in: ctx) }
+            text("Figure 1: The gated autoencoder.", 10, CGRect(x: 72, y: 512, width: 468, height: 14))
+            text(Self.text, 10, CGRect(x: 72, y: 400, width: 468, height: 100))
+        }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertTrue(found.first.map { $0.rect.maxY > 636 && $0.rect.maxY < 660 && $0.rect.minY < 542 } == true, "\(found)")
     }
 
     // MARK: Titles in small caps (ICLR style): capitals in two font sizes
